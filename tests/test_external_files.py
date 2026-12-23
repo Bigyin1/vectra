@@ -74,9 +74,7 @@ def test_mixed_package_resolves_both_paths_and_installs_only_embedded_files(
 
     with trace_operations() as trace:
         if lookup == "graph":
-            graph = Graph(reader, published.ref)
-            (result,) = graph.get((published.ref,))
-            assert graph.get() == (result,)
+            result = Graph(reader, published.ref, install=True).record
         else:
             result = reader.get(published.ref)
 

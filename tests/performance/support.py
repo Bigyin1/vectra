@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import count
 from pathlib import Path
@@ -29,13 +28,16 @@ class Dataset:
     roots: tuple[Ref, ...]
     edges: tuple[tuple[Ref, Ref], ...]
 
-    def resolve(self, catalog: Catalog, *, lockfile: Path | None = None) -> Graph:
+    def resolve(
+        self, catalog: Catalog, *, lockfile: Path | None = None, install: bool = False
+    ) -> Graph:
         root = PackageInput(Ref(f"{self.namespace}.local.rtl/1.0"))
         return Graph(
             catalog,
             root,
             dependencies=tuple(ref.without_revision() for ref in self.roots),
             lockfile=lockfile,
+            install=install,
         )
 
     def check(self, graph: Graph) -> None:
@@ -111,36 +113,10 @@ class Registry:
         return ()
 
 
-def graph_setup(
-    registry: Registry,
-    dataset: Dataset,
-    state: str,
-    *,
-    sources: bool = True,
-) -> Callable[[], tuple[tuple[Graph], dict[str, object]]]:
-    """Prepare a graph with missing binaries, warm disk, or a populated object cache."""
-    reader = registry.reader()
-    graph = dataset.resolve(reader)
-    if state != "cold":
-        fetch(graph, sources)
-
-    def setup() -> tuple[tuple[Graph], dict[str, object]]:
-        if state == "cold":
-            return (dataset.resolve(registry.reader()),), {}
-        if state == "disk":
-            return (dataset.resolve(reader),), {}
-        return (graph,), {}
-
-    return setup
-
-
-def fetch(graph: Graph, sources: bool) -> tuple[Record, ...]:
-    return graph.get_with_sources() if sources else graph.get()
-
-
-def check_files(records: tuple[Record, ...], *, sources: bool) -> None:
+def check_files(records: tuple[Record, ...]) -> None:
     for record in records:
         assert set(record.files) == set(record.file_names)
         assert all(path.read_bytes() == b"artifact\n" * 512 for path in record.files.values())
-        if sources and record.source is not None:
+        assert (record.source is not None) == record.has_source
+        if record.source is not None:
             assert (record.source / "block.sv").read_text() == "module block; endmodule\n"

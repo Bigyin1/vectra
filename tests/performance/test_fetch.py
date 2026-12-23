@@ -1,59 +1,28 @@
-"""Whole-tree and incremental materialization, including the same Graph repeated."""
-
-from __future__ import annotations
-
-from functools import partial
+"""Measure a native Conan installation with a cold or populated disk cache."""
 
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
 
-from tests.graph_helpers import Graph
-from tests.performance.support import Content, Registry, check_files, fetch, graph_setup
-from vectra.api.records import Record
+from tests.performance.support import Content, Registry, check_files
+from vectra.api.catalog import Catalog
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
 
 
 @pytest.mark.parametrize("content", ["files", "scm", "mixed"])
-@pytest.mark.parametrize("sources", [False, True], ids=["files-only", "with-sources"])
-@pytest.mark.parametrize("state", ["cold", "disk", "object"])
+@pytest.mark.parametrize("state", ["cold", "disk"])
 def test_full_tree(
-    benchmark: BenchmarkFixture,
-    registry: Registry,
-    content: Content,
-    *,
-    sources: bool,
-    state: str,
+    benchmark: BenchmarkFixture, registry: Registry, content: Content, state: str
 ) -> None:
     dataset = registry.dataset("shared", 8, content)
-    benchmark.extra_info.update(nodes=8, content=content, sources=sources, cache=state)
-    records = benchmark.pedantic(
-        partial(fetch, sources=sources),
-        setup=graph_setup(registry, dataset, state, sources=sources),
-        rounds=3,
-    )
-    assert {r.ref for r in records} == {r.ref for r in dataset.records}
-    check_files(records, sources=sources)
-    assert all((r.source is not None) == (sources and r.has_source) for r in records)
+    reader = registry.reader()
+    if state == "disk":
+        dataset.resolve(reader, install=True)
 
+    def setup() -> tuple[tuple[Catalog], dict[str, bool]]:
+        return (registry.reader() if state == "cold" else reader,), {"install": True}
 
-def incremental_fetch(graph: Graph) -> tuple[Record, ...]:
-    root = graph.requirements[-1]
-    selected = (*(record.ref for record in graph.dependencies(root)), root)
-    first = graph.get_with_sources(selected)
-    all_records = graph.get_with_sources()
-    assert graph.get_with_sources(selected) == first
-    return all_records
-
-
-@pytest.mark.parametrize("state", ["cold", "disk"])
-def test_incremental_tree(benchmark: BenchmarkFixture, registry: Registry, state: str) -> None:
-    dataset = registry.dataset("shared", 8, "mixed")
-    benchmark.extra_info.update(nodes=8, selected=3, cache=state)
-    records = benchmark.pedantic(
-        incremental_fetch,
-        setup=graph_setup(registry, dataset, state),
-        rounds=3,
-    )
-    assert {r.ref for r in records} == {r.ref for r in dataset.records}
-    check_files(records, sources=True)
+    benchmark.extra_info.update(nodes=8, content=content, cache=state)
+    graph = benchmark.pedantic(dataset.resolve, setup=setup, rounds=3)
+    dataset.check(graph)
+    check_files(graph.records)

@@ -3,7 +3,6 @@
 from pathlib import Path
 from shutil import which
 from subprocess import run
-from unittest.mock import patch
 
 import pytest
 
@@ -215,8 +214,7 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
 ) -> None:
     env, project, macro = macro_project
     reader = env.new_catalog()
-    with patch.object(reader._client, "install", wraps=reader._client.install) as fetch:
-        abstract = source_list(reader, project, "soc", exclude_macros=True, target="synth")
+    abstract = source_list(reader, project, "soc", exclude_macros=True, target="synth")
     assert tuple(path.name for path in abstract.files) == (
         "shared.sv",
         "only_macro.sv",
@@ -225,7 +223,6 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
     )
     assert abstract.tops == ("soc",)
     assert not abstract.defines and abstract.macros == (macro,)
-    assert not any(call.args[1].get(str(macro)) for call in fetch.call_args_list)
 
     other = source_list(reader, project, "unrelated", exclude_macros=True, target="synth")
     assert other.files == abstract.files

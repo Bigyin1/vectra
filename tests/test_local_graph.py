@@ -41,8 +41,7 @@ def test_unpublished_consumer_resolves_shared_dependencies(local_catalog: Catalo
         (left.ref, leaf.ref),
         (right.ref, leaf.ref),
     }
-    native_order = tuple(map(Ref, graph._native.references))
-    assert tuple(record.ref for record in graph.get()) == native_order
+    assert graph.consumers_first[-1] == leaf.ref
     assert graph.root_ref == root.ref
     with pytest.raises(NotFound):
         catalog.get(Ref.from_fields(**root.ref.to_dict()))

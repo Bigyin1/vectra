@@ -63,13 +63,6 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     def _artifact_paths(self) -> Mapping[str, str]:
         return self.artifacts
 
-    def dependency_packages(self, catalog: Catalog) -> dict[Ref, Record]:
-        """Resolve the locked graph and fetch artifacts only for direct inputs."""
-        graph = self._resolve(catalog)
-        return {
-            item.ref.without_revision(): graph.artifact(item.ref) for item in graph.dependencies()
-        }
-
     @property
     def lockfile(self) -> Path:
         """The checked-in Conan lockfile alongside the recipe."""
@@ -125,12 +118,13 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             record.files = dict(files)
         record.external_names = external_names
 
-    def _resolve(self, catalog: Catalog) -> Graph:
+    def _resolve(self, catalog: Catalog, *, install: bool = False) -> Graph:
         return Graph(
             catalog,
             self._package_ref,
             lockfile=self.lockfile,
             recipe_file=Path(self.recipe_folder) / "conanfile.py",
+            install=install,
         )
 
     def _package_payload(self, payload: JSON = None) -> JSON:

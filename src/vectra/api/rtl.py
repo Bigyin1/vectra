@@ -34,9 +34,11 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     exclude_macros: bool = False,
     config: VectraConfig | None = None,
     lockfile: Path | None = None,
+    input_name: str | None = None,
 ) -> SourceList:
     """Generate the source list of a local recipe or published RTL package.
 
+    Set input_name to select a direct RTL dependency with the consumer's Conan options.
     Working recipes require their checked-in lockfile. Omitting the target or
     requesting an undeclared standard target uses the component's ``default``.
     The requested mode still determines which targets to select in dependencies.
@@ -62,6 +64,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             exclude_macros=exclude_macros,
             config=settings,
             lockfile=lockfile,
+            input_name=input_name,
         )
         return prepare_inputs(sources, sort_packages=settings.sort_packages)
 

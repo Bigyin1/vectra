@@ -97,31 +97,27 @@ class ConanClient(ConanCommands):
 
     def install(
         self,
-        requires: tuple[str, ...],
-        sources: Mapping[str, bool],
+        path: Path | None = None,
         *,
+        requires: tuple[str, ...] = (),
         lockfile: Path | None = None,
-        options: tuple[str, ...] = (),
+        update: bool = False,
+        sources: bool = True,
     ) -> NativeGraph:
-        """Install selected references without generating consumer files."""
-        source_args = tuple(
-            argument
-            for reference, enabled in sources.items()
-            for argument in ("--conf:host", f"{reference}:tools.build:download_source={enabled}")
-        )
+        """Resolve and install the original consumer, leaving options and caching to Conan."""
+        consumer = (str(path),) if path is not None else _require_args(requires)
         result = cast(
             Mapping[str, object],
             self.run(
                 "install",
-                *_require_args(requires),
+                *consumer,
                 "--lockfile",
                 str(lockfile) if lockfile is not None else "",
                 "--build=never",
                 "--conf:host",
-                "*:tools.build:download_source=False",
-                *source_args,
+                f"*:tools.build:download_source={sources}",
                 "--envs-generation=false",
-                *(flag for option in options for flag in ("-o:h", option)),
+                *(("--update",) if update else ()),
                 *self.source_args,
             ),
         )

@@ -12,11 +12,13 @@ from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
 
+from ....api.errors import InvalidPackage
 from ....api.records import Ref
 from ...log_sections import section
 from ...packages.graph import Graph
+from ..metadata import has_rtl_inputs
 from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock
-from .component import ComponentSources
+from .component import ComponentSources, declared_sources, working_sources
 from .targets import select_components
 
 if TYPE_CHECKING:
@@ -37,23 +39,24 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     exclude_macros: bool,
     config: VectraConfig,
     lockfile: Path | None = None,
+    input_name: str | None = None,
 ) -> SourceList:
     """Resolve the target and collect its inputs in declaration order."""
     started = perf_counter()
-    if isinstance(project, Ref):
-        graph = Graph(catalog, project, lockfile=lockfile)
-        recipe = None
-    else:
-        recipe = project
-        graph = recipe._resolve(catalog)
-    log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
-    with section(log, "Resolve RTL components for %s", graph.root_ref):
-        selections, macros = select_components(
-            graph, target, top, recipe=recipe, exclude_macros=exclude_macros
-        )
+    graph = (
+        Graph(catalog, project, lockfile=lockfile, install=True)
+        if isinstance(project, Ref)
+        else project._resolve(catalog, install=True)
+    )
+    ref, root = _source_root(graph, project, input_name, target)
+    if top is not None:
+        root = replace(root, fixed_top=top)
+    log.debug("RTL build context for %s: %s", ref, dict(context))
+    with section(log, "Resolve RTL components for %s", ref):
+        selections, macros = select_components(graph, ref, root, exclude_macros=exclude_macros)
         blocks = _resolve_components(graph, selections, context)
         sources = _merge_sources(
-            graph.root_ref,
+            ref,
             blocks,
             macros,
             config=config,
@@ -69,6 +72,19 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
     return sources
+
+
+def _source_root(
+    graph: Graph, project: PackageRecipe | Ref, input_name: str | None, target: str | None
+) -> tuple[Ref, ComponentSources]:
+    if input_name is not None:
+        for record in graph.dependencies():
+            if record.ref.package_name == input_name and has_rtl_inputs(record):
+                return record.ref, declared_sources(graph, record, target, is_root=True)
+        raise InvalidPackage(f"Expected a direct RTL input named {input_name}")
+    if isinstance(project, Ref):
+        return graph.root_ref, declared_sources(graph, graph.record, target, is_root=True)
+    return graph.root_ref, working_sources(project, target)
 
 
 def _resolve_components(

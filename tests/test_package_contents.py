@@ -57,10 +57,9 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         assert metadata in graph.records
         assert not any(path.is_dir() for path in reader._client.home.rglob("artifacts"))
         assert not any(call.args[0] == "install" for call in commands.call_args_list)
-        ready = graph.get((ref,))[0]
+        ready = reader.get(ref)
         assert ready.binary_ref == leaf.binary_ref
         assert ready.files["cpu.lib"].read_bytes() == artifact.read_bytes()
-        assert graph.get((ref,))[0] is ready
         assert sum(call.args[0] == "install" for call in commands.call_args_list) == 1
         assert type(next(item for item in graph.records if item.ref == ref)) is Record
 

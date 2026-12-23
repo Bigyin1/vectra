@@ -381,7 +381,7 @@ def test_progress_does_not_resolve_workspace_twice(
         with trace_operations() as trace:
             result = CliRunner().invoke(app, args, env={"CONAN_LOG_LEVEL": "quiet"})
         assert result.exit_code == 0, result.stderr
-        assert [command[:2] for command in trace.commands] == [("graph", "info")]
+        assert [command[:2] for command in trace.commands] == [("install", str(path))]
         assert trace.recipe_reads == 1
         assert ("workspace=1, packaged=0" in result.stderr) is (level != "warning")
         outputs.add(result.stdout)

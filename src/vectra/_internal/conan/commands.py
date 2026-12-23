@@ -193,7 +193,9 @@ def _command_detail(arguments: tuple[str, ...], message: str) -> str:
     match arguments:
         case ("download" | "upload", ref, *_) | ("cache", "path", ref, *_):
             return message if ref in message else f"{message}\nPackage: {ref}"
-        case ("export-pkg", path, *_) | ("lock", "create", path, *_):
+        case ("export-pkg" | "install", path, *_) | ("lock", "create", path, *_) if (
+            not path.startswith("-")
+        ):
             return message if path in message else f"{message}\nRecipe: {path}"
         case ("workspace", _, path, *_):
             return message if path in message else f"{message}\nWorkspace input: {path}"

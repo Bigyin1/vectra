@@ -7,7 +7,6 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from dulwich import porcelain
@@ -234,54 +233,6 @@ def test_warm_operations_do_not_redownload_recipes(
     assert sum(args[0] == "install" for args in calls) == (operation == "get")
 
 
-def test_graph_batch_downloads_sources_and_artifacts_into_a_fresh_reader(
-    remote_catalog: Catalog, tmp_path: Path, checkout: Path, git_origin: Path
-) -> None:
-    (remote_catalog._client.home / "global.conf").write_text("core.scm:local_url=allow\n")
-    leaf = publish(
-        remote_catalog,
-        FIXTURE_RECIPE,
-        PackageInput(
-            Ref.from_fields("soc", "leaf", "rtl", None, "1.0"),
-            source=checkout,
-        ),
-    )
-    artifact = tmp_path / "report.txt"
-    artifact.write_text("server artifact")
-    parent = publish(
-        remote_catalog,
-        FIXTURE_RECIPE,
-        PackageInput(
-            Ref.from_fields("soc", "parent", "rtl", None, "1.0"),
-            source=checkout,
-            files={"report": artifact},
-        ),
-        dependencies=(leaf.ref,),
-    )
-    artifact.unlink()
-    shutil.rmtree(checkout)
-    home = tmp_path / "batch-reader"
-    home.mkdir()
-    shutil.copyfile(remote_catalog._client.home / "remotes.json", home / "remotes.json")
-    (home / "global.conf").write_text("core.scm:local_url=allow\n")
-    reader = Catalog(configured_home(home), remote="catalog")
-    graph = Graph(
-        reader,
-        PackageInput(Ref.from_fields("soc", "top", "rtl", None, "1.0")),
-        dependencies=(parent.ref,),
-    )
-    with patch.object(reader._client, "run", wraps=reader._client.run) as command:
-        fetched = graph.get_with_sources((leaf.ref, parent.ref))
-        assert all(
-            record.source is not None and (record.source / "cpu.sv").is_file() for record in fetched
-        )
-        assert fetched[1].files["report"].read_text() == "server artifact"
-        assert graph.catalog is reader
-        shutil.rmtree(git_origin)
-        assert graph.get_with_sources((parent.ref,))[0] is fetched[1]
-        assert command.call_count == 1 and command.call_args.args[0] == "install"
-
-
 def test_remote_latest_and_locked_graphs_survive_new_revisions(
     remote_catalog: Catalog, tmp_path: Path
 ) -> None:
@@ -303,7 +254,7 @@ def test_remote_latest_and_locked_graphs_survive_new_revisions(
     assert Graph(reader, root, dependencies=(dependency,), lockfile=lock).requirements == (
         first.ref,
     )
-    assert graph.get((dependency,))[0].ref == first.ref
+    assert graph.info(dependency).ref == first.ref
     assert set(registry_refs(reader)) == {first.ref, second.ref}
     missing = Ref.from_fields(**logical.to_dict(), revision="a" * 32)
     with pytest.raises(CatalogError):

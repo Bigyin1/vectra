@@ -93,7 +93,7 @@ def test_install_reports_unattributed_requests_without_guessing(
         patch.object(catalog._client, "_execute", side_effect=failure),
         pytest.raises(CatalogError) as caught,
     ):
-        catalog._client.install(refs, {"demo.other/1.0": False})
+        catalog._client.install(requires=refs)
     message = str(caught.value)
     assert reason in message
     assert f"Requested packages: {', '.join(refs)}" in message
@@ -109,7 +109,7 @@ def test_install_identifies_a_single_request_and_redacts_credentials(tmp_path: P
         patch.object(catalog._client, "_execute", side_effect=failure),
         pytest.raises(CatalogError) as caught,
     ):
-        catalog._client.install((ref,), {ref: True})
+        catalog._client.install(requires=(ref,))
     assert f"Requested packages: {ref}" in str(caught.value)
     assert "https://***@example.test/conan" in str(caught.value)
     assert "example-secret" not in str(caught.value)
@@ -123,6 +123,7 @@ def test_install_identifies_a_single_request_and_redacts_credentials(tmp_path: P
         ("upload", "demo.cpu/1.0#abcd"),
         ("cache", "path", "demo.cpu/1.0#abcd"),
         ("export-pkg", "/project/conanfile.py"),
+        ("install", "/project/conanfile.py"),
         ("lock", "create", "/project/conanfile.py"),
         ("workspace", "add", "/project"),
     ],

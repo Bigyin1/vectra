@@ -6,7 +6,7 @@ from functools import cached_property
 
 from ...api.errors import InvalidPackage
 from ...api.records import Ref
-from .types import NativeGraph, NativePackage, declared_requirements, resolved_options
+from .types import NativeGraph, NativePackage, declared_requirements
 
 
 class ResolvedConanGraph:
@@ -30,26 +30,6 @@ class ResolvedConanGraph:
                 f"{ref} ({', '.join(options)})" for ref, options in graph.options_conflicts.items()
             )
             raise InvalidPackage(f"Incompatible Conan options for {details}")
-        self._options = self._host_options()
-
-    def _host_options(self) -> dict[str, dict[str, str]]:
-        options: dict[str, dict[str, str]] = {}
-        for node in self.native.nodes:
-            if node is self.native.root or node.ref is None or node.conanfile.context != "host":
-                continue
-            current = resolved_options(node.conanfile)
-            if options.setdefault(node.ref.name, current) != current:
-                raise InvalidPackage(f"Incompatible Conan options for {node.ref.name}")
-        return options
-
-    @property
-    def install_options(self) -> tuple[str, ...]:
-        """Replay the resolved options when materializing this graph's inputs."""
-        return tuple(
-            f"{package}/*:{option}={value}"
-            for package, options in self._options.items()
-            for option, value in options.items()
-        )
 
     @cached_property
     def references(self) -> tuple[str, ...]:
@@ -84,10 +64,6 @@ class ResolvedConanGraph:
             for node in self.native.nodes
             if node.recipe == "Editable"
         )
-
-    def binary_reference(self, ref: Ref) -> str:
-        """Use Conan's binary selection for a package already in this graph."""
-        return self.package(ref).pref.repr_notime()
 
     def validate_root(self, ref: Ref) -> None:
         native_ref = self.native.root.ref

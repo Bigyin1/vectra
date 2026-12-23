@@ -4,106 +4,80 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
-from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
 from ....api.records import Record, Ref
-from ...log_sections import section
 from ...packages.graph import Graph
 from ..metadata import has_rtl_inputs, is_macro
 from ..model import RtlTarget, TargetOverride
 from ..sources.manifest import SelectedTarget
-from .component import ComponentSources, declared_sources, working_sources
-
-if TYPE_CHECKING:
-    from ....api.recipes import PackageRecipe
+from .component import ComponentSources, declared_sources
 
 log = logging.getLogger(__name__)
 
 
+def _rtl_edges(graph: Graph, root: Ref) -> Iterator[tuple[Ref, dict[str, Ref]]]:
+    """Visit RTL consumers before their inputs, including branches hidden by macro filters."""
+    reachable = {root}
+    for ref in graph.consumers_first:
+        if ref in reachable:
+            children = {
+                item.ref.package_name: item.ref
+                for item in graph.dependencies(ref)
+                if has_rtl_inputs(item)
+            }
+            reachable.update(children.values())
+            yield ref, children
+
+
 def select_components(
-    graph: Graph,
-    target: str | None,
-    top: str | None,
-    *,
-    recipe: PackageRecipe | None,
-    exclude_macros: bool,
+    graph: Graph, root_ref: Ref, root: ComponentSources, *, exclude_macros: bool
 ) -> tuple[dict[Ref, ComponentSources], tuple[Ref, ...]]:
     log.info(
-        "Collecting RTL sources for %s (target %s)",
-        graph.root_ref,
-        target if target is not None else RtlTarget.DEFAULT,
+        "Collecting RTL sources for %s (target %s)", root_ref, root.target or RtlTarget.DEFAULT
     )
-    dependencies, macros = rtl_dependencies(graph, exclude_macros=exclude_macros)
-    log.debug(
-        "Selected %d RTL dependencies (exclude macros: %s)", len(dependencies), exclude_macros
-    )
-    materialized = _fetch_sources(graph, dependencies, include_root=recipe is None)
-    root = (
-        declared_sources(graph, materialized[graph.root_ref], target)
-        if recipe is None
-        else working_sources(recipe, target)
-    )
-    if top is not None:
-        root = replace(root, fixed_top=top)
-    root_targets = root.configuration.definition.dependency_targets
-    if root_targets:
-        _validate_root_targets(graph, root_targets, dependencies, exclude_macros=exclude_macros)
-    return _select_sources(graph, materialized, root), macros
-
-
-def _validate_root_targets(
-    graph: Graph,
-    root_targets: Mapping[str, str],
-    dependencies: tuple[Record, ...],
-    *,
-    exclude_macros: bool,
-) -> None:
-    unknown = root_targets.keys() - {record.ref.package_name for record in dependencies}
-    if unknown and exclude_macros:
-        # A physical run may omit whole macro subtrees from the same manifest.
-        all_rtl, _ = rtl_dependencies(graph, exclude_macros=False)
-        unknown.difference_update(record.ref.package_name for record in all_rtl)
-    if unknown:
-        names = ", ".join(sorted(unknown))
-        raise InvalidPackage(f"Unknown RTL dependencies of {graph.root_ref}: {names}")
-
-
-def _select_sources(
-    graph: Graph, materialized: Mapping[Ref, Record], root: ComponentSources
-) -> dict[Ref, ComponentSources]:
     root_targets = root.configuration.definition.dependency_targets
     requests: defaultdict[Ref, dict[Ref, str]] = defaultdict(dict)
     selections = {}
-    for ref in graph.consumers_first:
-        if ref == graph.root_ref:
-            selected = root
-        elif ref in requests:
+    macros = []
+    unknown = set(root_targets)
+    for ref, children in _rtl_edges(graph, root_ref):
+        unknown.difference_update(children)
+        selected = root
+        if ref != root_ref:
+            if ref not in requests:
+                continue
+            record = graph.info(ref)
+            macro = is_macro(record)
+            if macro:
+                macros.append(ref)
+            if exclude_macros and macro:
+                continue
             selected = _requested_sources(
-                graph, materialized[ref], requests[ref], root_targets.get(ref.package_name)
+                graph,
+                root_ref,
+                record,
+                requests[ref],
+                root_target=root_targets.get(ref.package_name),
             )
-        else:
-            continue
-        with section(
-            log,
-            "RTL component %s: root=%s requested=%s selected=%s dependency default=%s",
-            ref,
-            selected.root,
-            selected.target or RtlTarget.DEFAULT,
-            selected.configuration.name,
-            selected.configuration.dependency_default,
-        ):
-            selections[ref] = selected
-            _request_dependency_targets(
-                graph, ref, selected.configuration, requests, materialized=materialized
-            )
-    return dict(reversed(selections.items()))
+        selections[ref] = selected
+        _request_dependency_targets(
+            ref, selected.configuration, requests, children, is_root=ref == root_ref
+        )
+
+    _check_targets(root_ref, unknown, direct=False)
+    return dict(reversed(selections.items())), tuple(reversed(macros))
 
 
 def _requested_sources(
-    graph: Graph, record: Record, requests: Mapping[Ref, str], root_target: str | None
+    graph: Graph,
+    root_ref: Ref,
+    record: Record,
+    requests: Mapping[Ref, str],
+    *,
+    root_target: str | None,
 ) -> ComponentSources:
     """All consumers have submitted their requests before this component is visited."""
     target = root_target or next(iter(requests.values()))
@@ -123,7 +97,7 @@ def _requested_sources(
     for item in overrides:
         log.warning(
             "Root %s selects RTL target %r for %s (selected %r). %s requested %r.",
-            graph.root_ref,
+            root_ref,
             target,
             record.ref,
             local_target,
@@ -133,22 +107,25 @@ def _requested_sources(
     return replace(selected, overrides=overrides)
 
 
+def _check_targets(parent: Ref, unknown: set[str], *, direct: bool) -> None:
+    if unknown:
+        scope = "direct RTL" if direct else "RTL"
+        names = ", ".join(sorted(unknown))
+        raise InvalidPackage(f"Unknown {scope} dependencies of {parent}: {names}")
+
+
 def _request_dependency_targets(
-    graph: Graph,
     parent: Ref,
     selection: SelectedTarget,
     requests: defaultdict[Ref, dict[Ref, str]],
+    children: Mapping[str, Ref],
     *,
-    materialized: Mapping[Ref, Record],
+    is_root: bool,
 ) -> None:
-    children = {record.ref.package_name: record.ref for record in _rtl_children(graph, parent)}
     targets = selection.definition.dependency_targets
-    if parent != graph.root_ref and (unknown := targets.keys() - children.keys()):
-        names = ", ".join(sorted(unknown))
-        raise InvalidPackage(f"Unknown direct RTL dependencies of {parent}: {names}")
+    if not is_root:
+        _check_targets(parent, targets.keys() - children.keys(), direct=True)
     for name, child in children.items():
-        if child not in materialized:
-            continue
         requested = targets.get(name, selection.dependency_default)
         log.debug(
             "RTL dependency %s -> %s: target=%s override=%s",
@@ -158,35 +135,3 @@ def _request_dependency_targets(
             name in targets,
         )
         requests[child][parent] = requested
-
-
-def _fetch_sources(
-    graph: Graph, dependencies: tuple[Record, ...], *, include_root: bool
-) -> dict[Ref, Record]:
-    refs = tuple(record.ref for record in dependencies)
-    if include_root:
-        refs = (*refs, graph.root_ref)
-    return {record.ref: record for record in graph.get_with_sources(refs)}
-
-
-def rtl_dependencies(
-    graph: Graph, *, exclude_macros: bool
-) -> tuple[tuple[Record, ...], tuple[Ref, ...]]:
-    visible = {record.ref for record in _rtl_children(graph, graph.root_ref)}
-    records = []
-    macros = []
-    for ref in graph.consumers_first:
-        if ref not in visible:
-            continue
-        record = graph.info(ref)
-        if is_macro(record):
-            macros.append(ref)
-            if exclude_macros:
-                continue
-        records.append(record)
-        visible.update(child.ref for child in _rtl_children(graph, ref))
-    return tuple(reversed(records)), tuple(reversed(macros))
-
-
-def _rtl_children(graph: Graph, ref: Ref) -> tuple[Record, ...]:
-    return tuple(child for child in graph.dependencies(ref) if has_rtl_inputs(child))

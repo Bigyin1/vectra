@@ -15,7 +15,7 @@ from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, rtl_recipe
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, Conflict, InvalidPackage
+from vectra.api.errors import CatalogError, InvalidPackage
 from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
 
@@ -84,7 +84,7 @@ def test_native_discovery_supplies_working_sources_instead_of_cached_sources(
     source = workspace.open(rtl.ref)
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, rtl.ref.without_revision())
-    installed = graph.get_with_sources()[0]
+    installed = graph.records[0]
     assert installed.is_editable and installed.source == source
     assert not installed.source.is_relative_to(catalog._client.cache_directory)
     assert catalog.get_with_sources(rtl.ref).source == source
@@ -93,7 +93,7 @@ def test_native_discovery_supplies_working_sources_instead_of_cached_sources(
     with pytest.raises(AttributeError):
         installed.is_editable = False  # type: ignore[misc]
     (source / "cpu.sv").write_text("working version")
-    ready_source = graph.get()[0].source
+    ready_source = graph.records[0].source
     assert ready_source is not None and (ready_source / "cpu.sv").read_text() == "working version"
     workspace.remove(source)
     assert (source / "conanfile.py").is_file()
@@ -119,17 +119,13 @@ def test_mixed_graph_batches_cached_and_editable_packages(
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(rtl.ref)
     monkeypatch.chdir(workspace.path.parent)
-    graph = Graph(catalog, parent.ref)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
-        selected = graph.get_with_sources((rtl.ref.without_revision(),))
-        assert len(selected) == 1 and selected[0].source == source
-        assert selected[0].is_editable
-        assert not commands.call_args_list
-        ready = graph.get_with_sources()
-        assert sum(call.args[0] == "install" for call in commands.call_args_list) == 1
-    assert len(ready) == 2 and sum(record.is_editable for record in ready) == 1
-    with patch.object(catalog._client, "run", side_effect=AssertionError("Conan I/O")):
-        assert graph.get_with_sources() == ready
+        graph = Graph(catalog, parent.ref, install=True)
+        assert [call.args[0] for call in commands.call_args_list] == ["install"]
+    assert len(graph.records) == 2
+    editable = graph.info(rtl.ref.without_revision())
+    assert editable.is_editable and editable.source == source
+    assert not graph.record.is_editable
 
 
 def test_editable_artifact_paths_can_exist_only_after_local_build(
@@ -154,14 +150,14 @@ def test_editable_artifact_paths_can_exist_only_after_local_build(
     source = workspace.open(record.ref)
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, record.ref)
-    editable = graph.get()[0]
+    editable = graph.records[0]
     path = source / "artifacts/timing/cpu.lib"
     assert editable.is_editable and editable.files == {"timing/cpu.lib": path}
     assert not path.exists()
-    assert graph.get_with_sources()[0].source == source
+    assert graph.records[0].source == source
     path.parent.mkdir(parents=True)
     path.write_text("locally built library")
-    assert graph.get()[0].files["timing/cpu.lib"].read_text() == "locally built library"
+    assert graph.records[0].files["timing/cpu.lib"].read_text() == "locally built library"
 
 
 def test_workspace_consumer_can_save_and_reuse_native_lockfile(
@@ -174,7 +170,7 @@ def test_workspace_consumer_can_save_and_reuse_native_lockfile(
     graph = Graph(catalog, local, dependencies=(rtl.ref.without_revision(),))
     lock = graph.create_lockfile(tmp_path / "project.lock")
     locked = Graph(catalog, local, dependencies=(rtl.ref.without_revision(),), lockfile=lock)
-    assert locked.get_with_sources()[0].source == source
+    assert locked.records[0].source == source
     assert tuple(sorted(locked.edges)) == tuple(sorted(graph.edges))
 
 
@@ -206,30 +202,6 @@ def test_malformed_workspace_is_reported_as_catalog_error(catalog: Catalog, tmp_
         _ = Workspace(catalog, path).members
     with pytest.raises(InvalidPackage, match=r"conanws\.yml"):
         Workspace(catalog, tmp_path / "workspace.yaml")
-
-
-def test_a_cached_snapshot_does_not_silently_switch_to_new_editables(
-    *,
-    catalog: Catalog,
-    rtl: Record,
-    checkout: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    parent = publish(
-        catalog,
-        FIXTURE_RECIPE,
-        PackageInput(Ref("soc.parent.rtl/1.0"), source=checkout),
-        dependencies=(rtl.ref,),
-    )
-    snapshot = Graph(catalog, parent.ref)
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
-    source = workspace.open(rtl.ref)
-    monkeypatch.chdir(workspace.path.parent)
-    with pytest.raises(Conflict, match="Workspace changed"):
-        snapshot.get_with_sources()
-    ready = Graph(catalog, parent.ref).get_with_sources((rtl.ref.without_revision(),))
-    assert ready[0].is_editable and ready[0].source == source
 
 
 def test_open_does_not_adopt_an_unrelated_existing_directory(

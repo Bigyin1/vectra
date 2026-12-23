@@ -47,7 +47,7 @@ def test_project_resolves_and_publishes_the_declared_exact_version(
     env.publish(PackageInput(Ref("shared.stdlib/2.0")))
     locked = Graph(env.catalog, record, dependencies=(requirement,), lockfile=lock)
     assert locked.requirements == (first.ref,)
-    assert locked.get()[0].files["rtl.sv"].read_text() == "first"
+    assert env.catalog.get(locked.requirements[0]).files["rtl.sv"].read_text() == "first"
     published = env.publish(record, dependencies=(requirement,), lockfile=lock)
     consumer = env.new_catalog()
     assert Graph(consumer, published.ref).requirements == (first.ref,)

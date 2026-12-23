@@ -15,6 +15,7 @@ from tests.sandbox import Sandbox
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
+from vectra.api.install import install
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import ComponentKind, Ref
 from vectra.api.rtl import source_list
@@ -60,7 +61,10 @@ targets:
         record = recipe.publish(catalog)
     assert [
         call.args[4] for call in commands.call_args_list if call.args[:2] == ("graph", "info")
-    ] == [str(project / "conanfile.py")] * 2
+    ] == [str(project / "conanfile.py")]
+    assert [call.args[1] for call in commands.call_args_list if call.args[0] == "install"] == [
+        str(project / "conanfile.py")
+    ]
     assert [call.args[1] for call in commands.call_args_list if call.args[0] == "export-pkg"] == [
         str(project / "conanfile.py")
     ]
@@ -153,28 +157,25 @@ class Design(PackageRecipe):
     )
     assert second.ref != first.ref
 
-    with (
-        patch(
-            "vectra._internal.conan.lockfile.save_lockfile",
-            side_effect=AssertionError("Lock write"),
-        ),
-        patch.object(
-            catalog._client, "export_package", wraps=catalog._client.export_package
-        ) as export,
-    ):
-        installed = recipe.dependency_packages(catalog)[dependency]
+    with patch.object(
+        catalog._client, "export_package", wraps=catalog._client.export_package
+    ) as export:
+        installed = install(catalog, recipe)
+        assert installed is not None
+        entry = yaml.safe_load(installed.read_text())["inputs"]["packages"][0]
         recipe.publish(catalog)
-    assert installed.ref == first.ref
-    assert installed.files[artifact.name].read_text() == "original"
+    assert entry["ref"] == str(first.ref)
+    assert Path(entry["artifacts"][artifact.name][0]).read_text() == "original"
     assert export.call_args.kwargs["lockfile"] == recipe.lockfile
     assert recipe.lockfile.read_bytes() == lock
 
     create_lockfile(catalog, recipe.lockfile.parent)
-    assert recipe.dependency_packages(catalog)[dependency].ref == second.ref
+    install(catalog, recipe)
+    assert yaml.safe_load(installed.read_text())["inputs"]["packages"][0]["ref"] == str(second.ref)
 
 
 @pytest.mark.conan_remote
-def test_stage_inputs_fetch_only_direct_artifacts_from_a_cold_cache(
+def test_one_native_install_exposes_only_direct_inputs(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "stage-inputs")
@@ -196,13 +197,14 @@ class Scan(PackageRecipe):
     reader = env.new_catalog()
     recipe = reader.read_recipe(path)
     with trace_operations() as trace:
-        inputs = recipe.dependency_packages(reader)
-
-    assert inputs[netlist.ref.without_revision()].files["soc.v"].read_text() == "netlist"
-    assert inputs[scripts.ref.without_revision()].files["scan.tcl"].read_text() == "script"
-    assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
-    assert trace.package_downloads == 2
-    assert trace.installs == 0
+        manifest = install(reader, recipe)
+    assert manifest is not None
+    groups = yaml.safe_load(manifest.read_text())["inputs"]
+    assert set(groups) == {"be.netlist", "packages"}
+    assert groups["be.netlist"][0]["ref"] == str(netlist.ref)
+    assert [item["ref"] for item in groups["packages"]] == [str(scripts.ref)]
+    assert [cmd[0] for cmd in trace.commands] == ["install"]
+    assert trace.package_downloads == 3
 
 
 @pytest.mark.conan_remote

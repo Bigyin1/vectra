@@ -62,7 +62,6 @@ def test_lockfile_and_graph_keep_old_files_after_new_revision(
         seed=True,
     )
     assert graph.requirements == (first.ref,)
-    assert graph.get((ref,))[0].files["report"].read_text() == "first"
     assert Graph(catalog, root, dependencies=(ref,)).requirements == (second.ref,)
     locked = Graph(catalog, root, dependencies=(ref,), lockfile=lock)
     assert locked.requirements == (first.ref,)
@@ -72,7 +71,7 @@ def test_lockfile_and_graph_keep_old_files_after_new_revision(
     with pytest.raises(CatalogError, match="lockfile"):
         Graph(catalog, root, dependencies=(second.ref,), lockfile=lock)
     with pytest.raises(InvalidPackage, match="Revision"):
-        graph.get((second.ref,))
+        graph.info(second.ref)
 
 
 def test_missing_explicit_revision_does_not_fall_back(catalog: Catalog) -> None:

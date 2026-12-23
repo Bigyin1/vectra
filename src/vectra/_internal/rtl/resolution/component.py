@@ -53,7 +53,9 @@ def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSourc
     )
 
 
-def declared_sources(graph: Graph, record: Record, target: str | None) -> ComponentSources:
+def declared_sources(
+    graph: Graph, record: Record, target: str | None, *, is_root: bool = False
+) -> ComponentSources:
     native_recipe = graph.loaded_recipe(record.ref)
     recipe = native_recipe if isinstance(native_recipe, RtlRecipe) else None
     from_checkout = record.has_source
@@ -74,9 +76,7 @@ def declared_sources(graph: Graph, record: Record, target: str | None) -> Compon
         target,
         models,
         recipe,
-        auto_incdirs=None
-        if record.ref == graph.root_ref
-        else _dependency_auto_incdirs(config_path),
+        auto_incdirs=None if is_root else _dependency_auto_incdirs(config_path),
     )
 
 

@@ -68,54 +68,24 @@ def test_lock_keeps_revision_without_preselection(registry: Registry, tmp_path: 
     assert "--update" not in commands.call_args.args
 
 
-def test_incremental_install_budget(registry: Registry) -> None:
-    graph = registry.dataset("shared", 8, "mixed").resolve(registry.reader())
-    root = graph.requirements[-1]
-    selected = (*(record.ref for record in graph.dependencies(root)), root)
+def test_full_install_budget(registry: Registry) -> None:
+    dataset = registry.dataset("shared", 8, "mixed")
+    reader = registry.reader()
     with (
-        patch.object(graph.catalog._client, "run", wraps=graph.catalog._client.run) as commands,
+        patch.object(reader._client, "run", wraps=reader._client.run) as commands,
         patch.object(Session, "send", autospec=True, side_effect=Session.send) as requests,
         patch.object(Git, "clone", autospec=True, side_effect=Git.clone) as clones,
-        recipe_reads() as reads,
     ):
-        first = graph.get_with_sources(selected)
-        assert clones.call_count == sum(record.has_source for record in first)
-        all_records = graph.get_with_sources()
-        assert clones.call_count == sum(record.has_source for record in all_records)
-        assert [call.args[0] for call in commands.call_args_list] == ["install", "install"]
-        archives = [
-            call.args[1].url
-            for call in requests.call_args_list
-            if call.args[1].method == "GET" and "conan_package.tgz" in call.args[1].url
-        ]
-        assert len(archives) == len(set(archives)), "Repeated binary download"
-        commands.reset_mock()
-        requests.reset_mock()
-        assert graph.get_with_sources() == all_records
-        assert graph.get_with_sources(selected) == first
-        assert not commands.called and not requests.called
-        assert reads.call_count == 0
-    check_files(all_records, sources=True)
-
-
-@pytest.mark.parametrize("sources", [False, True], ids=["files-only", "with-sources"])
-def test_full_install_budget(registry: Registry, *, sources: bool) -> None:
-    graph = registry.dataset("shared", 8, "mixed").resolve(registry.reader())
-    with (
-        patch.object(graph.catalog._client, "run", wraps=graph.catalog._client.run) as commands,
-        patch.object(Session, "send", autospec=True, side_effect=Session.send) as requests,
-        recipe_reads() as reads,
-    ):
-        records = graph.get_with_sources() if sources else graph.get()
+        graph = dataset.resolve(reader, install=True)
     assert [call.args[0] for call in commands.call_args_list] == ["install"]
-    assert reads.call_count == 0
+    assert clones.call_count == sum(record.has_source for record in graph.records)
     archives = Counter(
         call.args[1].url
         for call in requests.call_args_list
         if call.args[1].method == "GET" and "conan_package.tgz" in call.args[1].url
     )
     assert archives and max(archives.values()) == 1
-    check_files(records, sources=sources)
+    check_files(graph.records)
 
 
 def test_snapshot_queries_do_not_perform_io(registry: Registry) -> None:

@@ -6,7 +6,6 @@ import yaml  # type: ignore[import-untyped]
 
 from .._internal.packages.graph import Graph
 from .._internal.rtl.metadata import has_rtl_inputs
-from .._internal.rtl.resolution.targets import rtl_dependencies
 from .catalog import Catalog
 from .errors import InvalidPackage
 from .recipes import PackageRecipe, RtlRecipe
@@ -35,22 +34,12 @@ def install(
     catalog: Catalog, project: PackageRecipe, *, output_dir: Path | None = None
 ) -> Path | None:
     """Warm the RTL cache, or write a manifest of direct inputs for a general recipe."""
-    graph = project._resolve(catalog)
-    direct = tuple(item.ref for item in graph.dependencies())
+    graph = project._resolve(catalog, install=True)
     if isinstance(project, RtlRecipe):
-        rtl, _ = rtl_dependencies(graph, exclude_macros=False)
-        graph.get_with_sources((*direct, *(record.ref for record in rtl)))
         return None
 
     groups: dict[str, list[dict[str, object]]] = {}
-    checkouts = {
-        item.ref: item
-        for item in graph.get_with_sources(
-            tuple(ref for ref in direct if graph.info(ref).has_source)
-        )
-    }
-    for ref in direct:
-        item = checkouts.get(ref) or graph.artifact(ref)
+    for item in graph.dependencies():
         suffix = ".".join(item.ref.package_name.split(".")[2:])
         group = suffix or ("rtl" if has_rtl_inputs(item) else "packages")
         groups.setdefault(group, []).append(_entry(graph, item))

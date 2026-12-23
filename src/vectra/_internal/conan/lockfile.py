@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from conan.api.model import RecipeReference  # type: ignore[import-untyped]
 from conan.api.subapi.lockfile import LockfileAPI  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
 
-from ...api.errors import CatalogError, InvalidPackage
+from ...api.errors import InvalidPackage
 from ..log_sections import error_detail
 from .output import conan_output
-from .types import NativeAPI, NativeGraph
+from .types import NativeAPI
 
 if TYPE_CHECKING:
     from .commands import ConanCommands
@@ -64,18 +61,6 @@ def validate_release_lockfile(path: Path) -> None:
         )
 
 
-def save_lockfile(graph: NativeGraph, output: Path) -> None:
-    """Let Conan create an opaque lockfile from an already resolved graph."""
-    try:
-        with conan_output():
-            lockfile = LockfileAPI.update_lockfile(None, graph, clean=True)
-            LockfileAPI.save_lockfile(lockfile, str(output))
-    except (ConanException, OSError) as error:
-        raise CatalogError(
-            f"Could not save dependency lockfile {output}: {error_detail(error)}"
-        ) from error
-
-
 def check_lock_editables(conan: NativeAPI) -> None:
     editables = {*conan.local.editable_list(), *(conan.workspace.packages() or ())}
     if editables:
@@ -84,15 +69,3 @@ def check_lock_editables(conan: NativeAPI) -> None:
             f"Cannot create a release lockfile while Conan editable packages are active: {names}. "
             "Use the existing lockfile or run 'lock' without active editable packages."
         )
-
-
-@contextmanager
-def install_lockfile(graph: NativeGraph, existing: Path | None) -> Iterator[Path]:
-    """Reuse the project lock or pin a standalone lookup for this install only."""
-    if existing is not None:
-        yield existing
-        return
-    with TemporaryDirectory(prefix="vectra-lock-") as directory:
-        path = Path(directory) / "conan.lock"
-        save_lockfile(graph, path)
-        yield path

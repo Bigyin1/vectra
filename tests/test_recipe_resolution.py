@@ -41,7 +41,6 @@ def test_cached_exact_tree_needs_no_network(
         assert Graph(catalog, root.ref).dependencies() == (left, right)
         graph = Graph(catalog, root.ref)
         assert graph.records == tuple(sorted(tree, key=lambda record: record.ref))
-        assert graph.get((root.ref, left.ref)) == (root, left)
         local = PackageInput(Ref("soc.consumer.rtl/1.0"))
         assert Graph(catalog, local, dependencies=(root.ref,)).requirements == (root.ref,)
 
@@ -66,8 +65,6 @@ def test_fresh_graph_reads_recipes_from_native_paths(
         assert commands.call_count == 1
         assert commands.call_args.args[:2] == ("graph", "info")
         assert "--update" not in commands.call_args.args
-        assert graph.get(tuple(record.ref for record in tree)) == tree
-        assert commands.call_count == 1
 
 
 def test_unpinned_graph_resolves_before_metadata_reads(

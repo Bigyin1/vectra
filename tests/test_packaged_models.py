@@ -149,7 +149,7 @@ def _check_rtl_fetches(reader: Catalog, project: PackageRecipe, *, editable: boo
     assert cold.source_clones == 1
     assert warm.source_clones == warm.recipe_downloads == warm.package_downloads == 0
     for trace in (cold, warm):
-        assert [command[0] for command in trace.commands] == ["graph", "install"]
+        assert [command[0] for command in trace.commands] == ["install"]
 
 
 @pytest.mark.conan_remote
@@ -248,29 +248,6 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
             PackageInput(Ref("demo.consumer/1.0")),
             dependencies=(primary.ref, newer),
         )
-
-
-@pytest.mark.conan_remote
-def test_component_dependencies_download_only_matching_packages(
-    conan_server: LocalServer, tmp_path: Path
-) -> None:
-    env = Sandbox(conan_server, tmp_path / "selective-dependencies", namespace="demo")
-    data = env.publish(env.package(Ref("demo.data/1.0"), files={"data.txt": "dependency"}))
-    library = env.package(_TECH, files={"technology.lef": "library"})
-    library.component_kind = ComponentKind.TECHLIB
-    technology = env.publish(library, dependencies=(data.ref,))
-    design = env.package(Ref("demo.soc/1.0"), sources={"soc.sv": "module soc; endmodule\n"})
-    design.component_kind = ComponentKind.HARD_MACRO
-    soc = env.publish(design, dependencies=(technology.ref,))
-    reader = env.new_catalog()
-
-    with trace_operations() as trace:
-        selected = Graph(reader, soc.ref).artifact(technology.ref)
-
-    assert selected.ref == technology.ref
-    assert selected.files["technology.lef"].read_text() == "library"
-    assert trace.package_downloads == 1
-    assert trace.source_clones == 0
 
 
 @pytest.mark.conan_remote

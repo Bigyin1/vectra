@@ -1695,6 +1695,10 @@ targets: {verif: {filesets: [models]}}
         "filesets: {rtl: {add: [top.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
     )
     project = locked_recipe(publisher, path)
+    selected = rtl.source_list(
+        publisher, project, input_name="ip.cells", target="verif", context=context
+    )
+    assert [file.name for file in selected.files] == ["9t.sv", "custom.sv"]
     for vendor, model in (("custom", "custom.sv"), ("other", "other.sv")):
         sources = rtl.source_list(
             publisher, project, target="verif", context=rtl.BuildContext(eda_vendor=vendor)

@@ -4,6 +4,18 @@ Inherit from one of the two classes exported by `vectra.api.recipes`.
 Each concrete recipe is a Conan recipe in its own directory. Several such
 directories can share a Git repository.
 
+## Dependency installation
+
+Both `vectra install` and `vectra sources` run Conan install once for the
+consumer, with its options, workspace and lockfile. Conan can download
+transitive packages and Git checkouts on the first run. Subsequent runs reuse
+the Conan cache. The manifest lists only direct inputs. RTL filters such as
+`--exclude-macros` affect the file list after installation.
+
+Use `vectra sources --input demo.cpu` to select a direct RTL dependency
+within the same resolution. This preserves options set by the consumer.
+`vectra tree` and `vectra publish` resolve dependencies without installing them.
+
 ## RTL checkout
 
 ```python

@@ -46,18 +46,13 @@ class StoredPackage:
 
     def get(self, *, with_sources: bool = False) -> Record:
         if workspace.editable(self._client, str(self.ref)) is not None:
-            resolved = Graph(self._catalog, self.ref)
-            return (
-                resolved.get_with_sources((self.ref,))
-                if with_sources
-                else resolved.get((self.ref,))
-            )[0]
+            return Graph(self._catalog, self.ref).record
         recipe = self.recipe()
         fetch_source = with_sources and recipe.has_source
         if not recipe.record._packaged_names and not fetch_source:
             return recipe.record._with_contents()
         installed = ResolvedConanGraph(
-            self._client.install((recipe.reference,), {recipe.reference: fetch_source})
+            self._client.install(requires=(recipe.reference,), sources=fetch_source)
         )
         if recipe.reference in installed.editable_references:
             raise Conflict("Workspace changed; resolve the project again")

@@ -9,7 +9,6 @@ from typing import Annotated
 import typer
 
 from .._internal.rtl.formats import as_yaml, file_list
-from .._internal.rtl.metadata import has_rtl_inputs
 from .._internal.rtl.simulation import run_icarus, run_xcelium
 from ..api.catalog import Catalog
 from ..api.errors import InvalidPackage
@@ -96,26 +95,16 @@ def sources(  # noqa: PLR0913
     with command_errors():
         catalog = catalog_for_context(ctx)
         project = catalog.read_recipe(recipe)
-        if input_name is not None:
-            graph = project._resolve(catalog)
-            matches = [
-                dep
-                for dep in graph.dependencies()
-                if dep.ref.package_name == input_name and has_rtl_inputs(dep)
-            ]
-            if len(matches) != 1:
-                raise InvalidPackage(f"Expected a direct RTL input named {input_name}")
-            root = matches[0].ref
-        elif not isinstance(project, RtlRecipe):
+        if input_name is None and not isinstance(project, RtlRecipe):
             raise InvalidPackage("Specify --input NAME to select a direct RTL input")
         if fmt not in ("yaml", "f"):
             raise InvalidPackage("Choose --format f or yaml")
         data = source_list(
             catalog,
-            root if input_name else project,
+            project,
             top,
             target=target,
-            lockfile=project.lockfile,
+            input_name=input_name,
             exclude_macros=exclude_macros,
             config=vectra_config(ctx),
         )

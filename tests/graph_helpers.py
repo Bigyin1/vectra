@@ -6,7 +6,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from vectra._internal.conan import lockfile as locks
+from tests.fixture_publication import save_lockfile
 from vectra._internal.conan.graph import ResolvedConanGraph
 from vectra._internal.packages.graph import Graph as ResolvedGraph
 from vectra._internal.publication import PackageInput
@@ -25,24 +25,20 @@ class Graph(ResolvedGraph):
         *,
         dependencies: tuple[Ref, ...] = (),
         lockfile: Path | None = None,
-        recipe_file: Path | None = None,
+        install: bool = False,
     ) -> None:
         self.catalog = catalog
         lockfile = lockfile.expanduser().absolute() if lockfile is not None else None
         if isinstance(record, Ref):
             if dependencies:
                 raise InvalidPackage("Published graph requirements come from its recipe")
-            super().__init__(catalog, record, lockfile=lockfile)
+            super().__init__(catalog, record, lockfile=lockfile, install=install)
             return
         if record.ref.revision is not None:
             raise InvalidPackage("A local package root must not specify a revision")
-        if recipe_file is not None:
-            super().__init__(catalog, record.ref, lockfile=lockfile, recipe_file=recipe_file)
-            return
-        if any(dependency.without_revision() == record.ref for dependency in dependencies):
-            raise InvalidPackage("A consumer cannot depend on itself")
+        resolve = catalog._client.install if install else catalog._client.graph
         graph = ResolvedConanGraph(
-            catalog._client.graph(
+            resolve(
                 None if dependencies else Path(__file__).with_name("empty_consumer.txt"),
                 requires=tuple(map(str, dependencies)),
                 lockfile=lockfile,
@@ -53,7 +49,7 @@ class Graph(ResolvedGraph):
                 ),
             )
         )
-        self._initialize(catalog, record.ref, graph, lockfile=lockfile, working=True)
+        self._initialize(catalog, record.ref, graph, installed=install, working=True)
 
     @property
     def requirements(self) -> tuple[Ref, ...]:
@@ -67,5 +63,5 @@ class Graph(ResolvedGraph):
 
     def create_lockfile(self, path: str | Path) -> Path:
         output = Path(path).expanduser().resolve()
-        locks.save_lockfile(self._native.native, output)
+        save_lockfile(self._native.native, output)
         return output

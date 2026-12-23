@@ -10,11 +10,13 @@ import yaml  # type: ignore[import-untyped]
 from typer.testing import CliRunner
 
 from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.install import install
 from vectra.api.records import Ref
+from vectra.api.rtl import source_list
 from vectra.testing import LocalServer
 from vectra.tools.main import app
 
@@ -80,9 +82,13 @@ def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> 
         manifest = Path(_cli(client, dft, "install"))
         rtl = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
         assert len(rtl) == 1 and (Path(rtl[0]["source"]) / "soc.sv").is_file()
-        result = yaml.safe_load(
-            _cli(client, dft, "sources", "--input", "demo.soc", "--format", "yaml")
-        )
+        with trace_operations() as trace:
+            result = yaml.safe_load(
+                _cli(client, dft, "sources", "--input", "demo.soc", "--format", "yaml")
+            )
+        assert [cmd[0] for cmd in trace.commands] == ["install"]
+        with pytest.raises(InvalidPackage, match=r"direct RTL input named demo\.cpu"):
+            source_list(client, client.read_recipe(dft / "conanfile.py"), input_name="demo.cpu")
         assert result["tops"] == ["soc"]
         assert "cpu.sv" in {Path(p).name for p in result["files"]}
         assert Path(result["files"][-1]).name == "soc.sv"
