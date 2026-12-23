@@ -40,6 +40,15 @@ mkdir -p .benchmarks
 uv run --frozen pytest tests/performance -m performance --benchmark-json=.benchmarks/results.json
 ```
 
+## RTL resolution
+
+The [RTL adapter](../extensions/rtl/src/vectra_rtl/_internal/resolution/adapter.py)
+collects runtime inputs from a tool context or a catalog. It stops at excluded
+macros before fetching files and captures the selected components, their
+direct dependencies, options and macro metadata in dependency order.
+Target selection and file list assembly use this snapshot. Keep Conan
+queries in the adapter so target changes can be tested independently.
+
 ## RTL corpus
 
 The dedicated `rtl-corpus` CI job runs tests marked `rtl_corpus` with Verilator.
@@ -103,11 +112,15 @@ Follow a request through these packages under `src/vectra`.
   return metadata alone, fetch files or locate a recipe inside a Git checkout.
   Graph lookups use the version as part of the key and check any requested
   revision against Conan's selection.
-- `api/recipes` defines package, primary and stage recipe types.
-  `_internal/publication` pins inputs, checks the upstream release and
-  snapshots declared artifacts for export and upload.
-- `api/runtime` provides tool contexts, typed outputs and stage execution.
-  `_internal/stages` selects compatible results and manages stage snapshots.
+- `api/recipes.py` defines the common package recipe.
+  `_internal/publication` pins direct requirements and
+  snapshots declared artifacts for export and upload. `hooks.py` supplies
+  working and editable behavior. `binary.py` is the template for the
+  standalone `conanfile.py` staged during publication. Keep the import path
+  for graph resolution and installation independent of the publishing flow.
+- `api/runtime/context.py` provides tool inputs. `dependencies.py` handles
+  queries on the shared graph. `execution.py` owns execution and publication.
+  `api/package.py` defines `Package`, `Interface` and `Result`.
 - `tools/cli.py` exports the reusable Typer commands. `tools/common` holds
   shared options and context managers. `tools/conan` handles locks, trees
   and workspaces.
@@ -116,12 +129,17 @@ Follow a request through these packages under `src/vectra`.
   The stub flow exercises these APIs as an external consumer.
 
 
+## Python extensions
+
+The uv workspace includes the [extensions](api/extensions.md) in `extensions/`
+and the application in `examples/stub-flow`. The development group installs
+them together. Build the six distributions with `uv build --all-packages`.
+CI checks the installed core first, then adds extensions and runs the example CLI.
+
 ## RTL code map
 
-The uv workspace includes `addons/rtl`. The development group installs it
-alongside the core. `addons/rtl/src/vectra_rtl/tools` implements RTL project
-initialization, completion and checks. The core wheel can run the stage
-runtime tests without this add-on.
+`extensions/rtl/src/vectra_rtl/tools` implements RTL project initialization,
+completion and checks.
 
 The [RTL API](api/rtl.md) prepares tool inputs. See [package sorting](rtl/compilation.md)
 and [optional validation](rtl/slang.md).
@@ -161,14 +179,14 @@ retrieve a published result from a client with a separate cache.
 ```python
 from pathlib import Path
 
-from vectra.api.runtime import StageContext
+from vectra.api.runtime import Context
 from vectra.testing import environment
 
 
 def test_published_artifact(tmp_path: Path, recipe_path: Path) -> None:
     with environment(tmp_path) as env:
         recipe = env.catalog.read_recipe(recipe_path)
-        published = env.catalog.context(recipe, expected=StageContext).publish()
+        published = env.catalog.prepare(recipe, expected=Context).publish()
 
         downloaded = env.new_catalog().get(published.ref)
         assert downloaded.files["cpu.gds"].is_file()

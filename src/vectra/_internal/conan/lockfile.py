@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from conan.api.model import RecipeReference  # type: ignore[import-untyped]
@@ -33,14 +30,22 @@ def _unpinned_references(path: Path) -> set[str]:
     return unpinned
 
 
-def create_lockfile(client: ConanCommands, recipe: Path, *, update: bool = False) -> Path:
+def development_args(dev: bool) -> tuple[str, ...]:
+    """Activate optional inputs only on the root consumer."""
+    return ("--conf:host", "&:user.vectra:dev=True") if dev else ()
+
+
+def create_lockfile(
+    client: ConanCommands, recipe: Path, *, update: bool = False, dev: bool = False
+) -> Path:
     """Resolve the recipe afresh and write its native lockfile alongside it."""
     output = recipe.with_name("conan.lock")
     client.run(
         "lock",
         "create",
         str(recipe),
-        "--lockfile=",
+        f"--lockfile={output}" if dev and output.exists() and not update else "--lockfile=",
+        *development_args(dev),
         "--lockfile-out",
         str(output),
         *(("--update",) if update else ()),
@@ -84,15 +89,3 @@ def check_lock_editables(conan: NativeAPI) -> None:
             f"Cannot create a release lockfile while Conan editable packages are active: {names}. "
             "Use the existing lockfile or run 'lock' without active editable packages."
         )
-
-
-@contextmanager
-def install_lockfile(graph: NativeGraph, existing: Path | None) -> Iterator[Path]:
-    """Reuse the project lock or pin a standalone lookup for this install only."""
-    if existing is not None:
-        yield existing
-        return
-    with TemporaryDirectory(prefix="vectra-lock-") as directory:
-        path = Path(directory) / "conan.lock"
-        save_lockfile(graph, path)
-        yield path

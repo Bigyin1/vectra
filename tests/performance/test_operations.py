@@ -82,7 +82,7 @@ def test_incremental_install_budget(registry: Registry) -> None:
         assert clones.call_count == sum(record.has_source for record in first)
         all_records = graph.get(with_sources=True)
         assert clones.call_count == sum(record.has_source for record in all_records)
-        assert [call.args[0] for call in commands.call_args_list] == ["install", "install"]
+        commands.assert_not_called()
         archives = [
             call.args[1].url
             for call in requests.call_args_list
@@ -107,7 +107,7 @@ def test_full_install_budget(registry: Registry, *, sources: bool) -> None:
         recipe_reads() as reads,
     ):
         records = graph.get(with_sources=sources)
-    assert [call.args[0] for call in commands.call_args_list] == ["install"]
+    commands.assert_not_called()
     assert reads.call_count == 0
     archives = Counter(
         call.args[1].url

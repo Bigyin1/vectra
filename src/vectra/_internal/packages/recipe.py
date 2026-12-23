@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING
 
 import yaml  # type: ignore[import-untyped]
+from pydantic import TypeAdapter
 
-from ...api.errors import CatalogError, InvalidPackage
-from ...api.records import Record, Ref
+from ...api.errors import CatalogError, Conflict, InvalidPackage
+from ...api.records import Record
 from ..conan.client import ConanClient
-from ..conan.types import NativePackage
-from .metadata import PackageMetadata, validate_artifact_name
+from ..conan.graph import ResolvedConanGraph
+from ..conan.types import NativeNode, NativePackage, is_editable, project_recipe, resolved_options
+from .metadata import PackageMetadata
 from .references import from_conan_reference
 from .repository import Repository
+
+if TYPE_CHECKING:
+    from ...api.recipes import Input
+
+_EDITABLE_FILES = TypeAdapter(dict[str, str])
 
 
 class StoredRecipe:
@@ -25,20 +33,31 @@ class StoredRecipe:
         directory: Path,
         *,
         reference: str,
-        conan_data: Mapping[str, object] | None = None,
-        is_editable: bool = False,
+        node: NativeNode | None = None,
     ) -> None:
         self.reference = reference
         expected = from_conan_reference(reference)
         self.directory = directory
         try:
-            self.is_editable = is_editable
-            data = self._read_data() if conan_data is None else conan_data
+            self.is_editable = node is not None and is_editable(node)
+            self.project = project_recipe(node.conanfile) if node and self.is_editable else None
+            data = self._read_data() if node is None else node.conanfile.conan_data or {}
             if not isinstance(data, Mapping):
                 raise ValueError("Conan data must be a YAML mapping")
             self.data: Mapping[str, object] = data
-            self.record = self._read_record(
-                expected, has_source=bool(data.get("scm")) or self.is_editable
+            self.native = "vectra" not in data and "requires" not in data
+            metadata = PackageMetadata.read(data)
+            self.bundled_files = metadata.files
+            self.paths = (
+                _EDITABLE_FILES.validate_python(data.get("files", {})) if self.project else {}
+            )
+            self.record = Record(
+                expected,
+                has_source=not self.native and (bool(data.get("scm")) or self.is_editable),
+                is_editable=self.is_editable,
+                package_id=node.pref.package_id if node and not self.is_editable else None,
+                options=resolved_options(node.conanfile) if node else None,
+                _metadata=metadata,
             )
         except (
             OSError,
@@ -58,21 +77,35 @@ class StoredRecipe:
     def repository(self) -> Repository:
         return Repository.from_scm(self.data.get("scm"))
 
-    def _read_record(self, expected: Ref, *, has_source: bool) -> Record:
-        value = self.data.get("vectra")
-        if not isinstance(value, dict):
-            raise ValueError("Vectra metadata must be a mapping")
-        if any(name in value for name in ("source", "source_path", "scm")):
-            raise ValueError("Git source must be stored in Conan SCM metadata")
-        metadata = PackageMetadata.model_validate(value)
-        for name in metadata.files:
-            validate_artifact_name(name)
-        return Record(
-            expected, has_source=has_source, _metadata=metadata, _is_editable=self.is_editable
-        )
+    @property
+    def needs_archive(self) -> bool:
+        return self.native or bool(self.bundled_files)
+
+    @property
+    def inputs(self) -> Mapping[str, Input]:
+        return self.project._inputs if self.project else {}
+
+    def install(
+        self, client: ConanClient, *, with_sources: bool, binary: str | None = None
+    ) -> Record:
+        """Check the exact binary before exposing a requested Git checkout."""
+        fetch_source = with_sources and self.has_source
+        if not self.needs_archive and not fetch_source:
+            return self.record._with_contents()
+        resolved = ResolvedConanGraph(client.graph((self.reference,), pinned=binary is not None))
+        if self.record.ref in resolved.editable_references:
+            raise Conflict("Workspace changed; resolve the project again")
+        package = resolved.package(self.record.ref)
+        if binary and package.pref.repr_notime() != binary:
+            raise Conflict(f"Installed binary differs from the locked result {binary}")
+        archives = {self.reference: resolved.nodes[self.record.ref]} if self.needs_archive else {}
+        paths = client.materialize(resolved.native, archives, (package,) if fetch_source else ())
+        return self.materialized(package, paths.get(self.reference), with_sources=fetch_source)
 
     def installed(self, package: NativePackage, *, with_sources: bool) -> Record:
         """Read paths from the native package, keeping editable paths outside the cache."""
+        if self.native and self.is_editable:
+            return self.record
         if self.is_editable:
             if package.recipe_folder is None:
                 raise CatalogError(f"Working package directory is unavailable for {self.reference}")
@@ -82,45 +115,61 @@ class StoredRecipe:
                 if package.folders.source_folder
                 else directory / (package.folders.source or ".")
             ).resolve()
-            paths = cast(Mapping[str, str], self.data.get("files", {}))
             return self.record._with_contents(
                 source=working_source,
-                is_editable=True,
                 files={
                     name: (
-                        directory / Path(paths.get(name, f"artifacts/{name}")).expanduser()
+                        directory / Path(self.paths.get(name, f"artifacts/{name}")).expanduser()
                     ).resolve()
-                    for name in self.record._metadata.files
+                    for name in self.bundled_files
                 },
             )
-        files = self._installed_files(package)
+        path = Path(package.package_folder) if package.package_folder else None
+        return self.materialized(package, path, with_sources=with_sources)
+
+    def materialized(
+        self, package: NativePackage, directory: Path | None, *, with_sources: bool
+    ) -> Record:
+        if self.needs_archive and directory is None:
+            raise CatalogError(f"Package files are unavailable for {self.reference}")
+        files = self._files_in(directory) if directory and self.needs_archive else {}
         source = None
         if with_sources:
             if package.folders.source_folder is None:
                 raise CatalogError(f"Package source directory is unavailable for {self.reference}")
             source = Path(package.folders.source_folder) / "source"
         binary = (
-            package.pref.repr_notime() if self.record._metadata.files or self.record.stage else None
+            package.pref.repr_notime() if self.needs_archive or self.record.interfaces else None
         )
-        return self.record._with_contents(source=source, files=files, binary_ref=binary)
-
-    def _installed_files(self, package: NativePackage) -> dict[str, Path]:
-        if not self.record._metadata.files:
-            return {}
-        if package.package_folder is None:
-            raise CatalogError(f"Package files are unavailable for {self.reference}")
-        return self._files_in(Path(package.package_folder))
+        return self._with_files(files)._with_contents(
+            source=source,
+            files=files,
+            binary_ref=binary,
+            package_id=package.pref.package_id,
+            options=resolved_options(package),
+        )
 
     def fetch_binary(self, client: ConanClient, binary: str) -> Record:
         """Materialize an already selected binary without installing its dependencies."""
-        if not self.record._metadata.files:
+        if not self.needs_archive:
             return self.record._with_contents(binary_ref=binary)
         files = self._files_in(client.download_binary(binary))
-        return self.record._with_contents(files=files, binary_ref=binary)
+        return self._with_files(files)._with_contents(files=files, binary_ref=binary)
+
+    def _with_files(self, files: Mapping[str, Path]) -> Record:
+        if self.native:
+            return replace(self.record, file_names=tuple(files))
+        return self.record
 
     def _files_in(self, package_folder: Path) -> dict[str, Path]:
+        if self.native:
+            return {
+                path.relative_to(package_folder).as_posix(): path
+                for path in package_folder.rglob("*")
+                if path.is_file() and path.name not in {"conanmanifest.txt", "conaninfo.txt"}
+            }
         folder = package_folder / "artifacts"
-        files = {name: folder / name for name in self.record._metadata.files}
+        files = {name: folder / name for name in self.bundled_files}
         for path in files.values():
             if not path.is_file():
                 raise InvalidPackage(

@@ -40,22 +40,6 @@ def error_limit() -> int | None:
     return options.max_errors if options else None
 
 
-def display_errors(design: tuple[str, ...], order: tuple[str, ...]) -> str:
-    """Prioritize file-order problems within the configured total error budget."""
-    limit = error_limit()
-    omitted = 0
-    messages: list[str] = []
-    for title, errors in (("File order and input errors", order), ("Design errors", design)):
-        if shown := errors[:limit]:
-            messages.extend((title, *shown))
-        if limit is not None:
-            limit -= len(shown)
-        omitted += len(errors) - len(shown)
-    if omitted:
-        messages.append(f"... (+{omitted} more errors)")
-    return "\n".join(messages)
-
-
 def redact_url_credentials(text: str) -> str:
     """Hide URL user information in diagnostics and captured subprocess output."""
     return _URL_USERINFO.sub("***@", text)

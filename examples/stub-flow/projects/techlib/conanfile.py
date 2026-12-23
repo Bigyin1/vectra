@@ -1,4 +1,4 @@
-from vectra_stub_flow.component_recipes import TechnologyLibraryRecipe
+from vectra_cells.recipes import TechnologyLibraryRecipe
 
 
 class Recipe(TechnologyLibraryRecipe):

@@ -3,97 +3,98 @@
 from functools import cached_property
 from pathlib import Path
 
-from vectra_rtl import SourceList
-from vectra_rtl.context import primary_sources
-from vectra_rtl.recipes import RTL
+from vectra_dft import DftRtl, DftSimulation, ScanTcl
+from vectra_dft.physical import SimulationInputs, simulation_inputs
+from vectra_physical import Netlist, RoutedDesign
+from vectra_rtl import RtlSources
+from vectra_stub_tools.reports import write_outputs
 
 from vectra.api.errors import InvalidPackage
+from vectra.api.recipes import Transformation
 from vectra.api.records import JSON
-from vectra.api.runtime import Stage, StageResult
+from vectra.api.runtime import Result
 
-from ..common.stage import StubContext
-from .packages import DftOutput, DftRtlPackage, DftSimulationPackage, ScanTclPackage
+from ..common.stage import DesignContext, GeneratedRecipe, StubContext
+from ..inputs import Groups
 
 
-class DftInsertionContext(StubContext):
+class DftInsertionContext(DesignContext):
+    command = "dft-rtl"
+
     def validate_inputs(self) -> None:
-        if set(self.upstream) != {RTL.name}:
-            raise InvalidPackage("DFT insertion requires rtl")
-
-    @cached_property
-    def rtl_sources(self) -> SourceList:
-        return primary_sources(self, target="synth", exclude_macros=True)
+        if not self.design.interface_type(RtlSources.id):
+            raise InvalidPackage(f"DFT insertion requires original RTL, got {self.design.ref}")
+        super().validate_inputs()
 
     def input_metadata(self) -> dict[str, JSON]:
         return {"sources": [path.name for path in self.rtl_sources.files]}
 
 
-def insert_dft(ctx: DftInsertionContext, directory: Path) -> StageResult:
+def insert_dft(ctx: DftInsertionContext, directory: Path) -> Result:
     sources = ctx.rtl_sources
-    return StageResult(
-        ctx.write_outputs(
-            {DftOutput.DFT_RTL: directory / "dft.sv"},
-            rtl_sources=sources.files,
-            tops=sources.tops,
-            include_dirs=sources.incdirs,
-            vlibs=tuple(map(str, sources.vlibs)),
-            defines=sources.defines,
-        )
+    return write_outputs(
+        ctx.command,
+        DftRtl.create(rtl=directory / "dft.sv"),
+        rtl_sources=sources.files,
+        tops=sources.tops,
+        include_dirs=sources.incdirs,
+        vlibs=tuple(map(str, sources.vlibs)),
+        defines=sources.defines,
     )
 
 
 class ScanContext(StubContext):
+    command = "scan-tcl"
+
+    @cached_property
+    def netlist(self) -> Netlist:
+        return self.build_inputs.group(Groups.NETLIST).one(Netlist)
+
     def validate_inputs(self) -> None:
-        from ..be.stages import Synthesis
-
-        if set(self.upstream) != {Synthesis.name}:
-            raise InvalidPackage("Scan Tcl requires synth")
+        self.require_own_stage(self.netlist)
 
 
-def generate_scan_tcl(ctx: ScanContext, directory: Path) -> StageResult:
-    from ..be.stages import Synthesis
-
-    return StageResult(
-        ctx.write_outputs(
-            {DftOutput.SCAN_TCL: directory / "scan.tcl"},
-            netlist=ctx.upstream[Synthesis].netlist,
-        )
+def generate_scan_tcl(ctx: ScanContext, directory: Path) -> Result:
+    return write_outputs(
+        ctx.command,
+        ScanTcl.create(scan_tcl=directory / "scan.tcl"),
+        netlist=ctx.netlist.netlist,
     )
 
 
 class SimulationContext(StubContext):
+    command = "dft-sim"
+
+    @cached_property
+    def simulation(self) -> SimulationInputs:
+        layout = self.build_inputs.group(Groups.LAYOUT).one(RoutedDesign)
+        self.require_own_stage(layout)
+        return simulation_inputs(layout)
+
     def validate_inputs(self) -> None:
-        from ..be.stages import PnR
-
-        if set(self.upstream) != {PnR.name}:
-            raise InvalidPackage("DFT simulation requires pnr")
-        self.atpg_data()
-
-    def atpg_data(self) -> Path:
-        from ..be.stages import PnR
-
-        layout = self.upstream[PnR]
-        data = layout.atpg_simulation_data
-        if data is None:
-            raise InvalidPackage(
-                f"{layout.ref} lacks ATPG simulation data. Use a PnR release with Scan Tcl"
-            )
-        return data
+        _ = self.simulation
 
 
-def simulate_vectors(ctx: SimulationContext, directory: Path) -> StageResult:
-    from ..be.stages import PnR
-
-    layout = ctx.upstream[PnR]
-    return StageResult(
-        ctx.write_outputs(
-            {DftOutput.VECTORS: directory / "vectors.json"},
-            netlist=layout.routed_netlist,
-            atpg_simulation_data=ctx.atpg_data(),
-        )
+def simulate_vectors(ctx: SimulationContext, directory: Path) -> Result:
+    return write_outputs(
+        ctx.command,
+        DftSimulation.create(vectors=directory / "vectors.json"),
+        netlist=ctx.simulation.routed_netlist,
+        atpg_simulation_data=ctx.simulation.atpg_data,
     )
 
 
-DftInsertion = Stage("dft-rtl", DftRtlPackage, DftInsertionContext, run=insert_dft)
-ScanTcl = Stage("scan-tcl", ScanTclPackage, ScanContext, run=generate_scan_tcl)
-DftSimulation = Stage("dft-sim", DftSimulationPackage, SimulationContext, run=simulate_vectors)
+class DftInsertionRecipe(GeneratedRecipe):
+    result = DftRtl
+    transform = Transformation(DftInsertionContext, insert_dft)
+
+
+class ScanTclRecipe(GeneratedRecipe):
+    result = ScanTcl
+    transform = Transformation(ScanContext, generate_scan_tcl)
+
+
+class DftSimulationRecipe(GeneratedRecipe):
+    own_layout = True
+    result = DftSimulation
+    transform = Transformation(SimulationContext, simulate_vectors)

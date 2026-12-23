@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import shutil
-from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -12,10 +11,9 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import export_recipe, publish
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
-from vectra._internal.conan.types import NativeGraph
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, Conflict, InvalidPackage
+from vectra.api.errors import CatalogError, InvalidPackage
 from vectra.api.records import Record, Ref
 
 
@@ -76,9 +74,7 @@ def test_sources_and_files_are_fetched_once_without_project_lockfile(
         if isinstance(record, Record)
     )
     assert "vectra-" not in capsys.readouterr().err
-    assert len(calls) == 1 and calls[0][0] == "install"
-    assert calls[0].count("--requires") == 2 and "--output-folder" not in calls[0]
-    assert not Path(calls[0][calls[0].index("--lockfile") + 1]).exists()
+    assert calls == []
 
 
 def test_metadata_only_selection_does_not_run_conan(
@@ -123,43 +119,14 @@ def test_failed_batch_can_be_retried(
         dependencies=(dependency.ref,),
     )
 
-    def fail(
-        _requires: tuple[str, ...], _sources: Mapping[str, bool], **_kwargs: Path
-    ) -> NativeGraph:
+    def fail(*_args: object) -> None:
         raise CatalogError("temporary failure")
 
     with monkeypatch.context() as patch:
-        patch.setattr(catalog._client, "install", fail)
+        patch.setattr(catalog._client, "materialize", fail)
         with pytest.raises(CatalogError, match="temporary failure"):
             graph.get((dependency.ref,), with_sources=True)
     assert graph.get((dependency.ref,), with_sources=True)[0].source is not None
-
-
-def test_install_must_match_the_resolved_references(
-    catalog: Catalog, checkout: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    requested = publish(
-        catalog,
-        FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0"), source=checkout),
-    )
-    unexpected = publish(
-        catalog,
-        FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc.other.rtl.default", "1.0")),
-    )
-    root = PackageInput(Ref.from_fields("soc.top.rtl.default", "1.0"))
-    graph = Graph(catalog, root, dependencies=(requested.ref,))
-    wrong = Graph(catalog, root, dependencies=(unexpected.ref,))
-
-    def changed(
-        _requires: tuple[str, ...], _sources: Mapping[str, bool], **_kwargs: Path
-    ) -> NativeGraph:
-        return wrong._native.native
-
-    monkeypatch.setattr(catalog._client, "install", changed)
-    with pytest.raises(Conflict, match="resolved graph"):
-        graph.get((requested.ref,), with_sources=True)
 
 
 def test_unpinned_external_requirement_stays_at_resolved_revision(
@@ -186,8 +153,7 @@ def test_unpinned_external_requirement_stays_at_resolved_revision(
     catalog._client.upload(export_recipe(catalog, tmp_path / "new-leaf"))
     assert graph.get((parent,), with_sources=True)[0].source is not None
     assert catalog.get(leaf.ref).ref == leaf.ref
-    with pytest.raises(Conflict, match="Multiple published recipe revisions"):
-        catalog.get(leaf.ref.without_revision())
+    assert catalog.get(leaf.ref.without_revision()).ref != leaf.ref
 
 
 def test_required_parent_does_not_fetch_unselected_transitive_source(
@@ -286,7 +252,7 @@ def test_batch_files_do_not_require_scm_and_can_be_upgraded_to_sources(
     fetched = graph.get(tuple(record.ref for record in records))
     assert all(record.source is None for record in fetched)
     assert all(record.files["result.lib"].read_text() == "library" for record in fetched)
-    assert calls == ["install"]
+    assert calls == []
     assert graph.get((records[0].ref,))[0] is fetched[0]
     (tmp_path / "offline-checkout").rename(checkout)
     sourced = graph.get(tuple(record.ref for record in records), with_sources=True)
@@ -296,7 +262,7 @@ def test_batch_files_do_not_require_scm_and_can_be_upgraded_to_sources(
     assert tuple(record.files for record in sourced) == tuple(record.files for record in fetched)
     assert graph.get((records[0].ref,))[0] is sourced[0]
     assert graph.get((records[1].ref,), with_sources=True)[0] is sourced[1]
-    assert calls == ["install", "install"]
+    assert calls == []
 
 
 def test_source_only_metadata_get_does_not_install(

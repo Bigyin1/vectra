@@ -22,11 +22,12 @@
 
 ## Advanced flow development
 
+- [Compose Python extensions](api/extensions.md) — reuse interfaces, context helpers and graph queries across flows.
+
 [Explore the class diagrams](advanced/object-model.md) for recipes, tool contexts and package wrappers.
 
 [Build a flow](advanced/README.md) with reusable [CLI commands](advanced/cli.md),
-[stage recipes](advanced/stages.md) and [stage selection](advanced/selection.md).
-See [how stages use other components](advanced/component-inputs.md) or [run the SoC example](advanced/stub-run.md).
+[transformations](advanced/stages.md) and [the SoC example](advanced/stub-run.md).
 
 ## Python API
 

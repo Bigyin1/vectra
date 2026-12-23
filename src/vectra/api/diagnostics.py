@@ -1,7 +1,6 @@
-"""Logging and formatting shared by Vectra add-ons."""
+"""Logging and formatting shared by Vectra extensions."""
 
 from .._internal.log_sections import (
-    display_errors,
     error_detail,
     error_limit,
     item_limit,
@@ -12,7 +11,6 @@ from .._internal.log_sections import (
 from .._internal.timing import measure
 
 __all__ = [
-    "display_errors",
     "error_detail",
     "error_limit",
     "item_limit",

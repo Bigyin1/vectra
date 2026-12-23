@@ -17,11 +17,16 @@ from ..common.options import RecipeOption
 
 if TYPE_CHECKING:
     from ..._internal.packages.graph import Graph
+    from ...api.recipes import Input
     from ...api.records import Record, Ref
 
 
-def _package_label(graph: Graph, ref: Ref, *, style: str = "") -> Text:
+def _package_label(graph: Graph, ref: Ref, *, style: str = "", item: Input | None = None) -> Text:
     label = Text(str(ref.without_revision()), style=style)
+    if item is not None:
+        label.append(f" [{item.scope}]", style="cyan")
+    if item is not None and item.group:
+        label.append(f" [group={item.group}]", style="dim")
     if options := graph.options(ref):
         values = ", ".join(f"{name}={value}" for name, value in sorted(options.items()))
         label.append(f" [{values}]", style="dim")
@@ -30,13 +35,15 @@ def _package_label(graph: Graph, ref: Ref, *, style: str = "") -> Text:
 
 def dependency_tree(graph: Graph) -> Tree:
     """Show resolved package options and expand each subtree once."""
+    inputs = graph._declarations
     expanded: dict[Ref, bool] = {}
     root = Tree(_package_label(graph, graph.root_ref, style="bold"), guide_style="dim")
 
     def add_children(branch: Tree, dependencies: tuple[Record, ...]) -> None:
         for record in dependencies:
             ref = record.ref
-            label = _package_label(graph, ref)
+            item = inputs.get(ref.package_name) if branch is root else None
+            label = _package_label(graph, ref, item=item)
             if record.is_editable:
                 label.append(" (editable)", style="dim")
             if ref in expanded:
@@ -58,9 +65,14 @@ def add_tree_command(
     """Register ``tree`` to show the recipe's resolved Conan dependencies."""
 
     @app.command()
-    def tree(ctx: typer.Context, *, path: RecipeOption = Path("conanfile.py")) -> None:
+    def tree(
+        ctx: typer.Context,
+        *,
+        path: RecipeOption = Path("conanfile.py"),
+        dev: bool = False,
+    ) -> None:
         """Show the dependency tree. (*) marks a subtree shown above."""
         with command_errors():
             catalog = catalog_factory(ctx)
-            graph = catalog.read_recipe(path)._resolve(catalog)
+            graph = catalog.read_recipe(path)._resolve(catalog, dev=dev)
             Console().print(dependency_tree(graph), soft_wrap=True)

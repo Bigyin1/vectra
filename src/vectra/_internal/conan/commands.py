@@ -4,33 +4,28 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from contextlib import ExitStack
-from functools import cache
 from itertools import pairwise
 from pathlib import Path
 from typing import Literal, cast
 
 from conan.api.conan_api import ConanAPI  # type: ignore[import-untyped]
 from conan.api.output import LEVEL_STATUS, ConanOutput  # type: ignore[import-untyped]
-from conan.api.subapi.workspace import _load_workspace  # type: ignore[import-untyped]
 from conan.cli.cli import Cli  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
-from conan.internal.errors import (  # type: ignore[import-untyped]
-    ConanReferenceDoesNotExistInDB,
-    NotFoundException,
-)
-from conan.internal.graph.graph_error import (  # type: ignore[import-untyped]
-    GraphConflictError,
-    GraphLoopError,
-    GraphMissingError,
-)
 
 from ...api.errors import CatalogError, Conflict, InvalidPackage, NotFound
 from ..log_sections import error_detail
+from .compat import (
+    MISSING_REFERENCE,
+    GraphConflictError,
+    GraphLoopError,
+    GraphMissingError,
+    cache_workspace,
+    configure_api,
+)
 from .lockfile import check_lock_editables
 from .output import conan_output
 from .types import NativeAPI, NativeGraph, NativePackage, NativeProfiles
-
-_MISSING_REFERENCE = (ConanReferenceDoesNotExistInDB, NotFoundException)
 
 
 class ConanCommands:
@@ -83,9 +78,9 @@ class ConanCommands:
 
     def _command_error(self, arguments: tuple[str, ...], error: Exception) -> CatalogError:
         message = error_detail(error)
-        native_missing = isinstance(error, _MISSING_REFERENCE) or (
+        native_missing = isinstance(error, MISSING_REFERENCE) or (
             isinstance(error, GraphMissingError)
-            and isinstance(error.__cause__ or error.__context__, _MISSING_REFERENCE)
+            and isinstance(error.__cause__ or error.__context__, MISSING_REFERENCE)
         )
         download_missing = (
             arguments[0] == "download"
@@ -123,14 +118,7 @@ class ConanCommands:
         self, workspace: Path | Literal[False] | None = None, *, configure: bool = False
     ) -> NativeAPI:
         conan = ConanAPI(cache_folder=str(self.home))
-        if configure:
-            conan._api_helpers.set_core_confs(self._core_config)
-        if workspace is False:
-            conan.workspace.enable(False)
-        elif workspace is not None:
-            # Conan 2.35 discovers workspaces only from cwd; bind an explicit path here.
-            conan.workspace._folder = str(workspace)
-            conan.workspace._ws = _load_workspace(str(workspace), conan)
+        configure_api(conan, workspace, self._core_config if configure else ())
         return cast(NativeAPI, conan)
 
     def _execute(
@@ -138,11 +126,9 @@ class ConanCommands:
     ) -> object:
         with conan_output() as verbosity, ExitStack() as cleanup:
             conan = self.api(workspace)
-            if arguments[:2] == ("graph", "info") and conan.workspace._folder is not None:
-                # Conan reads the same workspace to load the consumer and then its dependencies.
-                packages = conan.workspace.packages
-                cleanup.callback(setattr, conan.workspace, "packages", packages)
-                conan.workspace.packages = cache(packages)
+            cleanup.enter_context(
+                cache_workspace(conan, enabled=arguments[:2] == ("graph", "info"))
+            )
             if arguments[:2] == ("lock", "create"):
                 check_lock_editables(conan)
             _log_default_profiles(conan.profiles, arguments)
@@ -166,8 +152,7 @@ class ConanCommands:
         """Load a Conan recipe without resolving its dependencies."""
         try:
             with conan_output():
-                api = ConanAPI(cache_folder=str(self.home))
-                return cast(NativePackage, api.local.inspect(str(path), remotes=[], lockfile=None))
+                return self.api().local.inspect(str(path), remotes=[], lockfile=None)
         except (ConanException, OSError) as exc:
             raise CatalogError(
                 f"Could not inspect Conan recipe {path}: {error_detail(exc)}"
@@ -210,9 +195,16 @@ def _command_detail(arguments: tuple[str, ...], message: str) -> str:
     return message
 
 
+def command_graph(output: object) -> NativeGraph:
+    """Decode Conan's common graph, install and export-pkg response."""
+    if not isinstance(output, Mapping) or output.get("graph") is None:
+        raise CatalogError("Conan did not return a dependency graph")
+    return cast(NativeGraph, output["graph"])
+
+
 def _check_command_result(result: Mapping[str, object]) -> None:
     if "graph" in result:
-        cast(NativeGraph, result["graph"]).report_graph_error()
+        command_graph(result).report_graph_error()
     error = result.get("conan_error")
     if isinstance(error, Exception):
         raise error

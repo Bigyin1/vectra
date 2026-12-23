@@ -3,35 +3,31 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ...api.errors import InvalidPackage
 
 
-@dataclass(frozen=True)
-class Repository:
-    url: str
-    commit: str
-    recipe_dir: PurePosixPath
+class Repository(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    url: str = Field(min_length=1, strict=True)
+    commit: str = Field(min_length=1, strict=True)
+    recipe_dir: PurePosixPath = PurePosixPath(".")
 
     @classmethod
     def from_scm(cls, scm: object) -> Repository:
         if not scm:
             raise InvalidPackage("The package has no repository source")
-        if not isinstance(scm, Mapping):
-            raise InvalidPackage("Invalid repository coordinates")
-        url, commit = scm.get("url"), scm.get("commit")
-        if not isinstance(url, str) or not url or not isinstance(commit, str) or not commit:
-            raise InvalidPackage("Invalid repository coordinates")
-        directory = scm.get("recipe_dir", ".")
-        if not isinstance(directory, str) or "\\" in directory:
-            raise InvalidPackage("Invalid recipe directory in repository source")
-        recipe_dir = PurePosixPath(directory)
-        if recipe_dir.is_absolute() or ".." in recipe_dir.parts:
+        try:
+            repository = cls.model_validate(scm)
+        except ValidationError as error:
+            raise InvalidPackage("Invalid repository coordinates") from error
+        directory = repository.recipe_dir
+        if directory.is_absolute() or ".." in directory.parts or "\\" in str(directory):
             raise InvalidPackage("Recipe directory must stay inside the repository")
-        return cls(url, commit, recipe_dir)
+        return repository
 
     @property
     def checkout_name(self) -> str:

@@ -61,7 +61,7 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         assert ready.binary_ref == leaf.binary_ref
         assert ready.files["cpu.lib"].read_bytes() == artifact.read_bytes()
         assert graph.get((ref,))[0] is ready
-        assert sum(call.args[0] == "install" for call in commands.call_args_list) == 1
+        assert not any(call.args[0] == "install" for call in commands.call_args_list)
         assert type(next(item for item in graph.records if item.ref == ref)) is Record
 
 
@@ -77,7 +77,7 @@ def test_native_binary_identity_and_immutable_recipe_revision(
     artifact.write_bytes(contents)
     ref = Ref.from_fields("soc.cpu.be.lib-lef", "1.0")
     first = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, files={"result.bin": artifact}))
-    folder = catalog._package(first.ref).recipe().directory
+    folder = catalog._stored_recipe(first.ref).directory
     metadata = yaml.safe_load((folder / "conandata.yml").read_text())["vectra"]
     assert metadata == {"files": ["result.bin"], "payload": None}
     assert not (folder / "record.json").exists()
@@ -197,7 +197,10 @@ def test_incomplete_package_is_rejected_before_upload(
     export = catalog._client.export_package
 
     def incomplete(
-        path: Path, *, lockfile: Path | None = None, output: Path | None = None
+        path: Path,
+        *,
+        lockfile: Path | None = None,
+        output: Path | None = None,
     ) -> NativeGraph:
         native = export(path, lockfile=lockfile, output=output)
         folder = native.root.conanfile.package_folder

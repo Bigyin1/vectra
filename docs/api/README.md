@@ -1,41 +1,12 @@
-# Python API reference
+# Python API
 
-[Documentation](../README.md) · [Flow development](../advanced/README.md) · [Class diagrams](../advanced/object-model.md)
+[Guides](../README.md) · [Object model](../advanced/object-model.md)
 
-Start with the task you want to perform. Each page lists the import path,
-the relevant arguments and what the caller gets back.
-
-| Task | Module | Entry points |
-| --- | --- | --- |
-| Read or fetch a package | `vectra.api.catalog`, `vectra.api.records` | [Catalog, Ref, Record](catalog.md) |
-| Use a local checkout or handle failures | `vectra.api.workspace`, `vectra.api.errors` | [Workspace](catalog.md#workspace), [CatalogError](catalog.md#errors) |
-| Define a component or stage | `vectra.api.recipes`, `vectra_rtl.recipes` | [Component, StageRecipe, RtlRecipe, PackageRecipe](recipes.md) |
-| Run a tool and publish its outputs | `vectra.api.runtime`, `vectra_rtl.context` | [Stage, StageContext, RtlContext, Package, Artifact, GitSources, Metadata, StageResult](runtime.md) |
-| Select and lock dependency results | `vectra.api.recipes`, `vectra.api.runtime` | [lock_components, selected_stages, result](stages.md) |
-| Assemble compiler inputs | `vectra_rtl` | [source_list, RtlPackage, SourceList](rtl.md) |
-| Order packages or check a design | `vectra_rtl` | [sort_packages](rtl.md#sort_packages), [Slang CLI](../rtl/slang.md) |
-| Configure a run and record timings | `vectra.api.config`, `vectra` | [VectraConfig, get_logger, timed](tools.md) |
-| Add commands to a flow | `vectra.tools.cli`, `vectra_rtl.cli` | [Typer helpers](tools.md#cli-registration) |
-| Test publication with isolated clients | `vectra.testing` | [environment, local_server](tools.md#testing) |
-
-## From a recipe to a tool
-
-The example reads a working stage recipe and runs a tool defined by the
-flow. The project recipe identifies the stage.
-The recipe directory needs a matching `conan.lock`.
-
-```python
-from pathlib import Path
-
-from vectra.api.catalog import Catalog
-from vectra.api.runtime import StageContext, StageResult
-
-
-def run_local(path: Path) -> StageResult:
-    catalog = Catalog()
-    recipe = catalog.read_recipe(path)
-    return catalog.context(recipe, expected=StageContext).run()
-```
-
-For the transformation, see the [complete stage example](../advanced/stages.md#define-the-recipe-and-tool).
-For a command that needs only RTL inputs, start with [source_list](rtl.md#source_list).
+| Task | Reference |
+| --- | --- |
+| Declare a package, dependencies and outputs | [Recipes](recipes.md) |
+| Read inputs, run tools and publish typed results | [Contexts, execution and results](runtime.md) |
+| Resolve Conan references and edit checkouts | [Catalog and workspaces](catalog.md) |
+| Combine interfaces, graph queries and recipe bases | [Python extensions](extensions.md) |
+| Build compiler inputs and check RTL | [RTL extension](rtl.md) |
+| Integrate commands and logging | [CLI helpers](tools.md) |

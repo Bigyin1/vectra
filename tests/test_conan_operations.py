@@ -59,5 +59,5 @@ def test_materialize_uses_published_requirements_without_project_lock(
     package = catalog.get(record.ref)
     assert package.files["cpu.lib"].read_text() == artifact.read_text()
     assert {path.name for path in caller.iterdir()} == {"conan.lock"}
-    assert sum(args[0] == "install" for args in operations) == 1
-    assert not any(args[:2] == ("graph", "info") or args[0] == "lock" for args in operations)
+    assert sum(args[:2] == ("graph", "info") for args in operations) == 1
+    assert not any(args[0] in ("install", "lock") for args in operations)

@@ -14,64 +14,73 @@ flow chooses the synthesis tool, applies constraints, runs the tool and
 identifies the resulting netlist for Vectra to publish.
 
 The core package, `vectra`, provides recipes, dependency resolution and stage
-execution. The optional [`vectra-rtl` add-on](addons/rtl/README.md) provides
-RTL packages, source lists and Slang checks. Flows that only exchange other
-artifacts can install the core on its own.
+execution. Flows can install just the core or combine [Python extensions](docs/api/extensions.md).
+For example, `vectra-rtl` prepares source lists, `vectra-physical` selects
+timing libraries, and `vectra-dft` checks scan inputs. `vectra-cells` combines
+RTL and physical interfaces in recipes for memories and technology libraries.
+
+A standalone [synthesis recipe](docs/api/extensions.md#use-synthesis-without-a-flow)
+can run with the default context. A team can share the same tool and add
+its own naming, input validation and CLI conventions through a Python flow.
 
 The same flow can use published dependencies in CI and local Git checkouts
 during development, whether the recipes live in one repository or several.
 
 [How a flow works](docs/flow-design.md) · [RTL quickstart](docs/rtl/README.md) · [Python API](docs/api/README.md) · [All guides](docs/README.md)
 
-## A component is a data flow graph
+## Packages form the data flow graph
 
-A **component** represents one design or data set as a graph of stages.
-Each **stage** transforms inputs into **artifacts**, such as a netlist,
-a layout or a report. A stage can publish its artifacts as a versioned
-package for other stages or components to use.
+Each node is a Conan package with its own name, version and recipe.
+The flow decides which inputs are needed to build a result, which its
+consumers also need and which are only for development. For example, an
+RTL package usually needs its RTL dependencies whenever it is compiled.
+A finished layout can be consumed without the synthesis tools or scripts.
+The flow's base recipe can declare a transformation, a context for its tools
+and a result class. Consumers can define [their own reader](docs/api/runtime.md#consumer-defined-readers)
+for the published format. For example, an RTL tool can read just LEF and
+Liberty from a layout package.
 
-A **recipe** is a Python declaration in `conanfile.py` that describes a
-package and its dependencies. The flow defines the available stages, the
-inputs each accepts and the results it produces. The project's recipes
-connect them by selecting specific input packages and versions.
+The checked-in `conanfile.py` works with native Conan commands. During
+[publication](docs/api/recipes.md#working-and-published-recipes), Vectra
+generates a standalone recipe so a consumer can install the result without
+the producer's Python flow.
 
-The **primary package** serves as the component's descriptor. It identifies
-a release and declares which other components it depends on. In this example,
-the controller's RTL package plays that role.
+The CPU place and route (PnR) recipe in [Stub Flow](docs/stub-flow.md)
+asks for a specific netlist and scan script. The arrows point from a
+published input to its consumer.
 
-![Controller stages from RTL through DFT insertion and synthesis to PnR, with an FPGA build and separate checks of RTL, netlist and layout.](docs/images/controller.svg)
+```mermaid
+flowchart LR
+    rtl[CPU RTL] --> dft[DFT insertion] --> synth[Synthesis]
+    synth --> scan[Scan Tcl] --> pnr[PnR]
+    synth --> pnr
+    pnr --> sim[DFT simulation]
+```
 
-The controller illustrates three kinds of **dependencies**.
+```python
+from vectra_stub_flow import HardMacro
+from vectra_stub_flow.inputs import Netlist, ScanTcl
 
-- **Other components.** The controller's primary recipe lists the primary
-  packages of the bus interface, SRAM and technology library in
-  `requires_packages`. Synthesis and place and route (PnR) can both use
-  the same technology library.
-- **An earlier stage of the same component.** The PnR recipe selects a
-  synthesis result through `upstream`. That result supplies the netlist.
-- **Private dependencies of the stage code.** The synthesis recipe lists
-  a package of Tcl scripts in `requires_packages`. The PnR recipe declares
-  its own Python script package and uses the netlist without inheriting
-  the Tcl scripts.
 
-Each component has one **final stage**. For a single-stage component the
-primary serves both roles. A flow declares `Component(primary=RTL, final=PnR)`
-to make the layout the default result. Each project chooses the actual path
-through the recipes' `upstream` inputs. Each published layout identifies
-the exact synthesis result and other inputs used to produce it.
+class Recipe(HardMacro.PnRRecipe):
+    name = "demo-cpu--pnr"
+    version = "1.0"
+    inputs = (Netlist.own("1.0"), ScanTcl.own("1.0"))
+    output_name = "demo-cpu"
+```
 
-### Branches within a component
+Stub Flow expands `Netlist.own("1.0")` to `demo-cpu--synth/1.0` using the
+component name from the recipe. Each input has its own version.
 
-Any stage result can feed several branches. Each branch can have its own
-sequence of stages, tools and published artifacts. In the controller above,
-the original RTL feeds design for test (DFT) insertion, an FPGA build and
-RTL verification. Synthesis uses the RTL with test logic added. The
-synthesized netlist feeds both PnR and netlist verification. Physical
-verification checks the layout produced by PnR.
-
-Each verification stage produces its own report. By default, a project
-can select the published PnR result while the FPGA build and verification
-[branches](docs/flow-design.md#add-a-branch-to-a-component) are still running.
+The PnR context exposes `ctx.netlist` and `ctx.scan`. Both come from
+the same `conan.lock`. Publishing PnR keeps direct build and runtime
+requirements in [one Conan graph](docs/api/recipes.md#shared-constraints).
+Conan checks shared versions and can skip the archives of earlier stages.
+Stub Flow owns its `component--stage` naming convention.
+All RTL models used in a shared simulation follow one Conan runtime graph.
+The flow checks relationships that matter to its tools. For example,
+the scan script must depend on the netlist chosen for PnR. A separate
+verification package can read the same PnR output and publish a report.
 
 ## Run development tools at any stage
 
@@ -100,67 +109,53 @@ first directory in each path is a Git checkout.
 | Some stages together | `rtl/` | `dft/` | `backend/synth/` | `backend/pnr/` |
 | One repository per stage | `rtl/` | `dft/` | `synth/` | `pnr/` |
 
-A repository can also contain recipes for different components. For packages
+A repository can also contain recipes for different designs. For packages
 that track Git sources, Vectra records the repository URL, commit and relative
 recipe directory. By default, [`workspace open`](docs/cli.md#workspace-commands)
 reuses a checkout for the same URL and commit. It registers only the requested
 recipe as editable.
 
-## Use components in a small SoC
+## Use packages in a small SoC
 
-A system on chip (SoC) combines the controller with an interrupt router and
-an SRAM. The SoC's RTL feeds both simulation and synthesis. Place and
-route (PnR) uses the synthesized netlist and physical views from the
-controller and SRAM.
+A project can use CPU RTL for simulation and CPU physical views for synthesis
+and PnR. Each recipe declares exactly the inputs it needs. The RTL recipe
+can pair the two views for physical lint with
+`Macro("demo-cpu", rtl="1.0", pnr="1.0")`.
+The RTL release records the layout as a build input so Conan can detect
+a conflicting CPU layout in later stages. Synthesis and PnR still declare
+the layouts they read. Use
+`rtl.source("demo-cpu--rtl/1.0")` to develop RTL before selecting a layout.
 
 ```mermaid
----
-config: {layout: elk, flowchart: {curve: linear}, elk: {lineHops: arc}}
----
 flowchart LR
-    subgraph soc["SoC"]
-        rtl["RTL"] --> synth["Synthesis"] -->|Netlist| pnr["PnR"]
-        rtl --> sim["Simulation"]
+    cpu[CPU RTL] --> rtl
+    irq[Interrupt router] --> rtl
+    ram[SRAM] --> rtl
+    subgraph SoC
+        rtl[RTL] --> dft[DFT insertion] --> synth[Synthesis] --> pnr[PnR]
+        rtl --> lint[Physical lint]
     end
-    irq["Interrupt router"] -->|RTL| rtl
-    ctrl["Controller"] -->|RTL| rtl
-    ram["SRAM"] -->|RTL model| rtl
-    ctrl -->|LEF and GDS| pnr
-    ram -->|LEF and GDS| pnr
+    layout[CPU PnR] --> synth
+    layout --> pnr
+    layout -->|build| rtl
+    layout --> lint
+    ram --> pnr
+    tech[Technology library] --> pnr
 ```
 
-The SoC's primary recipe declares each component once. Later SoC stages
-inherit these dependencies. The controller's RTL package identifies the
-entire component, including its later results.
+## Share data across flows
 
-```python
-from vectra_rtl.recipes import RtlRecipe
-from vectra_stub_flow import HardMacro
+One Conan package can supply several independently versioned interfaces.
+A memory package can supply RTL models for simulation, timing data for
+synthesis and layout files for physical design. All three share a single
+Conan selection. A tool can read one format or compose several in a
+[`Package` subclass](docs/api/runtime.md#consumer-defined-readers). A generic
+`Package` gives access to the selected revision, files and available formats.
 
-
-class System(RtlRecipe):
-    name = "demo-system"
-    version = "1.0"
-    requires_packages = ("controller/1.0", "irq-router/1.0", "sram-256x32/1.0")
-    component_results = {"controller": {HardMacro.PnR: "3.2"}}
-```
-
-The SoC pins controller PnR 3.2. Omitting `component_results` selects the latest
-final result for this controller release unless a lock or inherited choice
-already fixes it. A tool can also request a side branch explicitly.
-
-Here, simulation is a development tool for the SoC RTL stage. It can
-run with the controller RTL before the controller layout is ready.
-SoC PnR later reads LEF and GDS from the controller's PnR package. The SRAM
-supplies both its simulation model and physical views in one package.
-
-Each tool requests the [stage result](docs/api/runtime.md#recipecontext)
-it needs. Vectra can retrieve a single result without downloading every
-package in the graph. Tools receive paths whether the files came from Conan
-or live on shared storage such as NFS.
-
-See [where dependencies belong](docs/flow-design.md#where-dependencies-belong)
-and [how to pin stage results](docs/advanced/selection.md#pin-stage-results-with-componentslock).
+The producer publishes file mappings and JSON data. Consumers supply the
+Python code that reads them. An extension can combine data across a whole
+dependency graph. For example, `vectra_rtl.rtl.sources(ctx, target="sim")`
+selects targets and assembles one source list using the existing resolution.
 
 ## Build a flow in Python
 

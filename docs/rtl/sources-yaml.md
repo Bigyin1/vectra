@@ -119,11 +119,11 @@ targets:
   synth:
     filesets: [rtl]
     dependency_targets:
-      demo-cpu: synth
+      demo-cpu--rtl: synth
       stdlib: fpga
 ```
 
-Here Vectra selects `fpga` for `stdlib` even if `demo-cpu` requests
+Here Vectra selects `fpga` for `stdlib` even if `demo-cpu--rtl` requests
 `synth`. If `stdlib` lacks `fpga`, it uses its local `default` and
 still requests `fpga` downstream. The usual direct overrides apply there.
 
@@ -165,8 +165,9 @@ manifest root, `rtl/*.sv` matches files directly under `rtl`, and
 Use `add` globs that match an input path. Relative paths are based on the
 manifest directory.
 Absolute paths, including shared storage, and
-`${NAME}` substitutions are supported. A recipe's `source_variables_hook(root)` can return a dictionary of
-values that override environment variables for that component.
+`${NAME}` substitutions are supported. The [source variables hook](../api/recipes.md#rtlrecipe)
+can override environment variables for a single package. Working and editable
+packages use the recipe hook. Published packages use the consumer's reader hook.
 Declare `incdirs` on selected File Sets or their matching cases. By default
 these are the only include directories Vectra passes to the tool. To also
 search the whole tree of each selected RTL package, enable

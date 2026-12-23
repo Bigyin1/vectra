@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -11,10 +12,12 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import export_recipe, publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
+from vectra._internal.conan import registry
+from vectra._internal.packages.metadata import InterfaceData
 from vectra._internal.packages.references import from_conan_reference
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, InvalidPackage, NotFound
+from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
 from vectra.api.records import Record, Ref
 
 
@@ -107,3 +110,38 @@ def test_external_unpinned_requirements_resolve_independently(
     ).write(tmp_path)
     catalog._client.upload(export_recipe(catalog, tmp_path))
     assert Graph(catalog, root.ref).dependencies() == leaves
+
+
+def test_latest_lookup_needs_only_one_registry_query(catalog: Catalog) -> None:
+    ref = Ref("cell/1.0")
+    publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 1}))
+    newest = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}))
+    with patch.object(registry, "list_recipes", wraps=registry.list_recipes) as queries:
+        assert catalog.info(ref).ref == newest.ref
+    queries.assert_called_once_with(catalog._client, "cell/1.0#latest")
+
+
+def test_publish_checks_the_exact_older_revision(catalog: Catalog, tmp_path: Path) -> None:
+    ref = Ref("reports/1.0")
+    output = tmp_path / "summary.txt"
+    output.write_text("original")
+    old = PackageInput(ref, {"generation": 1}, files={"summary": output})
+    first = publish(catalog, FIXTURE_RECIPE, old)
+    latest = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}))
+    output.write_text("replacement")
+    with pytest.raises(Conflict, match="different release"):
+        publish(catalog, FIXTURE_RECIPE, old)
+    assert catalog.info(ref).ref == latest.ref
+    assert catalog.get(first.ref).files["summary"].read_text() == "original"
+
+
+def test_exact_binary_lookup_checks_metadata_only_packages(catalog: Catalog) -> None:
+    package = PackageInput(
+        Ref("metrics/1.0"), interfaces={"test.metrics": InterfaceData(version="1.0")}
+    )
+    published = publish(catalog, FIXTURE_RECIPE, package)
+    assert published.binary_ref is not None
+    assert catalog.get(published.binary_ref).binary_ref == published.binary_ref
+    missing = published.binary_ref.rsplit("#", 1)[0] + "#" + "f" * 32
+    with pytest.raises(NotFound, match="Missing published binary"):
+        catalog.get(missing)

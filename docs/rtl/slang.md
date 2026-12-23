@@ -16,7 +16,9 @@ vectra-stub-rtl slang -t verif --compat-vcs -o build/verif.yaml
 ```
 
 The command prepares the same ordered inputs as the flow, then runs one
-compilation. Use `--exclude-macros` to leave out hard macro models.
+compilation. Stub Flow registers `--exclude-macros` for its physical input policy.
+Other flows can register their own filter with
+`add_slang_command(app, resolver_option=("--filter", policy))`.
 
 ## Compiler options
 
@@ -75,3 +77,7 @@ of visible warnings saved. `warnings_omitted` counts those beyond this limit.
 With `--log-level debug`, the report keeps all visible warnings and adds File Set
 boundaries, package moves and include events. Use `--warnings` to enable
 compiler warnings at any log level.
+
+In Python, filter `report.visible_issues` by `issue.severity == "warning"`.
+Use `issue.group` to distinguish `order_warnings` from `design_warnings`.
+`report.issues` also includes diagnostics hidden by local filtering.

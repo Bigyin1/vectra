@@ -17,18 +17,32 @@ vectra-stub-rtl --log-level status tree --recipe conanfile.py
 
 | Command | Arguments and options | Result |
 |---|---|---|
-| `lock [RECIPE]` | Optional positional recipe path. `--update` checks the remote for newer revisions. | Creates or refreshes `conan.lock` next to the recipe. Without `--update`, Conan uses locally cached revisions when available. |
-| `tree` | `--recipe FILE` | Shows the Conan dependencies resolved using the recipe's lockfile. `(*)` marks a subtree shown earlier. `(editable)` marks a workspace dependency. |
+| `lock [RECIPE] [--dev]` | Optional positional recipe path. `--update` checks the remote for newer revisions. | Creates or refreshes `conan.lock` next to the recipe. Without `--update`, Conan uses locally cached revisions when available. |
+| `tree [--dev]` | `--recipe FILE` | Shows the Conan dependencies resolved using the recipe's lockfile. `(*)` marks a subtree shown earlier. `(editable)` marks a workspace dependency. |
 
 Both commands default to `./conanfile.py`. Create and commit `conan.lock`
 before adding editable dependencies. `lock` requires a profile and rejects
 active editables. `tree` uses the existing lockfile and respects
 active editables. `tree` shows resolved options such as `demo.cells/1.0 [tracks=9]`
-without downloading binaries or checking out Git sources.
+without downloading binaries or checking out Git sources. Typed direct
+inputs show their scope and the local group when declared.
+
+```text
+demo-soc--synth/1.0
+├── demo-soc--dft-rtl/1.0 [build] [group=design]
+└── demo-cpu--pnr/1.0 [build] [group=macros]
+```
+
+The tree shows inputs available to the project. Use `conan graph info .`
+to inspect all upstream recipes, including skipped build binaries.
 
 For RTL, see [`init`](rtl/README.md#create-and-check-a-project) and
-[`slang`](rtl/slang.md). For dependencies with several branches of stage results,
-see [`stages` and `stage-lock`](advanced/selection.md#manage-a-snapshot).
+[`slang`](rtl/slang.md).
+
+Use `lock --dev` to extend an existing lock with the working recipe's
+development inputs (`dev` scope). Combine it with `--update` to resolve afresh. `tree --dev`
+shows the extended graph. A normal `lock` regenerates only the regular
+graph. Development inputs are absent from ordinary resolution and publication.
 
 ## Workspace commands
 

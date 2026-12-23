@@ -48,7 +48,7 @@ class Workspace:
 
     def open(self, ref: Ref, *, directory: str | Path | None = None) -> Path:
         """Open the published Git checkout and register the recipe within it."""
-        recipe = self._catalog._package(ref).recipe()
+        recipe = self._catalog._stored_recipe(ref)
         repository = recipe.repository
         checkout = (
             Path(directory).expanduser().resolve()
@@ -63,7 +63,7 @@ class Workspace:
             workspace.open_sources(self._catalog._client, recipe.reference, checkout)
         source = repository.recipe_directory(checkout)
         expected = ref.without_revision()
-        if self._catalog.read_recipe(source / "conanfile.py")._package_ref != expected:
+        if self._catalog.read_recipe(source / "conanfile.py").package_ref != expected:
             raise InvalidPackage(f"Workspace recipe at {source} does not match {expected}")
         self.add(source)
         return source

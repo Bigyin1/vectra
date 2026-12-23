@@ -14,7 +14,7 @@ _MAX_REFERENCE_LENGTH = 200
 
 @dataclass(frozen=True)
 class Ref:
-    """An opaque Conan package name, an exact version and an optional recipe revision."""
+    """A Conan package name, an exact version and an optional recipe revision."""
 
     reference: str
 

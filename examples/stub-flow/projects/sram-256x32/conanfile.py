@@ -1,8 +1,8 @@
-from vectra_stub_flow.component_recipes import CompiledMemoryRecipe
+from vectra_cells.recipes import CompiledMemoryRecipe
 
 
 class Recipe(CompiledMemoryRecipe):
     name = "sram-256x32"
     version = "1.0"
     rtl_models = ("sram_256x32.sv",)
-    requires_packages = ("techlib/1.0",)
+    requires = ("techlib/1.0",)

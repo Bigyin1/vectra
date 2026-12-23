@@ -41,7 +41,11 @@ def test_unpublished_consumer_resolves_shared_dependencies(local_catalog: Catalo
         (left.ref, leaf.ref),
         (right.ref, leaf.ref),
     }
-    native_order = tuple(map(Ref, graph._native.references))
+    left_view = graph.for_package(left.ref)
+    assert left_view.topological_refs == (leaf.ref, left.ref)
+    assert left_view.info(leaf.ref) is graph.info(leaf.ref)
+    host = graph._resolved.native.root.conanfile.dependencies.host
+    native_order = tuple(Ref(item.ref.repr_notime()) for item in host.topological_sort.values())
     assert tuple(record.ref for record in graph.get()) == native_order
     assert graph.root_ref == root.ref
     with pytest.raises(NotFound):

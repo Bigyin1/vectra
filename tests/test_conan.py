@@ -75,7 +75,7 @@ def test_publish_rejects_invalid_resolved_metadata_before_exporting(
     conan_catalog: Catalog,
 ) -> None:
     dependency = publish(conan_catalog, FIXTURE_RECIPE, local_record(record()))
-    directory = conan_catalog._package(dependency.ref).recipe().directory
+    directory = conan_catalog._stored_recipe(dependency.ref).directory
     path = directory / "conandata.yml"
     data = yaml.safe_load(path.read_text())
     data["vectra"] = []
@@ -106,7 +106,7 @@ def test_conan_round_trip_search_and_project_lockfile(
     assert tuple(sorted(expected.edges)) == ((be.ref, rtl.ref),)
     assert len(expected.records) == 2
     assert Graph(catalog, Ref.from_fields(**be.ref.to_dict())).dependencies()[0] == stored
-    folder = conan_catalog._package(be.ref).recipe().directory
+    folder = conan_catalog._stored_recipe(be.ref).directory
     assert not (folder / "conan.lock").exists()
     lockfile = Graph(
         conan_catalog,
@@ -195,12 +195,12 @@ def test_corrupt_recipe_is_an_error(conan_catalog: Catalog, damage: str) -> None
     )
     rtl = publish(conan_catalog, FIXTURE_RECIPE, local_record(rtl))
     be = publish(conan_catalog, FIXTURE_RECIPE, local_record(be), dependencies=(rtl.ref,))
-    path = conan_catalog._package(be.ref).recipe().directory / "conandata.yml"
+    path = conan_catalog._stored_recipe(be.ref).directory / "conandata.yml"
     data = yaml.safe_load(path.read_text())
     if damage == "missing":
         del data["vectra"]
     elif damage == "invalid-schema":
-        data["vectra"]["schema_version"] = "broken"
+        data["vectra"]["interfaces"] = {"test": {"version": "broken"}}
     else:
         data["vectra"]["files"] = ["../escape"]
     path.write_text("invalid: [" if damage == "invalid-yaml" else yaml.safe_dump(data))
@@ -246,7 +246,7 @@ def test_native_graph_uses_explicit_home_without_changing_process_state(
     ambient_home = tmp_path / "unrelated-home"
     monkeypatch.setenv("CONAN_HOME", str(ambient_home))
     cwd = Path.cwd()
-    graph = conan_catalog._client.graph(conan_catalog._package(root.ref).recipe().directory)
+    graph = conan_catalog._client.graph(conan_catalog._stored_recipe(root.ref).directory)
     assert tuple(graph.root.conanfile.dependencies.host.topological_sort.values()) == ()
     assert graph.root.conanfile.recipe_folder is not None
     assert Path(graph.root.conanfile.recipe_folder).is_relative_to(conan_catalog._client.home)
@@ -266,7 +266,7 @@ def test_native_graph_reports_missing_pinned_dependency(conan_catalog: Catalog) 
     conan_catalog._client.run("remove", str(rtl.ref), "--remote", "catalog-test", "--confirm")
     conan_catalog._client.run("remove", str(rtl.ref), "--confirm")
     with pytest.raises(CatalogError):
-        conan_catalog._client.graph(conan_catalog._package(macro.ref).recipe().directory)
+        conan_catalog._client.graph(conan_catalog._stored_recipe(macro.ref).directory)
 
 
 def test_native_api_failure_is_a_catalog_error(

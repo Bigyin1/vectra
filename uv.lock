@@ -11,7 +11,12 @@ resolution-markers = [
 [manifest]
 members = [
     "vectra",
+    "vectra-cells",
+    "vectra-dft",
+    "vectra-physical",
     "vectra-rtl",
+    "vectra-stub-flow",
+    "vectra-stub-tools",
 ]
 
 [[package]]
@@ -1795,6 +1800,7 @@ dev = [
     { name = "ruff" },
     { name = "typer" },
     { name = "vectra-rtl", extra = ["slang"] },
+    { name = "vectra-stub-flow" },
 ]
 
 [package.metadata]
@@ -1821,13 +1827,71 @@ dev = [
     { name = "pytest-cov", specifier = ">=6" },
     { name = "ruff", specifier = ">=0.14" },
     { name = "typer", specifier = ">=0.24,<1" },
-    { name = "vectra-rtl", extras = ["slang"], editable = "addons/rtl" },
+    { name = "vectra-rtl", extras = ["slang"], editable = "extensions/rtl" },
+    { name = "vectra-stub-flow", editable = "examples/stub-flow" },
 ]
+
+[[package]]
+name = "vectra-cells"
+version = "0.1.0"
+source = { editable = "extensions/cells" }
+dependencies = [
+    { name = "vectra" },
+    { name = "vectra-physical" },
+]
+
+[package.optional-dependencies]
+rtl = [
+    { name = "vectra-rtl" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "vectra", editable = "." },
+    { name = "vectra-physical", editable = "extensions/physical" },
+    { name = "vectra-rtl", marker = "extra == 'rtl'", editable = "extensions/rtl" },
+]
+provides-extras = ["rtl"]
+
+[[package]]
+name = "vectra-dft"
+version = "0.1.0"
+source = { editable = "extensions/dft" }
+dependencies = [
+    { name = "vectra" },
+]
+
+[package.optional-dependencies]
+physical = [
+    { name = "vectra-physical" },
+]
+rtl = [
+    { name = "vectra-rtl" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "vectra", editable = "." },
+    { name = "vectra-physical", marker = "extra == 'physical'", editable = "extensions/physical" },
+    { name = "vectra-rtl", marker = "extra == 'rtl'", editable = "extensions/rtl" },
+]
+provides-extras = ["rtl", "physical"]
+
+[[package]]
+name = "vectra-physical"
+version = "0.1.0"
+source = { editable = "extensions/physical" }
+dependencies = [
+    { name = "vectra" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "vectra", editable = "." }]
 
 [[package]]
 name = "vectra-rtl"
 version = "0.1.0"
-source = { editable = "addons/rtl" }
+source = { editable = "extensions/rtl" }
 dependencies = [
     { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
@@ -1855,3 +1919,45 @@ requires-dist = [
     { name = "vectra", extras = ["cli"], marker = "extra == 'slang'", editable = "." },
 ]
 provides-extras = ["slang", "cli"]
+
+[[package]]
+name = "vectra-stub-flow"
+version = "0.1.0"
+source = { editable = "examples/stub-flow" }
+dependencies = [
+    { name = "typer" },
+    { name = "vectra", extra = ["cli"] },
+    { name = "vectra-cells", extra = ["rtl"] },
+    { name = "vectra-dft", extra = ["physical", "rtl"] },
+    { name = "vectra-physical" },
+    { name = "vectra-rtl", extra = ["cli"] },
+    { name = "vectra-stub-tools" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "typer", specifier = ">=0.24,<1" },
+    { name = "vectra", extras = ["cli"], editable = "." },
+    { name = "vectra-cells", extras = ["rtl"], editable = "extensions/cells" },
+    { name = "vectra-dft", extras = ["rtl", "physical"], editable = "extensions/dft" },
+    { name = "vectra-physical", editable = "extensions/physical" },
+    { name = "vectra-rtl", extras = ["cli"], editable = "extensions/rtl" },
+    { name = "vectra-stub-tools", editable = "examples/stub-tools" },
+]
+
+[[package]]
+name = "vectra-stub-tools"
+version = "0.1.0"
+source = { editable = "examples/stub-tools" }
+dependencies = [
+    { name = "vectra" },
+    { name = "vectra-physical" },
+    { name = "vectra-rtl" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "vectra", editable = "." },
+    { name = "vectra-physical", editable = "extensions/physical" },
+    { name = "vectra-rtl", editable = "extensions/rtl" },
+]

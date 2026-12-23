@@ -15,9 +15,9 @@ from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, rtl_recipe
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, Conflict, InvalidPackage
+from vectra.api.errors import CatalogError, InvalidPackage
 from vectra.api.records import Record, Ref
-from vectra.api.runtime import StageContext, StageResult
+from vectra.api.runtime import Context, Result
 from vectra.api.workspace import Workspace
 
 pytestmark = pytest.mark.conan_remote
@@ -28,9 +28,7 @@ def rtl(catalog: Catalog, checkout: Path, git_origin: Path) -> Record:
     assert git_origin.is_dir()
     path = checkout / "conanfile.py"
     git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu/1.0"))}, push=True)
-    return catalog.context(
-        locked_recipe(catalog, path, commit=True), expected=StageContext
-    ).publish()
+    return catalog.prepare(locked_recipe(catalog, path, commit=True)).publish()
 
 
 def test_open_reuses_repository_recipe_and_preserves_work(
@@ -66,11 +64,9 @@ def test_open_keeps_declared_exact_version_in_editable_recipe(
     dependency = Ref("shared.stdlib/1.2")
     chosen = publish(catalog, FIXTURE_RECIPE, PackageInput(dependency))
     path = checkout / "conanfile.py"
-    declaration = f"    requires_packages = ({str(dependency)!r},)\n"
+    declaration = f"    requires = ({str(dependency)!r},)\n"
     git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu/1.0"), declaration)}, push=True)
-    cpu = catalog.context(
-        locked_recipe(catalog, path, commit=True), expected=StageContext
-    ).publish()
+    cpu = catalog.prepare(locked_recipe(catalog, path, commit=True)).publish()
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.open(cpu.ref)
     publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("shared.stdlib/1.3")))
@@ -131,7 +127,7 @@ def test_mixed_graph_batches_cached_and_editable_packages(
         assert selected[0].is_editable
         assert not commands.call_args_list
         ready = graph.get(with_sources=True)
-        assert sum(call.args[0] == "install" for call in commands.call_args_list) == 1
+        assert not any(call.args[0] == "install" for call in commands.call_args_list)
     assert len(ready) == 2 and sum(record.is_editable for record in ready) == 1
     with patch.object(catalog._client, "run", side_effect=AssertionError("Conan I/O")):
         assert graph.get(with_sources=True) == ready
@@ -152,8 +148,8 @@ def test_editable_artifact_paths_can_exist_only_after_local_build(
     path = checkout / "conanfile.py"
     declaration = "    artifacts = {'timing/cpu.lib': 'artifacts/timing/cpu.lib'}\n"
     git_commit(checkout, {path.name: rtl_recipe(ref, declaration)}, push=True)
-    ctx = catalog.context(locked_recipe(catalog, path, commit=True), expected=StageContext)
-    record = ctx.publish(StageResult({"timing/cpu.lib": artifact}))
+    execution = catalog.prepare(locked_recipe(catalog, path, commit=True), expected=Context)
+    record = execution.publish(Result({"timing/cpu.lib": artifact}))
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(record.ref)
     monkeypatch.chdir(workspace.path.parent)
@@ -230,8 +226,9 @@ def test_a_cached_snapshot_does_not_silently_switch_to_new_editables(
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(rtl.ref)
     monkeypatch.chdir(workspace.path.parent)
-    with pytest.raises(Conflict, match="Workspace changed"):
-        snapshot.get(with_sources=True)
+    cached = snapshot.get((rtl.ref,), with_sources=True)[0]
+    assert not cached.is_editable and cached.ref == rtl.ref
+    assert cached.source is not None and cached.source != source
     ready = Graph(catalog, parent.ref).get((rtl.ref.without_revision(),), with_sources=True)
     assert ready[0].is_editable and ready[0].source == source
 
@@ -248,3 +245,45 @@ def test_open_does_not_adopt_an_unrelated_existing_directory(
     assert (source / "user.txt").read_text() == "keep me"
     assert not (source / "conanfile.py").exists()
     assert not workspace.path.exists()
+
+
+def test_editable_dependency_exposes_only_its_runtime_graph(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = Workspace(catalog, tmp_path / "conanws.yml")
+    for name in ("alpha", "zulu", "demo--layout", "demo--chip"):
+        directory = tmp_path / name
+        directory.mkdir()
+        path = directory / "conanfile.py"
+        path.write_text(f"""from vectra.api.recipes import Input, PackageRecipe
+from vectra.api.runtime import Package
+
+class Recipe(PackageRecipe):
+    name = "{name}"
+    version = "1.0"
+
+    @classmethod
+    def resolve_inputs(cls):
+        if cls.name == "demo--chip":
+            yield Input("demo--layout/1.0", Package, "build")
+        if cls.name == "demo--layout":
+            yield Input("zulu/1.0", Package, "runtime")
+            yield Input("alpha/1.0", Package, "runtime")
+            yield Input("unavailable/1.0", Package, "build")
+            yield Input("editor/1.0", Package, "dev")
+""")
+        if name != "demo--chip":
+            workspace.add(directory)
+
+    monkeypatch.chdir(tmp_path / "demo--chip")
+    recipe = locked_recipe(catalog, Path.cwd() / "conanfile.py")
+    ctx = catalog.prepare(recipe, dev=True).context
+    assert tuple(ctx.build_inputs) == ("demo--layout",)
+    with pytest.raises(InvalidPackage, match="Editable package"):
+        ctx.build_dependencies(ctx.build_inputs["demo--layout"])
+    assert not ctx.dev_inputs
+    ordered = [p.ref.package_name for p in ctx.build_inputs.topological()]
+    assert ordered[-1] == "demo--layout" and set(ordered[:-1]) == {"zulu", "alpha"}
+    assert tuple(catalog.context(Ref("demo--layout/1.0")).dependencies) == ("zulu", "alpha")
+    lock = recipe.lockfile.read_text()
+    assert "unavailable" not in lock and "editor" not in lock

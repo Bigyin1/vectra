@@ -18,13 +18,12 @@ from tests.operation_trace import trace_operations
 from tests.rtl_helpers import set_options
 from vectra.api.catalog import Catalog
 from vectra.api.records import Ref
-from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 _FILES = "filesets: {rtl: {add: ['*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
-_LIB = '    requires_packages = ("ip.library/1.0",)\n'
+_LIB = '    requires = ("ip.library/1.0",)\n'
 _LEAF = "module leaf; import widths::*; width_t data; endmodule\n"
 _WIDTHS = "package widths; typedef logic [3:0] width_t; endpackage\n"
 _TOP = "module top; leaf dut(); endmodule\n"
@@ -63,9 +62,9 @@ def test_root_controls_package_order_for_all_components(
     expected = (
         sorted_files if enabled else (library / "leaf.sv", library / "width.sv", root / "top.sv")
     )
-    inputs = catalog.context(recipe, expected=RtlContext).sources("top", target=None)
+    inputs = catalog.prepare(recipe, expected=RtlContext).context.sources("top", target=None)
     assert inputs.files == expected
-    assert inputs.soft_ip_files == expected[:-1]
+    assert inputs.files_for(*inputs.dependencies) == expected[:-1]
     assert sort_packages(inputs).files == sorted_files
     (root / "top.sv").write_text("module top; leaf dut(); logic [`ROOT_WIDTH:0] a; endmodule\n")
     (root / "width.sv").write_text("`define ROOT_WIDTH 3\n")
@@ -107,7 +106,7 @@ def test_manual_root_preserves_every_transitive_group(
     workspace.add(middle)
     monkeypatch.chdir(workspace.path.parent)
     root = tmp_path / "root"
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.middle/1.0",)\n')
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.middle/1.0",)\n')
     write_files(root, {"sources.yaml": _FILES, "top.sv": "module top; middle u(); endmodule\n"})
     set_options(root, sort_packages=False)
     result = source_list(catalog, locked_recipe(catalog, path), "top")
@@ -119,7 +118,7 @@ def test_manual_root_preserves_every_transitive_group(
         middle / "words.sv",
         root / "top.sv",
     )
-    assert result.soft_ip_files == result.files[:-1]
+    assert result.files_for(*result.dependencies) == result.files[:-1]
     assert not result.incdirs
     assert not Path("ignored.log").exists()
     assert not Path(".vectra/reports").exists()
@@ -153,14 +152,14 @@ def test_root_controls_published_dependency_ordering(
     if checkout:
         git_repository(library)
         git_upstream(library, tmp_path / "library.git")
-    catalog.context(locked_recipe(catalog, path, commit=checkout), expected=StageContext).publish()
+    catalog.prepare(locked_recipe(catalog, path, commit=checkout)).publish()
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     root = tmp_path / "root"
     consumer = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     set_options(root, sort_packages=False)
     result = source_list(reader, locked_recipe(reader, consumer), "top")
-    assert result.soft_ip_files == result.files[:2]
+    assert result.files_for(*result.dependencies) == result.files[:2]
     assert result.incdirs == (result.files[0].parent / "inc",)
     assert [item.name for item in result.files] == ["leaf.sv", "width.sv", "top.sv"]
     assert [item.name for item in sort_packages(result).files] == ["width.sv", "leaf.sv", "top.sv"]

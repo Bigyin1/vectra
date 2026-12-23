@@ -17,7 +17,6 @@ from tests.helpers import write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import add_lock_command
@@ -42,9 +41,7 @@ def _export_dependency(catalog: Catalog, directory: Path) -> None:
 
 
 def _consumer(directory: Path) -> Path:
-    return write_rtl_recipe(
-        directory, Ref("demo.top/1.0"), '    requires_packages = ("demo.dep/1.0",)\n'
-    )
+    return write_rtl_recipe(directory, Ref("demo.top/1.0"), '    requires = ("demo.dep/1.0",)\n')
 
 
 def test_lock_uses_the_cache_until_an_update_is_requested(tmp_path: Path) -> None:
@@ -83,8 +80,6 @@ def test_editable_workspace_uses_the_existing_release_lock(
     workspace.init()
     monkeypatch.chdir(recipe.parent)
     monkeypatch.setenv("CONAN_HOME", str(catalog._client.home))
-    examples = Path(__file__).resolve().parents[1] / "examples/stub-flow/src"
-    monkeypatch.syspath_prepend(str(examples))
 
     runner, app = CliRunner(), import_module("vectra_stub_flow.rtl.cli").app
     result = runner.invoke(app, ["lock"])
@@ -129,4 +124,4 @@ def test_publication_rejects_old_lock_entries_without_revisions(tmp_path: Path, 
 
     message = r"dependencies without recipe revisions: demo\.dep/1\.0"
     with pytest.raises(InvalidPackage, match=message):
-        catalog.context(recipe, expected=StageContext).publish()
+        catalog.prepare(recipe).publish()

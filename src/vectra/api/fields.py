@@ -30,8 +30,11 @@ class Artifact:
     def __set_name__(self, owner: type[Package], name: str) -> None:
         self.role = self.role or name
 
-    def _check_declaration(self, name: str, inherited: str | None) -> None:
-        if inherited is not None and inherited != self.role:
+    def _check_declaration(self, name: str, inherited: Artifact | None) -> None:
+        if inherited is not None and (inherited.role, inherited.external) != (
+            self.role,
+            self.external,
+        ):
             raise InvalidPackage(f"Cannot change inherited artifact {name!r}")
 
     @overload
@@ -71,9 +74,9 @@ class Metadata(Generic[T]):
             return self
         return self.read(instance.payload, str(instance.ref))
 
-    def _check_declaration(self, inherited: Metadata[T] | None) -> None:
-        if self.name == "outputs" or (inherited is not None and inherited.kind is not self.kind):
-            raise InvalidPackage(f"Invalid metadata declaration for {self.name!r}")
+    def _check_declaration(self, name: str, inherited: Metadata[T] | None) -> None:
+        if inherited is not None and inherited.kind is not self.kind:
+            raise InvalidPackage(f"Invalid metadata declaration for {name!r}")
 
     def _serialize(self, values: Mapping[str, object], owner: str) -> JSON:
         """Accept model instances in create(), then validate the stored JSON representation."""

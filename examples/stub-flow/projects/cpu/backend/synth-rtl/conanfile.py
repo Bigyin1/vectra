@@ -1,8 +1,8 @@
 from vectra_stub_flow import HardMacro
+from vectra_stub_flow.inputs import Rtl
 
 
-class Recipe(HardMacro.StageRecipe):
-    stage = HardMacro.Synthesis
-    component = "demo-cpu"
+class Recipe(HardMacro.SynthesisRecipe):
+    name = "demo-cpu--synth"
     version = "4.0"
-    upstream = {HardMacro.RTL: "1.0"}
+    inputs = (Rtl.own("1.0"),)

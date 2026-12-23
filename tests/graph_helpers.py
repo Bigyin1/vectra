@@ -43,8 +43,9 @@ class Graph(ResolvedGraph):
             raise InvalidPackage("A consumer cannot depend on itself")
         graph = ResolvedConanGraph(
             catalog._client.graph(
-                None if dependencies else Path(__file__).with_name("empty_consumer.txt"),
-                requires=tuple(map(str, dependencies)),
+                tuple(map(str, dependencies))
+                if dependencies
+                else Path(__file__).with_name("empty_consumer.txt"),
                 lockfile=lockfile,
                 update=(
                     lockfile is None
@@ -53,7 +54,7 @@ class Graph(ResolvedGraph):
                 ),
             )
         )
-        self._initialize(catalog, record.ref, graph, lockfile=lockfile, working=True)
+        self._initialize(catalog, record.ref, graph, mode="working")
 
     @property
     def requirements(self) -> tuple[Ref, ...]:
@@ -67,5 +68,5 @@ class Graph(ResolvedGraph):
 
     def create_lockfile(self, path: str | Path) -> Path:
         output = Path(path).expanduser().resolve()
-        locks.save_lockfile(self._native.native, output)
+        locks.save_lockfile(self._resolved.native, output)
         return output

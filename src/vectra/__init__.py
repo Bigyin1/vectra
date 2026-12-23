@@ -1,4 +1,4 @@
-"""Vectra: hardware component representations and dependencies backed by Conan."""
+"""Hardware design flows with Conan packages and typed artifacts."""
 
 import logging
 from contextlib import AbstractContextManager

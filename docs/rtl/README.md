@@ -3,8 +3,7 @@
 [Documentation](../README.md) · [Flow concepts](../flow-design.md) · [RTL API](../api/rtl.md)
 
 This example runs the RTL part of the [stub flow](../stub-flow.md) in
-isolation. It needs no published dependencies, downstream stages or
-`components.lock`. The same API prepares RTL inputs in a larger flow.
+isolation. It needs no published dependencies or downstream stages. The same API prepares RTL inputs in a larger flow.
 
 ## Prepare the environment
 
@@ -12,8 +11,7 @@ From the Vectra checkout, use uv to install the library and the example
 commands in the same Python environment as Conan.
 
 ```sh
-uv sync --frozen --extra cli
-uv pip install --no-deps -e examples/stub-flow
+uv sync --frozen
 source .venv/bin/activate
 ```
 

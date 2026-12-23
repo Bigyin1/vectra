@@ -22,7 +22,6 @@ from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -372,9 +371,7 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
     library = tmp_path / "library"
     root = tmp_path / "project"
     write_rtl_recipe(library, Ref("ip.library/1.0"))
-    path = write_rtl_recipe(
-        root, Ref("ip.top/1.0"), '    requires_packages = ("ip.library/1.0",)\n'
-    )
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.library/1.0",)\n')
     write_files(shared.parent, {"input.sv": "module common_input; endmodule\n"})
     write_files(
         library,
@@ -415,9 +412,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     library = tmp_path / "library"
     root = tmp_path / "project"
     write_rtl_recipe(library, Ref("ip.library/1.0"))
-    path = write_rtl_recipe(
-        root, Ref("ip.top/1.0"), '    requires_packages = ("ip.library/1.0",)\n'
-    )
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.library/1.0",)\n')
     manifest = "filesets: {rtl: {add: ['*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
     write_files(
         library,
@@ -508,7 +503,7 @@ def test_blackbox_filesets_protect_only_the_owning_component(
     tech = tmp_path / "tech"
     root = tmp_path / "project"
     write_rtl_recipe(tech, Ref("ip.tech/1.0"))
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.tech/1.0",)\n')
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.tech/1.0",)\n')
     write_files(
         tech,
         {
@@ -591,7 +586,7 @@ def test_sorting_never_loads_encrypted_models_without_module_names(
     tech = tmp_path / "tech"
     root = tmp_path / "project"
     write_rtl_recipe(tech, Ref("ip.tech/1.0"))
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.tech/1.0",)\n')
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.tech/1.0",)\n')
     write_files(
         tech,
         {
@@ -1144,9 +1139,7 @@ def test_conflicting_defines_warn_and_preserve_tool_arguments(
     monkeypatch.chdir(workspace.path.parent)
 
     root = tmp_path / "top"
-    path = write_rtl_recipe(
-        root, Ref("ip.top/1.0"), '    requires_packages = ("ip.library/1.0",)\n'
-    )
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.library/1.0",)\n')
     (root / "sources.yaml").write_text(
         "targets:\n  synth: {defines: [WIDTH=8, FLAG, 'EXPR=a=b']}\n"
         "  sim: {defines: [WIDTH=32, FLAG=0, WIDTH=32]}\n"
@@ -1365,9 +1358,7 @@ endpackage
         )
     )
     root = tmp_path / "root"
-    path = write_rtl_recipe(
-        root, Ref("ip.top/1.0"), '    requires_packages = ("ip.library/1.0",)\n'
-    )
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.library/1.0",)\n')
     write_files(
         root,
         {
@@ -1624,7 +1615,7 @@ targets: {default: {filesets: [rtl, ram], tops: [ram_1]}}
         },
     )
     root = tmp_path / "ip"
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.mem/1.0",)\n')
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.mem/1.0",)\n')
     write_files(
         root,
         {
@@ -1888,14 +1879,13 @@ targets: {verif: {filesets: [models]}}
     context = rtl.BuildContext(eda_vendor="custom")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["7t.sv", "custom.sv"]
-    first = publisher.context(recipe, expected=StageContext).publish()
-    first = publisher.get_result(first.ref, ref)
+    first = publisher.prepare(recipe).publish()
 
     profile.write_text(initial_profile + "\n[options]\nip.cells/*:tracks=9\n")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["9t.sv", "custom.sv"]
-    assert publisher.context(recipe, expected=StageContext).publish().ref == first.ref
-    second = publisher.get_result(first.ref, ref)
+    second = publisher.prepare(recipe).publish()
+    assert second.ref == first.ref
     assert first.binary_ref is not None
     assert second.binary_ref is not None and second.binary_ref != first.binary_ref
     assert first.file_names == second.file_names == ()
@@ -1905,8 +1895,7 @@ targets: {verif: {filesets: [models]}}
     path = write_rtl_recipe(
         consumer,
         Ref("ip.top/1.0"),
-        '    requires_packages = ("ip.cells/1.0",)\n'
-        '    default_options = {"ip.cells/*:tracks": "9"}\n',
+        '    requires = ("ip.cells/1.0",)\n    default_options = {"ip.cells/*:tracks": "9"}\n',
     )
     (consumer / "top.sv").write_text("module top; endmodule")
     (consumer / "sources.yaml").write_text(
@@ -1946,7 +1935,7 @@ def test_usage_propagates_through_transitive_rtl_dependencies(
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
-    for name, requirements in (("leaf", ""), ("mid", '    requires_packages = ("ip.leaf/1.0",)\n')):
+    for name, requirements in (("leaf", ""), ("mid", '    requires = ("ip.leaf/1.0",)\n')):
         root = tmp_path / name
         write_rtl_recipe(root, Ref(f"ip.{name}/1.0"), requirements)
         write_files(
@@ -1981,7 +1970,7 @@ targets:
         workspace.add(root)
     monkeypatch.chdir(workspace.path.parent)
     root = tmp_path / "top"
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.mid/1.0",)\n')
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.mid/1.0",)\n')
     write_files(
         root,
         {
@@ -2037,9 +2026,7 @@ targets:
     workspace.add(leaf)
     for name in ("left", "right"):
         project = tmp_path / name
-        write_rtl_recipe(
-            project, Ref(f"ip.{name}/1.0"), '    requires_packages = ("ip.leaf/1.0",)\n'
-        )
+        write_rtl_recipe(project, Ref(f"ip.{name}/1.0"), '    requires = ("ip.leaf/1.0",)\n')
         workspace.add(project)
     monkeypatch.chdir(workspace.path.parent)
     return catalog, tmp_path / "root"
@@ -2053,7 +2040,7 @@ def test_explicit_root_target_overrides_shared_requests(
     deps: tuple[str, ...] = ("ip.left/1.0", "ip.right/1.0")
     if direct:
         deps += ("ip.leaf/1.0",)
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), f"    requires_packages = {deps!r}\n")
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), f"    requires = {deps!r}\n")
     (root.parent / "left/sources.yaml").write_text(
         "targets: {synth: {dependency_targets: {ip.leaf: custom}}}\n"
     )
@@ -2069,7 +2056,7 @@ def test_root_override_is_scoped_to_selected_target_and_preserves_fallback(
     shared_rtl: tuple[Catalog, Path], caplog: pytest.LogCaptureFixture
 ) -> None:
     catalog, root = shared_rtl
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.left/1.0",)\n')
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.left/1.0",)\n')
     (root / "sources.yaml").write_text("""\
 targets:
   synth: {}
@@ -2099,7 +2086,7 @@ def test_invalid_root_dependency_target(
     shared_rtl: tuple[Catalog, Path], rule: str, message: str
 ) -> None:
     catalog, root = shared_rtl
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.left/1.0",)\n')
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.left/1.0",)\n')
     (root / "sources.yaml").write_text(f"targets:\n  synth:\n    dependency_targets: {rule}\n")
     with pytest.raises(InvalidPackage, match=message):
         rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
@@ -2151,7 +2138,7 @@ def test_dependency_target_selection_diagnoses_invalid_graph(
     workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
     for package in ("leaf", "left", "right"):
         root = tmp_path / package
-        requirements = "" if package == "leaf" else '    requires_packages = ("ip.leaf/1.0",)\n'
+        requirements = "" if package == "leaf" else '    requires = ("ip.leaf/1.0",)\n'
         write_rtl_recipe(root, Ref(f"ip.{package}/1.0"), requirements)
         if package != "leaf":
             # Keep both incoming requests equal for the unknown-target case.
@@ -2165,7 +2152,7 @@ def test_dependency_target_selection_diagnoses_invalid_graph(
     path = write_rtl_recipe(
         tmp_path / "consumer",
         Ref("ip.top/1.0"),
-        '    requires_packages = ("ip.left/1.0", "ip.right/1.0")\n',
+        '    requires = ("ip.left/1.0", "ip.right/1.0")\n',
     )
     with pytest.raises(InvalidPackage, match=message):
         rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
@@ -2231,7 +2218,7 @@ def test_rejects_conflicting_options_in_a_conan_diamond(
         write_rtl_recipe(
             root,
             Ref(f"ip.{package}/1.0"),
-            '    requires_packages = ("ip.cells/1.0",)\n'
+            '    requires = ("ip.cells/1.0",)\n'
             f'    default_options = {{"ip.cells/*:tracks": "{tracks}"}}\n',
         )
         workspace.add(root)
@@ -2239,7 +2226,7 @@ def test_rejects_conflicting_options_in_a_conan_diamond(
     path = write_rtl_recipe(
         tmp_path / "consumer",
         Ref("ip.top/1.0"),
-        '    requires_packages = ("ip.axi/1.0", "ip.wishbone/1.0")\n',
+        '    requires = ("ip.axi/1.0", "ip.wishbone/1.0")\n',
     )
     recipe = locked_recipe(catalog, path)
     with pytest.raises(InvalidPackage, match=r"Incompatible Conan options for ip\.cells.*tracks"):
@@ -2307,7 +2294,7 @@ def test_active_tops_belong_to_their_own_workspace_components(
         },
     )
     root = tmp_path / "ip"
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.lib/1.0",)\n')
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.lib/1.0",)\n')
     manifest = (
         "filesets: {rtl: {add: [top.sv]}}\n"
         "targets: {default: {filesets: [rtl], defines: [ENABLE]}}\n"

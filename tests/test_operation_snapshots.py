@@ -29,7 +29,10 @@ def test_publish_snapshots_before_conan_commands(
     export = catalog._client.export_package
 
     def change_inputs(
-        path: Path, *, lockfile: Path | None = None, output: Path | None = None
+        path: Path,
+        *,
+        lockfile: Path | None = None,
+        output: Path | None = None,
     ) -> NativeGraph:
         local.payload = {"changed": True}
         local.files = {}
@@ -53,7 +56,10 @@ def test_changed_artifact_prevents_publication(
     export = catalog._client.export_package
 
     def change_file(
-        path: Path, *, lockfile: Path | None = None, output: Path | None = None
+        path: Path,
+        *,
+        lockfile: Path | None = None,
+        output: Path | None = None,
     ) -> NativeGraph:
         artifact.write_text("after")
         return export(path, lockfile=lockfile, output=output)

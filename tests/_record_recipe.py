@@ -2,11 +2,11 @@
 
 from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 
-from vectra.api.recipes import PackageRecipe
+from vectra._internal.publication.binary import BinaryRecipe
 from vectra.api.records import Ref
 
 
-class FixtureRecipe(PackageRecipe):
+class FixtureRecipe(BinaryRecipe):
     def init(self) -> None:
         reference = (self.conan_data or {}).get("ref")
         if isinstance(reference, str):

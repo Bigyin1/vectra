@@ -6,6 +6,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
+from vectra._internal.packages.metadata import InterfaceData
 from vectra._internal.publication import PackageInput
 from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
@@ -56,9 +57,9 @@ class Sandbox(TestEnvironment):
             ref,
             source=source,
             files=paths,
-            primary=kind is not None,
-            payload={"rtl_kind": kind} if kind else None,
-            schema_version="1.0" if kind else None,
+            interfaces={"vectra.rtl": InterfaceData(version="1.0", metadata={"rtl_kind": kind})}
+            if kind
+            else {},
         )
 
     def ref(

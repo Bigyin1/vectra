@@ -16,6 +16,11 @@ from vectra.api.catalog import Catalog
 from vectra.api.records import JSON, Record, Ref
 
 
+@pytest.mark.parametrize("name", ["cpu--", "cpu---rtl", "cpu--rtl--extra"])
+def test_conan_names_have_no_component_semantics(name: str) -> None:
+    assert Ref(f"{name}/1.0").package_name == name
+
+
 def test_minimal_record() -> None:
     record = Record(Ref.from_fields("demo.core.release.default", "1.0"))
     assert record.payload is None

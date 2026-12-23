@@ -93,7 +93,9 @@ def test_file_then_source_upgrade_survives_new_revision_and_lost_publisher(
 ) -> None:
     lock = snapshot.create_lockfile(tmp_path / "project.lock")
     before = snapshot.records
-    with patch.object(snapshot.catalog._client, "run", wraps=snapshot.catalog._client.run) as run:
+    with patch.object(
+        snapshot.catalog._client, "materialize", wraps=snapshot.catalog._client.materialize
+    ) as run:
         files = snapshot.get((history.first.ref.without_revision(), history.first.ref))
         assert len(files) == 1 and files[0].source is None
         assert files[0].files["report"].read_text() == "first"
@@ -110,7 +112,7 @@ def test_file_then_source_upgrade_survives_new_revision_and_lost_publisher(
         assert files[0].source is None  # The earlier Record remains a snapshot too.
         assert snapshot.get((history.first.ref,))[0] is ready
         assert snapshot.records == before
-        assert sum(call.args[0] == "install" for call in run.call_args_list) == 2
+        assert run.call_count == 2
     latest = snapshot.catalog.get(second.ref, with_sources=True)
     assert latest.ref == second.ref and latest.source is not None
     assert "updated" in (latest.source / "cpu.sv").read_text()
@@ -122,14 +124,16 @@ def test_file_then_source_upgrade_survives_new_revision_and_lost_publisher(
 def test_failed_git_upgrade_preserves_files_and_retries_after_origin_returns(
     history: SourceHistory, snapshot: Graph, tmp_path: Path
 ) -> None:
-    with patch.object(snapshot.catalog._client, "run", wraps=snapshot.catalog._client.run) as run:
+    with patch.object(
+        snapshot.catalog._client, "materialize", wraps=snapshot.catalog._client.materialize
+    ) as run:
         files = snapshot.get((history.first.ref,))[0]
         history.origin.rename(tmp_path / "offline.git")
         with pytest.raises(CatalogError):
             snapshot.get((history.first.ref,), with_sources=True)
         assert snapshot.get((history.first.ref,))[0] is files
         assert files.source is None and files.files["report"].read_text() == "first"
-        assert sum(call.args[0] == "install" for call in run.call_args_list) == 2
+        assert run.call_count == 2
         (tmp_path / "offline.git").rename(history.origin)
         ready = snapshot.get(
             (history.first.ref, history.first.ref.without_revision()), with_sources=True
@@ -138,7 +142,7 @@ def test_failed_git_upgrade_preserves_files_and_retries_after_origin_returns(
         assert (ready[0].source / "cpu.sv").is_file()
         assert ready[0].files == files.files
         assert snapshot.get((history.first.ref,), with_sources=True)[0] is ready[0]
-        assert sum(call.args[0] == "install" for call in run.call_args_list) == 3
+        assert run.call_count == 3
 
 
 @pytest.mark.parametrize("invalid", ["unknown", "revision"])

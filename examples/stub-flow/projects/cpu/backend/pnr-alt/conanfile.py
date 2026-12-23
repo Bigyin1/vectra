@@ -1,11 +1,12 @@
 from vectra_stub_flow import HardMacro
+from vectra_stub_flow.inputs import Netlist, ScanTcl
 
 
-class Recipe(HardMacro.StageRecipe):
-    stage = HardMacro.PnR
-    component = "demo-cpu"
+class Recipe(HardMacro.PnRRecipe):
+    name = "demo-cpu--pnr"
     version = "3.2"
-    upstream = {
-        HardMacro.Synthesis: "2.1",
-        HardMacro.ScanTcl: "1.2",
-    }
+    inputs = (
+        Netlist.own("2.1"),
+        ScanTcl.own("1.2"),
+    )
+    output_name = "demo-cpu"

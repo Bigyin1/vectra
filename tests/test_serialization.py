@@ -10,8 +10,8 @@ import pytest
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
 from tests.helpers import local_record
+from vectra._internal.packages.metadata import InterfaceData
 from vectra._internal.publication import PackageInput
-from vectra._internal.stages import StageLock
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON, Record, Ref
@@ -57,11 +57,9 @@ def test_invalid_envelopes(payload: str, *, catalog: Catalog) -> None:
         catalog.info(record.ref)
 
 
-def test_publication_keeps_self_contained_snapshot() -> None:
-    lock = StageLock(components={})
-    package = PackageInput(Ref("unit/1.0"), primary=True, stage_lock=lock)
+def test_publication_only_records_the_result_contract() -> None:
+    package = PackageInput(Ref("unit/1.0"), interfaces={"test.unit": InterfaceData(version="1.1")})
     assert package._metadata() == {
         "payload": None,
-        "primary": True,
-        "stage_lock": {"version": 2, "components": {}},
+        "interfaces": {"test.unit": {"version": "1.1"}},
     }

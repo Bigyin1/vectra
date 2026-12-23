@@ -600,25 +600,24 @@ def test_context_uses_flow_type_and_tool_options(catalog: Catalog, tmp_path: Pat
     path = tmp_path / "conanfile.py"
     path.write_text("""from tests.test_vectra_config import CustomRtlContext
 from vectra_rtl.recipes import RtlRecipe
-from vectra_rtl import RtlPackage
-from vectra.api.runtime import Stage
 
 class Recipe(RtlRecipe):
     name = "cpu"
     version = "1.0"
-    from vectra.api.recipes import Component
-    component_type = Component(primary=Stage("rtl", RtlPackage, CustomRtlContext))
+    context_type = CustomRtlContext
 """)
     recipe = catalog.read_recipe(path)
     options = BuildContext(vendor="example")
     config = VectraConfig()
     with trace_operations() as trace:
-        context = catalog.context(recipe, expected=RtlContext, build_context=options, config=config)
+        context = catalog.prepare(
+            recipe, expected=RtlContext, build_context=options, config=config
+        ).context
         assert isinstance(context, CustomRtlContext)
-        assert context.recipe is recipe
+        assert context.recipe_dir == path.parent
         assert context.build_context is options
         assert context.config is config
-        assert isinstance(catalog.context(recipe), CustomRtlContext)
-        with pytest.raises(InvalidPackage, match="working stage recipe"):
-            catalog.context(Ref("cpu/1.0"), build_context=options)
+        assert isinstance(catalog.prepare(recipe).context, CustomRtlContext)
+        with pytest.raises(InvalidPackage, match="working recipe"):
+            catalog.context(recipe)
     assert not trace.commands

@@ -1,7 +1,8 @@
 from vectra_stub_flow import HardMacro
+from vectra_stub_flow.inputs import PnR
 
 
-class Recipe(HardMacro.StageRecipe):
-    stage = HardMacro.DftSimulation
-    component = "demo-soc"
-    upstream = {HardMacro.PnR: "1.0"}
+class Recipe(HardMacro.DftSimulationRecipe):
+    name = "demo-soc--dft-sim"
+    version = "1.0"
+    inputs = (PnR.own("1.0"),)

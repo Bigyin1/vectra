@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from conan.errors import ConanException  # type: ignore[import-untyped]
 from dulwich.repo import Repo
 
 from tests.fixture_catalog import FIXTURE_RECIPE
@@ -18,6 +19,7 @@ from tests.native_recipes import LocalRecipe
 from vectra._internal.conan.types import declared_requirements
 from vectra._internal.packages.recipe import StoredRecipe
 from vectra._internal.publication import PackageInput
+from vectra._internal.publication.binary import requirement_refs
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
 from vectra.api.records import Record, Ref
@@ -94,7 +96,7 @@ def test_pinned_source_round_trip_uses_conan_scm(checkout: Path, *, catalog: Cat
     catalog = Catalog(catalog._client.home)
     description = Record(Ref.from_fields("soc.cpu.rtl.default", "1.0"))
     record = publish(catalog, FIXTURE_RECIPE, local_record(description, source=checkout))
-    folder = catalog._package(record.ref).recipe().directory
+    folder = catalog._stored_recipe(record.ref).directory
     assert "exports_sources" not in (folder / "conanfile.py").read_text()
     data = yaml.safe_load((folder / "conandata.yml").read_text())
     assert set(data["vectra"]) == {"payload"}
@@ -225,19 +227,43 @@ def test_recipe_declares_requires_and_conandata_tracks_scm(
         PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0"), source=checkout),
         dependencies=(dependency.ref,),
     )
-    recipe = catalog._package(parent.ref).recipe()
+    recipe = catalog._stored_recipe(parent.ref)
     data = yaml.safe_load((recipe.directory / "conandata.yml").read_text())
     assert data["vectra"] == {"payload": None}
     assert not (recipe.directory / "record.json").exists()
-    assert set(data) == {"scm", "ref", "requires", "vectra"}
+    assert set(data) == {"scm", "requires", "vectra"}
     native = catalog._client.inspect_recipe(recipe.directory / "conanfile.py")
     assert declared_requirements(native) == (str(dependency.ref),)
     assert data["scm"]["commit"] == _commit(checkout)
     assert recipe.has_source
     assert Graph(catalog, parent.ref).dependencies() == (dependency,)
     assert data["requires"] == [str(dependency.ref)]
-    assert (recipe.directory / "conanfile.py").read_bytes() == FIXTURE_RECIPE.read_bytes()
+    assert "tests." not in (recipe.directory / "conanfile.py").read_text()
     assert catalog.get(parent.ref, with_sources=True).source is not None
+
+
+def test_native_conan_private_names_do_not_become_vectra_inputs(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from conan import ConanFile
+
+class Foreign(ConanFile):
+    name = "foreign"
+    version = "1.0"
+    _inputs = ["rtl/foo.v"]
+    requires = "cells/1.0"
+""")
+    (tmp_path / "conandata.yml").write_text("pins: [Y1, Y2]\nfiles: [rtl/foo.v]\n")
+    recipe = catalog._client.inspect_recipe(path)
+    assert declared_requirements(recipe) == ("cells/1.0",)
+    stored = StoredRecipe(tmp_path, reference="foreign/1.0#rev")
+    assert stored.native and not stored.inputs
+
+
+def test_standalone_recipe_rejects_malformed_requirements() -> None:
+    with pytest.raises(ConanException, match="sequence of package references"):
+        requirement_refs({"requires": "cells/1.0"})
 
 
 def test_native_conandata_requirements_can_be_inspected(catalog: Catalog, tmp_path: Path) -> None:
@@ -281,13 +307,13 @@ def test_conan_reports_missing_scm_coordinates_when_sources_are_requested(
         FIXTURE_RECIPE,
         PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0"), source=checkout),
     )
-    folder = catalog._package(record.ref).recipe().directory
+    folder = catalog._stored_recipe(record.ref).directory
     data_path = folder / "conandata.yml"
     data = yaml.safe_load(data_path.read_text())
     data["scm"] = {"commit": "HEAD"}
     data_path.write_text(yaml.safe_dump(data))
     assert catalog.get(record.ref) == record
-    with pytest.raises(CatalogError, match="Could not retrieve package contents") as error:
+    with pytest.raises(CatalogError, match="Could not retrieve package sources") as error:
         catalog.get(record.ref, with_sources=True)
     assert str(record.ref) in str(error.value)
     assert "KeyError: 'url'" in str(error.value)
@@ -319,7 +345,7 @@ def test_exported_recipe_omits_publisher_paths_and_has_stable_revision(
         == catalog._client.export_package(second).root.ref
     )
     catalog._client.upload(export_recipe(catalog, first))
-    stored = catalog._package(ref).recipe()
+    stored = catalog._stored_recipe(ref)
     assert "package_type" not in (stored.directory / "conanfile.py").read_text()
     assert str(checkout) not in (stored.directory / "conanfile.py").read_text()
     assert str(relocated) not in (stored.directory / "conanfile.py").read_text()

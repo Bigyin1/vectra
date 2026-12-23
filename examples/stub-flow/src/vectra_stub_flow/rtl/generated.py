@@ -1,14 +1,17 @@
-"""A small primary transformation that emits HDL before publication."""
+"""A small RTL transformation that emits HDL before publication."""
 
 from pathlib import Path
 
-from vectra_rtl import RtlPackage
+from vectra_rtl import RtlSources
 from vectra_rtl.context import RtlContext
 
-from vectra.api.runtime import Stage, StageResult
+from vectra.api.recipes import Transformation
+from vectra.api.runtime import Artifact, Result
+
+from ..hard_macro.recipes import RtlRecipe
 
 
-def generate_register(context: RtlContext, directory: Path) -> StageResult:
+def generate_register(context: RtlContext, directory: Path) -> Result:
     """Generate a register from a width supplied by the design team."""
     width = int((context.recipe_dir / "width.txt").read_text())
     output = directory / "register.sv"
@@ -18,11 +21,16 @@ def generate_register(context: RtlContext, directory: Path) -> StageResult:
         "  always_ff @(posedge clk) q <= d;\n"
         "endmodule\n"
     )
-    return StageResult({"rtl/register.sv": output})
+    return GeneratedDesign.create(register=output)
 
 
-class GeneratedDesign(RtlPackage):
-    required_outputs = frozenset({"rtl/register.sv"})
+class GeneratedDesign(RtlSources):
+    id = RtlSources.id
+    version = "1.0"
+    register = Artifact("rtl/register.sv")
 
 
-GeneratedRTL = Stage(name="rtl", context=RtlContext, run=generate_register, result=GeneratedDesign)
+class GeneratedRtlRecipe(RtlRecipe):
+    track_sources = False
+    result = GeneratedDesign
+    transform = Transformation(RtlContext, generate_register)

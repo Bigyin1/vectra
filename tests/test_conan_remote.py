@@ -24,7 +24,6 @@ from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import (
     CatalogError,
-    Conflict,
     NotFound,
 )
 from vectra.api.records import Record, Ref
@@ -56,7 +55,7 @@ def test_remote_round_trip_external_ci_and_cache_independence(
     be = publish(remote_catalog, FIXTURE_RECIPE, local_record(be), dependencies=(rtl.ref,))
     assert publish(remote_catalog, FIXTURE_RECIPE, local_record(rtl)) == rtl
     original_graph = resolve_published(remote_catalog, be.ref)
-    native = remote_catalog._client.graph(remote_catalog._package(be.ref).recipe().directory)
+    native = remote_catalog._client.graph(remote_catalog._stored_recipe(be.ref).directory)
     assert tuple(
         str(dep.ref) for dep in native.root.conanfile.dependencies.host.topological_sort.values()
     ) == ("soc.cpu.rtl.default/1.0",)
@@ -229,9 +228,9 @@ def test_warm_operations_do_not_redownload_recipes(
     downloads = [args[1] for args in calls if args[0] == "download"]
     assert not downloads
     assert sum(args[:2] == ("graph", "info") for args in calls) == (
-        operation in ("resolve", "publish")
+        operation in ("resolve", "publish", "get")
     )
-    assert sum(args[0] == "install" for args in calls) == (operation == "get")
+    assert not any(args[0] == "install" for args in calls)
 
 
 def test_graph_batch_downloads_sources_and_artifacts_into_a_fresh_reader(
@@ -279,7 +278,7 @@ def test_graph_batch_downloads_sources_and_artifacts_into_a_fresh_reader(
         assert graph.catalog is reader
         shutil.rmtree(git_origin)
         assert graph.get((parent.ref,), with_sources=True)[0] is fetched[1]
-        assert command.call_count == 1 and command.call_args.args[0] == "install"
+        command.assert_not_called()
 
 
 def test_remote_latest_and_locked_graphs_survive_new_revisions(
@@ -294,11 +293,8 @@ def test_remote_latest_and_locked_graphs_survive_new_revisions(
     root = PackageInput(Ref.from_fields("soc.top.rtl.default", "1.0"))
     graph = Graph(reader, root, dependencies=(dependency,))
     lock = graph.create_lockfile(tmp_path / "old.lock")
-    second = publish(
-        remote_catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}), seed=True
-    )
-    with pytest.raises(Conflict, match="Multiple published recipe revisions"):
-        reader.get(dependency)
+    second = publish(remote_catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}))
+    assert reader.get(dependency).ref == second.ref
     assert Graph(reader, root, dependencies=(dependency,)).requirements == (second.ref,)
     assert Graph(reader, root, dependencies=(dependency,), lockfile=lock).requirements == (
         first.ref,
