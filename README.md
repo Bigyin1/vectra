@@ -37,6 +37,8 @@ again and commit the updated lockfile.
 
 ## Guides
 
+- [VS Code extension](editors/vscode/README.md) for selecting recipes, browsing
+  dependency trees and package versions, and running tools.
 - [Recipes, dependency scopes and publication](docs/recipes.md)
 - [RTL targets and files](docs/sources-yaml.md) · [Compilation order](docs/single-unit.md)
 - [CLI, workspace, simulation and Slang](docs/cli.md)

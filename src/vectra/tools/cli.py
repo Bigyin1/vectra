@@ -1,6 +1,8 @@
 """Typer commands for Vectra."""
 
+import json
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
 
@@ -136,13 +138,33 @@ def add_tree_command(
 
     @app.command()
     def tree(
-        ctx: typer.Context, *, path: RecipeOption = Path("conanfile.py"), dev: DevOption = False
+        ctx: typer.Context,
+        *,
+        path: RecipeOption = Path("conanfile.py"),
+        dev: DevOption = False,
+        as_json: Annotated[
+            bool, typer.Option("--json", help="Export the resolved recipe and tree as JSON.")
+        ] = False,
     ) -> None:
         """Show the dependency tree. (*) marks a subtree shown above."""
         with command_errors():
             catalog = catalog_factory(ctx)
-            graph = catalog.resolve(catalog.read_recipe(path), dev=dev)
-            Console().print(dependency_tree(graph), soft_wrap=True)
+            recipe = catalog.read_recipe(path)
+            root = dependency_tree(catalog.resolve(recipe, dev=dev))
+            if as_json:
+                typer.echo(
+                    json.dumps(
+                        {
+                            "recipe": "rtl" if isinstance(recipe, RtlRecipe) else "package",
+                            "output_manifest": recipe.outputs
+                            if isinstance(recipe.outputs, str)
+                            else None,
+                            "root": asdict(root),
+                        }
+                    )
+                )
+            else:
+                Console().print(root.render(), soft_wrap=True)
 
 
 __all__ = [

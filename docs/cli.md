@@ -10,11 +10,17 @@ logs the preparation and elaboration steps. Use `--file-links` or
 | --- | --- |
 | `vectra rtl init demo.counter.rtl` | Create missing RTL templates and update `.gitignore`. |
 | `vectra lock` | Refresh `conan.lock`. Add `--update` to check remote revisions. |
-| `vectra tree` | Show scopes and options without installing binaries. |
+| `vectra tree` | Show scopes and options without installing binaries. Use `--json` for editor integration. |
 | `vectra install` | Write [`inputs.yaml`](recipes.md#dependency-installation) and prepare [macro synthesis inputs](recipes.md#synthesis-inputs) for downstream stages. Use `--output-dir` to change the directory. |
 | `vectra rtl sources -t synth -o sources.f` | Write the file list. Omit `-o` for stdout or use `--format yaml` for scripts. |
 | `vectra rtl sources --input demo.soc -t synth -o soc.f` | Select a direct RTL input with the consumer's Conan options. |
 | `vectra --remote NAME publish` | Publish the checkout or prepared files. |
+
+The [VS Code extension](../editors/vscode/README.md) uses `vectra tree --json`
+from the selected recipe directory. The result contains `recipe` (`rtl` or
+`package`), `output_manifest` (a declared filename or null) and a `root` node.
+Nodes expose `ref`, `kind`, `options`, `scope`, `editable`, `repeated` and
+`children`. Shared subtrees appear once. Add `--dev` to include test inputs.
 
 ## Development dependencies
 

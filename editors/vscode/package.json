@@ -1,0 +1,203 @@
+{
+  "name": "vectra-hardware",
+  "displayName": "Vectra",
+  "description": "Inspect hardware recipes and their dependencies, browse Conan versions and run Vectra commands.",
+  "version": "0.1.0",
+  "publisher": "bigyin1",
+  "license": "UNLICENSED",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Bigyin1/vectra.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.108.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "vectra",
+          "title": "Vectra",
+          "icon": "media/vectra.svg"
+        }
+      ]
+    },
+    "views": {
+      "vectra": [
+        {
+          "id": "vectra.recipe",
+          "name": "Recipe"
+        },
+        {
+          "id": "vectra.dependencies",
+          "name": "Dependencies"
+        },
+        {
+          "id": "vectra.packages",
+          "name": "Packages"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "vectra.select",
+        "title": "Select Recipe",
+        "category": "Vectra",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "vectra.refresh",
+        "title": "Refresh Recipe",
+        "category": "Vectra",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "vectra.dev",
+        "title": "Toggle Development Dependencies",
+        "category": "Vectra",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "vectra.search",
+        "title": "Search Packages",
+        "category": "Vectra",
+        "icon": "$(search)"
+      },
+      {
+        "command": "vectra.versions",
+        "title": "Show Available Versions",
+        "category": "Vectra",
+        "icon": "$(versions)"
+      },
+      {
+        "command": "vectra.copy",
+        "title": "Copy Package Reference",
+        "category": "Vectra",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "vectra.run",
+        "title": "Run Recipe Command",
+        "category": "Vectra",
+        "icon": "$(play)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "vectra.select",
+          "when": "view == vectra.recipe",
+          "group": "navigation@0"
+        },
+        {
+          "command": "vectra.run",
+          "when": "view == vectra.recipe",
+          "group": "navigation@1"
+        },
+        {
+          "command": "vectra.refresh",
+          "when": "view == vectra.recipe",
+          "group": "navigation@2"
+        },
+        {
+          "command": "vectra.dev",
+          "when": "view == vectra.dependencies",
+          "group": "navigation@3"
+        },
+        {
+          "command": "vectra.refresh",
+          "when": "view == vectra.dependencies",
+          "group": "navigation@4"
+        },
+        {
+          "command": "vectra.search",
+          "when": "view == vectra.packages",
+          "group": "navigation@5"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "vectra.versions",
+          "when": "viewItem == vectra.dependency",
+          "group": "inline"
+        },
+        {
+          "command": "vectra.copy",
+          "when": "viewItem == vectra.dependency || viewItem == vectra.version",
+          "group": "inline"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "vectra.copy",
+          "when": "false"
+        },
+        {
+          "command": "vectra.versions",
+          "when": "false"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "vectra.select",
+          "when": "resourceFilename == conanfile.py && isWorkspaceTrusted",
+          "group": "vectra"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Vectra",
+      "properties": {
+        "vectra.executable": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Vectra executable name or absolute path. Leave empty to use .venv in the workspace folder or vectra on PATH."
+        },
+        "vectra.conanExecutable": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Conan executable for browsing packages. Defaults to conan alongside Vectra or on PATH."
+        },
+        "vectra.conanHome": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute Conan home directory. Leave empty for the CLI default."
+        },
+        "vectra.remote": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Remote for Vectra commands. Leave empty for Vectra's configured default."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p .",
+    "test": "npm run compile && node --test test/*.test.cjs",
+    "package": "vsce package --no-dependencies --skip-license --out vectra.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.7",
+    "@types/vscode": "1.108.1",
+    "typescript": "5.9.3"
+  }
+}

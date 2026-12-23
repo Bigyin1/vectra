@@ -411,6 +411,47 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
     assert trace.installs == trace.package_downloads == trace.source_clones == 0
     assert trace.recipe_reads == 0
 
+    _check_tree_json(app, path, shared.ref)
+
+
+def _check_tree_json(app: typer.Typer, path: Path, shared_ref: Ref) -> None:
+    with trace_operations() as trace:
+        result = runner.invoke(app, ["tree", "--json", "--recipe", str(path)])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["recipe"] == "rtl" and data["root"]["kind"] == "soft-ip"
+    assert data["root"]["ref"] == "demo.root/1.0"
+    first, second = data["root"]["children"]
+    node = first["children"][0]
+    assert node["ref"] == str(shared_ref)
+    assert node["kind"] == "soft-ip"
+    assert node["options"] == {"layout": "compact", "tracks": "9"}
+    assert node["scope"] == "runtime" and not node["repeated"]
+    assert second["children"][0]["repeated"]
+    assert trace.installs == trace.package_downloads == trace.source_clones == 0
+    assert trace.recipe_reads == 0
+
+
+def test_tree_json_uses_the_recipes_own_output_manifest(catalog: Catalog, tmp_path: Path) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text(
+        "from vectra.api import PackageRecipe\n"
+        "class Recipe(PackageRecipe):\n"
+        "    name = 'lab.board.reports.summary'\n"
+        "    version = '2.0'\n"
+        "    outputs = 'spec/deliverables.yml'\n"
+    )
+    locked_recipe(catalog, path)
+    app = typer.Typer(callback=lambda: None)
+    add_tree_command(app, catalog_factory=lambda _: catalog)
+    result = runner.invoke(app, ["tree", "--json", "--recipe", str(path)])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["recipe"] == "package"
+    assert data["output_manifest"] == "spec/deliverables.yml"
+    assert data["root"]["ref"] == "lab.board.reports.summary/2.0"
+    assert data["root"]["kind"] is None
+
 
 def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:
     home = configured_home(tmp_path / "conan")
