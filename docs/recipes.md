@@ -10,12 +10,16 @@ Choose the scope on each Conan requirement. The same CPU layout can be a
 development input for [SoC RTL](../examples/projects/soc/rtl/conanfile.py)
 and a private build input for [synthesis](../examples/projects/soc/backend/synth/conanfile.py).
 
-| Scope | Conan declaration | When Vectra uses it |
+| Scope | Recipe declaration | When Vectra uses it |
 | --- | --- | --- |
 | `runtime` | `requires = "demo.cpu/1.0"` | The current project and its consumers need this package, including its public dependencies. |
-| `build` | `self.requires("demo.cpu/1.0", visible=False)` in `requirements()` | A local stage needs this input to prepare a result. Its consumers do not inherit the input. |
+| `build` | `self.build_input("demo.cpu/1.0")` in `requirements()` | A local stage needs this input to prepare a result. Its consumers do not inherit the input. |
 | `dev` | `test_requires = "demo.vip/1.0"` | The working project needs a verification package for simulation or an explicit `--dev` run. |
 | `tool` | `tool_requires = "generator/1.0"` | Conan resolves the executable in the build context. It stays out of RTL lists and `inputs.yaml`. |
+
+Both recipe bases provide `self.build_input(ref)` as shorthand for
+`self.requires(ref, visible=False)`. Use the full Conan call when you need
+additional arguments such as `options`.
 
 Private build inputs are data in the Conan **host** context. For example,
 DFT can read a private CPU RTL package and all its public RTL dependencies.
@@ -97,8 +101,8 @@ class Layout(PackageRecipe):
     outputs = "output.yaml"
 
     def requirements(self):
-        self.requires("demo.cpu.be.netlist/2.0", visible=False)
-        self.requires("demo.cpu.dft.scan/1.2", visible=False)
+        self.build_input("demo.cpu.be.netlist/2.0")
+        self.build_input("demo.cpu.dft.scan/1.2")
 ```
 
 Run `vectra lock` after editing dependencies, then commit `conan.lock`.

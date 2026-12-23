@@ -19,7 +19,7 @@ dependencies, generate file lists, run tools and publish packages.
 and scripts can all use the same general recipe. Each recipe owns its version
 and declares [dependencies](docs/recipes.md#dependency-scopes) with Conan.
 Use `requires` for shared RTL and `test_requires` for local verification.
-Keep inputs used only to prepare an output private with `visible=False`.
+Use `self.build_input()` for private inputs needed only to prepare an output.
 
 ```python
 from vectra.api import PackageRecipe
@@ -31,8 +31,8 @@ class Synthesis(PackageRecipe):
     outputs = "output.yaml"
 
     def requirements(self):
-        self.requires("demo.soc.dft.output/1.3", visible=False)
-        self.requires("demo.cpu.be.result/3.0", visible=False)
+        self.build_input("demo.soc.dft.output/1.3")
+        self.build_input("demo.cpu.be.result/3.0")
 ```
 
 The prefix `demo.soc` helps people identify related packages. It implies no

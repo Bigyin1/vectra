@@ -14,4 +14,4 @@ class Recipe(RtlRecipe):
 
     # Private inputs are only needed to prepare this project.
     # def requirements(self):
-    #     self.requires("demo.cpu.be.result/1.0", visible=False)
+    #     self.build_input("demo.cpu.be.result/1.0")

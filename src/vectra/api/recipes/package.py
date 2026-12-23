@@ -33,6 +33,10 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     version: str | None
     conan_data: dict[str, object] | None
 
+    def build_input(self, ref: str) -> None:
+        """Declare a private host dependency in requirements()."""
+        self.requires(ref, visible=False)
+
     @property
     def _package_ref(self) -> Ref:
         """The package coordinates declared by the working recipe."""

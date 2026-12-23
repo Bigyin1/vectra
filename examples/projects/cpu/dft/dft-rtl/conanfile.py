@@ -7,4 +7,4 @@ class Recipe(PackageRecipe):
     outputs = "output.yaml"
 
     def requirements(self):
-        self.requires("demo.cpu/1.0", visible=False)
+        self.build_input("demo.cpu/1.0")

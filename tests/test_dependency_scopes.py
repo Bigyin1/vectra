@@ -70,7 +70,7 @@ def test_private_rtl_is_available_to_dft_but_skipped_for_its_consumer(
         "cpu.dft.output",
         "    test_requires = 'demo.vip/1.0'\n"
         "    def requirements(self):\n"
-        "        self.requires('demo.core/1.0', visible=False)\n",
+        "        self.build_input('demo.core/1.0')\n",
     )
     assert "demo.vip" in (dft.parent / "conan.lock").read_text()
     reader = env.new_catalog()
@@ -160,7 +160,7 @@ def test_private_edges_of_editable_dependency_stay_private(
         (
             "block",
             "    def requirements(self):\n"
-            "        self.requires('demo.hidden/1.0', visible=False)\n"
+            "        self.build_input('demo.hidden/1.0')\n"
             "        self.requires('demo.shared/1.0', visible=False)\n",
         ),
         ("top", "    requires = ('demo.block/1.0', 'demo.shared/1.0')\n"),
