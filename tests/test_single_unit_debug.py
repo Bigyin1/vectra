@@ -1,4 +1,4 @@
-"""Debug reports for real single-unit ordering decisions."""
+"""Native Slang diagnostics stay independent of Vectra debug logging."""
 
 import logging
 from dataclasses import replace
@@ -17,34 +17,27 @@ def enable_debug(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger="vectra.api.slang")
 
 
-def test_debug_explains_library_and_model_decisions(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_unselected_models_do_not_hide_slang_errors(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     ordered = sort_packages(resolve(tmp_path, "library"))
-    assert not run_slang(ordered).diagnostics
-    assert "delay_model from fixture.library/1.0, File Set 'models' (target synth)" in caplog.text
-    assert "Slang errors after omission filtering: 0" in caplog.text
-    caplog.clear()
-    assert not run_slang(replace(ordered, blackboxes=("delay_model",))).diagnostics
-    assert "Blackboxed: 1 [delay_model]" in caplog.text
-    assert run_slang(
-        replace(ordered, _layout=replace(ordered._layout, omitted_filesets=()))
-    ).diagnostics
-    assert "Unresolved: 1 [delay_model]" in caplog.text
+    assert not run_slang(ordered)
+    assert "unknown module 'delay_model'" in capfd.readouterr().err
 
 
-def test_include_events_explain_textual_headers(
+def test_include_events_do_not_produce_vectra_logs(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    run_slang(resolve(tmp_path, "header-events", "extra"))
-    assert "Include events: entered=1 skipped=3" in caplog.text
+    assert run_slang(resolve(tmp_path, "header-events", "extra"))
+    assert "Include events" not in caplog.text
 
 
-def test_debug_reports_missing_define(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+def test_native_missing_define(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     sources = resolve(tmp_path, "unit-import", "called")
-    run_slang(sources)
-    assert "a_top.sv:2:19 DiagCode(UnknownDirective)" in caplog.text
-    assert "run_slang finished in" in caplog.text
+    assert not run_slang(sources)
+    stderr = capfd.readouterr().err
+    assert "a_top.sv:2:" in stderr and "SIZE" in stderr
+    assert "is defined later" not in stderr
 
 
 def test_large_input_preview_omits_define_values(
@@ -55,9 +48,7 @@ def test_large_input_preview_omits_define_values(
     ordered = sort_packages(inputs)
     run_slang(ordered)
     assert ordered.defines == inputs.defines
-    assert f"Files: {len(inputs.files)}" in caplog.messages
-    assert f"... (+{len(inputs.files) - 12} more)" in caplog.messages
-    assert "EXAMPLE" in caplog.text
+    assert "EXAMPLE" not in caplog.text
     assert "87654321" not in caplog.text
 
 
@@ -72,6 +63,4 @@ def test_unexpected_binding_failure_retains_the_traceback(
     monkeypatch.setattr("pyslang.driver.Driver.parseAllSources", fail)
     with pytest.raises(RuntimeError, match="unexpected compiler failure"):
         run_slang(sources)
-    assert "run_slang failed unexpectedly" in caplog.text
-    assert "Traceback (most recent call last)" in caplog.text
-    assert "RuntimeError: unexpected compiler failure" in caplog.text
+    assert "Traceback" not in caplog.text

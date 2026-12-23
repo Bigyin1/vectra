@@ -1,16 +1,59 @@
-"""Public API for explicit RTL validation."""
+"""Run the optional Slang driver on a prepared RTL source list."""
 
-from __future__ import annotations
+from collections.abc import Sequence
+from pathlib import Path
+from shlex import join
 
-from .._internal.rtl.model import SourceList
-from .._internal.rtl.slang.diagnostics import RtlDiagnostic, SlangReport
-from .._internal.rtl.slang.options import SlangOptions
-from .._internal.rtl.slang.pipeline import check_sources
-
-
-def run_slang(sources: SourceList, *, options: SlangOptions | None = None) -> SlangReport:
-    """Check the supplied order without changing inputs or writing a report."""
-    return check_sources(sources, options=options or SlangOptions())
+from .errors import InvalidPackage
+from .rtl import SourceList
 
 
-__all__ = ["RtlDiagnostic", "SlangOptions", "SlangReport", "run_slang"]
+def _literal(path: Path) -> str:
+    # Slang expands wildcard file arguments even when quoted.
+    if "*" in str(path) or "?" in str(path):
+        raise InvalidPackage(f"Slang cannot pass this path literally: {path}")
+    return str(path.absolute())
+
+
+def _arguments(sources: SourceList) -> list[str]:
+    args = ["--single-unit"] if sources.single_unit else []
+    if sources.tool_cwd is not None:
+        args.extend(("--disable-local-includes", "-I", str(sources.tool_cwd)))
+    for path in sources._ordinary_incdirs:
+        args.extend(("-I", str(path)))
+    for top in sources.tops:
+        args.extend(("--top", top))
+    for define in sources.defines:
+        args.extend(("-D", define))
+    for library in sources._ordinary_vlibs:
+        args.extend(("-y" if library.is_dir() else "-v", _literal(library)))
+    args.extend(map(_literal, sources._ordinary_files))
+    return args
+
+
+def run_slang(sources: SourceList, *, args: Sequence[str] = ()) -> bool:
+    """Print Slang's own diagnostics and return whether compilation succeeded."""
+    try:
+        from pyslang.driver import CommandLineOptions, Driver
+    except ImportError as error:
+        raise InvalidPackage("Install vectra[slang] to use the slang command") from error
+
+    if not sources.tops:
+        raise InvalidPackage("Slang requires a top. Pass TOP or list tops in sources.yaml.")
+    if not sources._ordinary_files:
+        raise InvalidPackage("Slang requires RTL files outside blackbox File Sets")
+
+    options = CommandLineOptions()
+    options.expandEnvVars = False
+    options.ignoreProgramName = True
+    driver = Driver()
+    driver.addStandardArgs()
+    return bool(
+        driver.parseCommandLine(join([*args, *_arguments(sources)]), options)
+        and driver.processOptions()
+        and driver.parseAllSources()
+        and driver.runFullCompilation(quiet=True)
+    )
+
+
+__all__ = ["run_slang"]

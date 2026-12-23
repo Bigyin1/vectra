@@ -35,26 +35,28 @@ writes `edam.json`. Install `vectra[edalize]`, Make, `iverilog` and `vvp`.
 Xcelium generates `sources.f` and `run.sh`, uses `xrun` directly and
 requires single-unit mode.
 
-## Slang report
+## Slang
 
-Install `vectra[slang]` to run `vectra slang soc -t synth`. This optional
-check writes `.vectra/reports/slang.yaml`. Override the destination with
-`-o PATH`. Errors cause a nonzero exit. The report separates input and
-ordering issues from design diagnostics. `--local-only` hides diagnostics
-from dependencies while preserving the failure status.
+Install `vectra[slang]` and run `vectra slang soc -t synth`. Vectra uses
+the PySlang driver directly. No separate executable is required. Pass a top
+or declare `tops` in the selected target.
+
+The command uses the same order as `vectra sources`, skips blackbox inputs
+and prints Slang diagnostics to stderr. Errors produce a nonzero exit code.
+To save diagnostics, use shell redirection such as
+`vectra slang soc -t synth 2>slang.log`. The command writes no Vectra report.
+
+Pass additional driver arguments as separate strings in `vectra.yaml`.
+Only the Slang command reads this section.
 
 ```yaml
 slang:
-  timescale: 1ns/1ps
-  compat_vcs: false
-  warnings: false
-  local_only: false
-  args: []
-  report: .vectra/reports/slang.yaml
+  args: ["--timescale", "1ns/1ps", "--compat", "vcs"]
 ```
 
-Only the check interprets this section. The `timescale` supplies a fallback
-for units without a directive. Set it to `null` to leave this to Slang.
+By default Slang reports missing modules, including those from omitted
+File Sets. The optional `--ignore-unknown-modules` flag affects **all**
+missing modules, including misspelled names.
 
 ## Python
 
@@ -71,12 +73,12 @@ inputs = source_list(catalog, recipe, "soc_tb", target="sim")
 
 `vectra.api.rtl.sort_packages(inputs)` orders a standalone list.
 `vectra.api.edam.to_edam(inputs, top="soc_tb")` builds a dictionary that a
-tool adapter can extend. An explicit check returns diagnostics in memory.
+tool adapter can extend. The optional check returns a boolean and prints
+diagnostics directly.
 
 ```python
-from vectra.api.slang import SlangOptions, run_slang
+from vectra.api.slang import run_slang
 
-result = run_slang(inputs, options=SlangOptions(warnings=True))
-for issue in result.issues:
-    print(issue.file, issue.line, issue.code, issue.message)
+if not run_slang(inputs, args=["--timescale", "1ns/1ps"]):
+    raise SystemExit(1)
 ```

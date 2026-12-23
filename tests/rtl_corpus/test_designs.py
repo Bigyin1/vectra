@@ -324,15 +324,20 @@ def test_cheshire_rtl_corpus(
     verilator: str,
     conan_server: LocalServer,
     tmp_path: Path,
+    *,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     reader, recipe = _prepare_cheshire(rtl_corpus, conan_server, tmp_path)
     assert len(recipe._resolve(reader).records) == 24
 
     # Slang rejects a forward reference in dmi_jtag. The target tool accepts it.
     inputs = source_list(reader, recipe, target="synth")
-    diagnostics = "\n".join(run_slang(inputs).diagnostics)
+    assert not run_slang(inputs, args=["--error-limit", "0"])
+    diagnostics = capfd.readouterr().err
     assert "dtmcs_q" in diagnostics
-    assert "unknown module 'instr_tracer'" not in diagnostics
+    # The tracing File Set is absent from synth. Its declarations cannot hide a diagnostic.
+    assert "instr_tracer.sv" not in {path.name for path in inputs.files}
+    assert "unknown module 'instr_tracer'" in diagnostics
     files = tuple(path.name for path in inputs.files)
     assert len(files) == 434
     assert files.count("cf_math_pkg.sv") == files.count("axi_pkg.sv") == 1

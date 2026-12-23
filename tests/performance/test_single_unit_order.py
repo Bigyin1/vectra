@@ -27,7 +27,7 @@ def _measure(benchmark: BenchmarkFixture, inputs: SourceList) -> SourceList:
     )
     ordered: SourceList = benchmark.pedantic(sort_packages, args=(inputs,), rounds=5)
     assert ordered == expected
-    assert not run_slang(ordered).diagnostics
+    assert run_slang(ordered)
     return ordered
 
 
@@ -108,13 +108,12 @@ def test_sparse_macro_pipeline(
         assert ordered == inputs
 
 
-def test_only_validation_opens_omitted_models_for_a_ready_list(tmp_path: Path) -> None:
+def test_neither_ordering_nor_validation_opens_omitted_models(tmp_path: Path) -> None:
     from pyslang.syntax import SyntaxTree
 
     ready = sort_packages(resolve(tmp_path, "library"))
     with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as parse:
         assert sort_packages(ready) == ready
         parse.assert_not_called()
-        assert not run_slang(ready).diagnostics
-    models = [Path(call.args[0]).name for call in parse.call_args_list]
-    assert models.count("delay_model.sv") == 1
+        assert not run_slang(ready)
+        parse.assert_not_called()

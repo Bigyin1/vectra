@@ -117,7 +117,7 @@ def test_discovery_scans_the_package_without_compiling_headers(tmp_path: Path) -
     assert inputs.incdirs == tuple(
         root / name for name in ("manual", "board/nested", "config", "misc", "types")
     )
-    assert not run_slang(inputs).diagnostics
+    assert run_slang(inputs)
     assert resolve_benches(catalog, recipe, config=_AUTO)["top"].incdirs == inputs.incdirs
 
 
@@ -155,7 +155,7 @@ def test_auto_search_prefers_tool_workdir_then_explicit_paths(
     assert inputs.tool_cwd == work
     assert inputs.incdirs == (root / "manual", root / "aaa", root / "rtl")
     monkeypatch.chdir(root)
-    assert not run_slang(inputs).diagnostics
+    assert run_slang(inputs)
 
 
 def test_tool_workdir_controls_nested_includes_and_top_discovery(tmp_path: Path) -> None:
@@ -177,7 +177,7 @@ def test_tool_workdir_controls_nested_includes_and_top_discovery(tmp_path: Path)
     config = VectraConfig(tool_cwd=work)
     inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
     assert inputs.incdirs == (root / "manual",)
-    assert not run_slang(inputs).diagnostics
+    assert run_slang(inputs)
 
 
 def test_discovery_retains_source_directory_for_a_local_header(tmp_path: Path) -> None:
@@ -194,9 +194,9 @@ def test_discovery_retains_source_directory_for_a_local_header(tmp_path: Path) -
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    assert run_slang(source_list(catalog, recipe)).failed
+    assert not run_slang(source_list(catalog, recipe))
     native = source_list(catalog, recipe, config=VectraConfig(tool_cwd=None))
-    assert not run_slang(native).diagnostics
+    assert run_slang(native)
     inputs = source_list(catalog, recipe, config=_AUTO)
     assert inputs.incdirs == (root / "manual", root / "rtl")
 
@@ -233,7 +233,7 @@ def test_discovery_in_workspace_keeps_all_explicit_paths_first(
     monkeypatch.chdir(workspace.path.parent)
     inputs = source_list(catalog, locked_recipe(catalog, path), config=_AUTO)
     assert inputs.incdirs == (root / "manual", dep / "bits", root / "aux")
-    assert not run_slang(inputs).diagnostics
+    assert run_slang(inputs)
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -299,4 +299,4 @@ def test_discovery_from_a_published_checkout(catalog: Catalog, tmp_path: Path) -
     record = locked_recipe(catalog, root / "conanfile.py", commit=True).publish(catalog)
     inputs = source_list(catalog, record.ref, config=_AUTO)
     assert inputs.incdirs[-1] == inputs.files[0].parent.parent / "platform"
-    assert not run_slang(inputs).diagnostics
+    assert run_slang(inputs)

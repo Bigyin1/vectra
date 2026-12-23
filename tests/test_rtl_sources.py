@@ -1,7 +1,6 @@
 """Generate source lists from declarations and Conan dependencies."""
 
 import json
-import logging
 from copy import deepcopy
 from pathlib import Path
 from subprocess import CalledProcessError
@@ -123,7 +122,7 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
     assert overridden.files == common.files
 
 
-def test_single_unit_preserves_order_and_tracks_omitted_sources(
+def test_manual_order_preserves_files_and_tracks_explicit_exclusions(
     project: tuple[Catalog, RtlRecipe],
 ) -> None:
     catalog, recipe = project
@@ -136,15 +135,7 @@ def test_single_unit_preserves_order_and_tracks_omitted_sources(
     )
     assert design.package_files == design.files[:2]
     assert design.excluded_files == (recipe.lockfile.parent / "rtl/model.sv",)
-    omissions = {item.name: item.files for item in design._layout.omitted_filesets}
-    assert tuple(path.name for path in omissions["testbench"]) == ("tb_a.sv", "tb_b.sv")
-    assert tuple(path.name for path in omissions["sim-rtl"]) == (
-        "first_pkg.sv",
-        "z_pkg.sv",
-        "sim_pkg.sv",
-        "model.sv",
-        "unrelated.sv",
-    )
+    assert all(not path.name.startswith("tb_") for path in design.files)
 
     benches = rtl.testbench_sources(catalog, recipe, config=MANUAL_ORDER)
     assert set(benches) == {"tb_a", "tb_b"}
@@ -201,8 +192,8 @@ targets:
     ),
     ids=("unselected-fileset", "excluded-directory", "excluded-from-unselected-fileset"),
 )
-def test_single_unit_validation_distinguishes_unselected_and_excluded_models(
-    tmp_path: Path, filesets: str, caplog: pytest.LogCaptureFixture, *, accepted: bool
+def test_slang_reports_missing_modules_for_both_excluded_and_unselected_models(
+    tmp_path: Path, filesets: str, capfd: pytest.CaptureFixture[str], *, accepted: bool
 ) -> None:
     pytest.importorskip("pyslang")
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -225,26 +216,11 @@ targets:
     inputs = rtl.source_list(catalog, recipe, target="synth", config=MANUAL_ORDER)
     assert inputs.files == (root / "rtl/top.sv",)
     model = root / "models/memory.sv"
-    if accepted:
-        assert not inputs.excluded_files
-        (omission,) = inputs._layout.omitted_filesets
-        assert (omission.name, omission.files) == ("memory-models", (model,))
-    else:
-        assert inputs.excluded_files == (model,)
-
-    with caplog.at_level(logging.DEBUG, logger="vectra"):
-        report = run_slang(inputs)
-
-    expected = ("misspelled",) if accepted else ("memory_model", "misspelled")
-    assert len(report.diagnostics) == len(expected)
-    for module in expected:
-        assert any(f"unknown module '{module}'" in error for error in report.diagnostics)
-    reported_omission = any(
-        record.levelno == logging.DEBUG
-        and all(part in record.message for part in ("memory_model", "memory-models", "synth"))
-        for record in caplog.records
-    )
-    assert reported_omission is accepted
+    assert inputs.excluded_files == (() if accepted else (model,))
+    assert not run_slang(inputs)
+    errors = capfd.readouterr().err
+    assert "unknown module 'memory_model'" in errors
+    assert "unknown module 'misspelled'" in errors
 
 
 def test_single_unit_skips_unavailable_paths_in_unselected_filesets(
@@ -274,13 +250,11 @@ targets:
 
     assert inputs.files == (root / "rtl/top.sv",)
     assert not inputs.excluded_files
-    (omission,) = inputs._layout.omitted_filesets
-    assert (omission.name, omission.files) == ("models", (root / "models/memory.sv",))
     with pytest.raises(InvalidPackage, match="VECTRA_TEST_OMITTED_LIBRARY"):
         rtl.source_list(catalog, recipe, target="sim", config=MANUAL_ORDER)
 
 
-def test_missing_module_lookup_defers_globs_and_stops_at_first_definition(
+def test_missing_module_never_triggers_a_second_parse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pyslang.syntax import SyntaxTree
@@ -313,8 +287,8 @@ targets:
         inputs = rtl.source_list(catalog, recipe)
     monkeypatch.delenv("VECTRA_MODELS")
     with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as parse:
-        assert not run_slang(inputs).diagnostics
-    assert [call.args[0] for call in parse.call_args_list] == [str(root / "memory/a.sv")]
+        assert not run_slang(inputs)
+    parse.assert_not_called()
 
 
 def test_single_unit_groups_selected_entries_in_source_order(tmp_path: Path) -> None:
@@ -452,7 +426,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
         ),
     ],
 )
-def test_omission_lookup_never_reads_excluded_or_unselected_skipped_models(
+def test_slang_never_reads_excluded_or_unselected_models(
     tmp_path: Path, selected: str, model_inputs: str
 ) -> None:
     from pyslang.syntax import SyntaxTree
@@ -481,13 +455,8 @@ targets:
     recipe = locked_recipe(catalog, path)
     with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as reader:
         inputs = rtl.source_list(catalog, recipe)
-        report = run_slang(inputs)
-    assert {Path(call.args[0]) for call in reader.call_args_list} == {
-        root / "stub.sv",
-        root / "public.v",
-    }
-    assert len(report.diagnostics) == 1
-    assert "unknown module 'excluded'" in report.diagnostics[0]
+        assert not run_slang(inputs)
+    reader.assert_not_called()
 
 
 def test_blackbox_filesets_protect_only_the_owning_component(
@@ -568,7 +537,7 @@ targets: {default: {filesets: [rtl], tops: [top]}}
     assert inputs.blackbox_vlibs == (tech / "encrypted",)
     assert inputs.incdirs == (tech / "explicit", tech / "discovered", root / "unused")
     assert inputs.blackboxes == ("secure", "memory")
-    assert not run_slang(inputs).diagnostics
+    assert run_slang(inputs, args=["--ignore-unknown-modules"])
 
 
 def test_sorting_never_loads_blackbox_models_without_module_names(
@@ -634,7 +603,7 @@ targets: {default: {filesets: [rtl], tops: [top]}}
         patch.object(Path, "open", autospec=True, side_effect=Path.open) as opened,
     ):
         inputs = rtl.source_list(catalog, recipe, config=VectraConfig(auto_incdirs=True))
-        report = run_slang(inputs)
+        assert not run_slang(inputs)
     assert inputs.files == (
         tech / "secure.v",
         root / "types.sv",
@@ -645,7 +614,6 @@ targets: {default: {filesets: [rtl], tops: [top]}}
     assert inputs.vlibs == inputs.blackbox_vlibs == (tech / "bundle.v", tech / "encrypted")
     assert inputs.blackboxes == ()
     assert inputs.incdirs == (tech / "encrypted", root / "public")
-    assert [issue.code for issue in report.issues] == ["UnknownModule", "UnknownModule"]
     assert not any(call.args[0] in protected for call in opened.call_args_list)
     assert drivers
     for driver in drivers:
@@ -1368,7 +1336,7 @@ targets: {default: {filesets: [rtl], tops: [top]}}
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
     assert not inputs.blackbox_files
     assert not inputs.blackboxes
-    assert [issue.code for issue in run_slang(inputs).issues] == ["UnknownModule"]
+    assert not run_slang(inputs)
 
 
 def test_leaf_models_skip_compilation_and_keep_ordinary_rtl(
@@ -1430,7 +1398,7 @@ targets: {default: {filesets: [rtl, ram], tops: [ram_1]}}
 
     with patch("pyslang.driver.Driver", track_driver):
         inputs = rtl.source_list(catalog, recipe)
-        assert not run_slang(inputs).diagnostics
+        assert run_slang(inputs, args=["--ignore-unknown-modules"])
     assert inputs.files == (
         memory / "unused.sv",
         memory / "models/one.sv",
@@ -1489,8 +1457,9 @@ targets: {default: {filesets: [rtl, a, b, unknown]}}
     assert one.blackboxes == two.blackboxes == ("sram_*", "extra", "rom")
     assert one.vlibs == two.vlibs == (root / "lib.v", root / "cells")
     assert one.blackbox_vlibs == two.blackbox_vlibs == one.vlibs
-    assert not run_slang(one).diagnostics
-    assert not run_slang(two).diagnostics
+    for design in (one, two):
+        assert not run_slang(design)
+        assert run_slang(design, args=["--ignore-unknown-modules"])
 
 
 def test_blackbox_with_no_names_keeps_unknown_module_errors(tmp_path: Path) -> None:
@@ -1513,7 +1482,7 @@ targets: {default: {filesets: [rtl, cells, dropped], tops: [top]}}
     )
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
     assert not inputs.blackboxes
-    assert [issue.code for issue in run_slang(inputs).issues] == ["UnknownModule"]
+    assert not run_slang(inputs)
 
 
 def test_encrypted_is_not_a_fileset_option(tmp_path: Path) -> None:
@@ -2060,4 +2029,4 @@ def test_macro_benches_share_preprocessing_and_ordering(tmp_path: Path) -> None:
     for top, inputs in benches.items():
         assert inputs.tops == (top,)
         assert inputs.files == (root / "lib.sv", root / "bench.sv")
-        assert not run_slang(inputs).diagnostics
+        assert run_slang(inputs)

@@ -40,8 +40,6 @@ class DiagnosticsOptions(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    max_items: int = Field(default=12, gt=0, strict=True)
-    max_errors: int | None = Field(default=None, gt=0, strict=True)
     file_links: bool | None = None
 
 

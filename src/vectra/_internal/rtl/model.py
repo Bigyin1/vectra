@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from fnmatch import fnmatchcase
 from functools import cached_property
 from pathlib import Path
 
@@ -78,20 +77,6 @@ class TargetOverride:
     selected: str
 
 
-@dataclass(frozen=True)
-class OmittedFileset:
-    """Available inputs of a File Set absent from the selected target."""
-
-    component: Ref
-    name: str
-    _inputs: tuple[Path, ...] | Callable[[], tuple[Path, ...]]
-
-    @cached_property
-    def files(self) -> tuple[Path, ...]:
-        """Expand only if a missing module needs explaining, once per source list."""
-        return self._inputs() if callable(self._inputs) else self._inputs
-
-
 @dataclass(frozen=True, kw_only=True)
 class SourceLayout:
     """Provenance before package sorting, shared by all top selections."""
@@ -99,8 +84,6 @@ class SourceLayout:
     groups: tuple[SourceOrderBlock, ...] = ()
     root: Ref | None = None
     library_owners: tuple[tuple[Path, Ref], ...] = ()
-    omitted_filesets: tuple[OmittedFileset, ...] = ()
-    omission_guards: tuple[Callable[[], Iterable[Path]], ...] = ()
     target_overrides: tuple[TargetOverride, ...] = ()
     auto_incdirs_overrides: Mapping[str, bool] = field(default_factory=frozendict)
 
@@ -119,10 +102,7 @@ class SourceList:
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
     ``blackbox_files`` and ``blackbox_vlibs`` skip analysis for leaf models.
-    Use ``blackboxes`` for module names
-    and case-sensitive glob patterns supplied by the EDA tool.
-    RTL resolution records explicit exclusions in ``excluded_files``,
-    unselected File Sets, and known black boxes for validation.
+    ``blackboxes`` contains optional model names for downstream tools.
     """
 
     files: tuple[Path, ...]
@@ -137,13 +117,13 @@ class SourceList:
     excluded_files: tuple[Path, ...] = ()
     blackboxes: tuple[str, ...] = ()
     blackbox_files: tuple[Path, ...] = field(default=(), kw_only=True)
+    blackbox_incdirs: tuple[Path, ...] = field(default=(), kw_only=True)
     blackbox_vlibs: tuple[Path, ...] = field(default=(), kw_only=True)
     single_unit: bool = field(default=True, kw_only=True)
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
     _layout: SourceLayout = field(
         default_factory=SourceLayout, kw_only=True, repr=False, compare=False
     )
-    _canonical_incdirs: bool = field(default=False, repr=False, compare=False, kw_only=True)
 
     def __post_init__(self) -> None:
         if not self._has_blackbox_inputs:
@@ -184,16 +164,6 @@ class SourceList:
         return any(parts[:size] in roots for size in range(len(parts), 0, -1))
 
     @cached_property
-    def _omission_roots(self) -> frozenset[Path]:
-        return frozenset(path for guard in self._layout.omission_guards for path in guard())
-
-    def _can_inspect_omission(self, path: Path) -> bool:
-        roots = self._omission_roots
-        if roots and (path in roots or not roots.isdisjoint(path.parents)):
-            return False
-        return not self._is_blackbox(path)
-
-    @cached_property
     def _ordinary_files(self) -> tuple[Path, ...]:
         if not self.blackbox_files:
             return self.files
@@ -208,22 +178,7 @@ class SourceList:
 
     @cached_property
     def _ordinary_incdirs(self) -> tuple[Path, ...]:
-        if not self._has_blackbox_inputs:
-            return self.incdirs
-        return tuple(path for path in self.incdirs if not self._is_blackbox(path))
-
-    @cached_property
-    def _resolved_incdirs(self) -> tuple[Path, ...]:
-        """Resolve standalone paths once. Manifest paths are already canonical."""
-        if self._canonical_incdirs:
-            return self._ordinary_incdirs
-        return tuple(path.resolve() for path in self._ordinary_incdirs)
-
-    def _matched_blackboxes(self, names: set[str]) -> set[str]:
-        matched = names.intersection(self.blackboxes)
-        patterns = [p for p in self.blackboxes if any(c in p for c in "*?[")]
-        if patterns:
-            matched.update(
-                name for name in names - matched if any(fnmatchcase(name, p) for p in patterns)
-            )
-        return matched
+        hidden = set(self.blackbox_incdirs)
+        return tuple(
+            path for path in self.incdirs if path not in hidden and not self._is_blackbox(path)
+        )

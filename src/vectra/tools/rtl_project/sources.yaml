@@ -10,7 +10,6 @@ filesets:
   # vendor_models:
   #   blackbox: true
   #   vlibs: [vendor/cells]
-  #   modules: ["CELL_*"]
 
   # testbench:
   #   add: [tb]
@@ -20,7 +19,7 @@ targets:
   # sim requests verif. Custom targets and default request default.
   # A missing standard target falls back to default locally but still forwards the request.
   # An explicit dependency_targets entry in the root wins on every path to that
-  # package, including transitive dependencies. Reports list displaced requests.
+  # package, including transitive dependencies. Vectra warns about conflicts.
   default:
     filesets: [rtl]
     # tops: [counter]

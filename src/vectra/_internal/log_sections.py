@@ -30,32 +30,6 @@ def diagnostic_settings(options: DiagnosticsOptions) -> Iterator[None]:
         _settings.reset(token)
 
 
-def item_limit() -> int:
-    options = _settings.get()
-    return options.max_items if options else 12
-
-
-def error_limit() -> int | None:
-    options = _settings.get()
-    return options.max_errors if options else None
-
-
-def display_errors(design: tuple[str, ...], order: tuple[str, ...]) -> str:
-    """Prioritize file-order problems within the configured total error budget."""
-    limit = error_limit()
-    omitted = 0
-    messages: list[str] = []
-    for title, errors in (("File order and input errors", order), ("Design errors", design)):
-        if shown := errors[:limit]:
-            messages.extend((title, *shown))
-        if limit is not None:
-            limit -= len(shown)
-        omitted += len(errors) - len(shown)
-    if omitted:
-        messages.append(f"... (+{omitted} more errors)")
-    return "\n".join(messages)
-
-
 def redact_url_credentials(text: str) -> str:
     """Hide URL user information in diagnostics and captured subprocess output."""
     return _URL_USERINFO.sub("***@", text)
@@ -119,21 +93,13 @@ def log_to_file(path: Path, *, cli: bool = False) -> Iterator[None]:
         _log_path.reset(token)
 
 
-def source_location(path: Path, line: int = 0, column: int = 0) -> str:
+def source_location(path: Path) -> str:
     """Format a known source location without guessing paths in third-party messages."""
     options = _settings.get()
     links = options.file_links if options else None
     if links is None:
         links = _log_path.get() is not None
-    if links:
-        uri = path.absolute().as_uri()
-        if line:
-            uri += f"#L{line}"
-            if column:
-                uri += f",{column}"
-        return uri
-    position = f"{path}:{line}" if line else str(path)
-    return f"{position}:{column}" if column else position
+    return path.absolute().as_uri() if links else str(path)
 
 
 @contextmanager

@@ -5,14 +5,14 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from pydantic import BaseModel, ConfigDict
 from rich.console import Console
 
 from .._internal.conan.lockfile import create_lockfile
-from .._internal.rtl.resolution.resolver import resolve_sources
 from ..api.catalog import Catalog
 from ..api.errors import InvalidPackage
 from ..api.recipes import RtlRecipe
-from ..api.rtl import BuildContext, SourceList
+from ..api.rtl import BuildContext, source_list
 from ._completion import RtlTarget, RtlTop, _empty_build_context
 from ._init import RtlInitContext, initialize_project
 from ._options import (
@@ -30,10 +30,6 @@ from ._workspace import create_workspace_app
 _RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
 _ExcludeMacros = Annotated[
     bool, typer.Option("--exclude-macros", help="Leave out hard macro RTL models.")
-]
-_SlangOutput = Annotated[
-    Path | None,
-    typer.Option("--output", "-o", dir_okay=False, writable=True, help="Write YAML to this file."),
 ]
 
 
@@ -96,50 +92,47 @@ def _rtl_recipe(catalog: Catalog, path: Path) -> RtlRecipe:
     return recipe
 
 
+class _SlangOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    args: tuple[str, ...] = ()
+
+
 def add_slang_command(
     app: typer.Typer,
     *,
     catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context,
     context_factory: Callable[[typer.Context], BuildContext] = _empty_build_context,
 ) -> None:
-    """Register a full Slang check and YAML report on a flow CLI."""
+    """Register the optional Slang check."""
 
     @app.command()
-    def slang(  # noqa: PLR0913 - Each option maps to a CLI parameter.
+    def slang(
         ctx: typer.Context,
         top: RtlTop = None,
         *,
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
         exclude_macros: _ExcludeMacros = False,
-        local_only: Annotated[
-            bool | None,
-            typer.Option(
-                "--local-only/--all-packages",
-                help="Hide diagnostics from dependencies. All errors still count.",
-            ),
-        ] = None,
-        output: _SlangOutput = None,
     ) -> None:
-        """Check the selected RTL and write a Slang diagnostics report."""
-        from ._slang import run_check
+        """Run slang on the selected RTL without blackbox models."""
+        with command_errors():
+            from ..api.slang import run_slang
 
-        config = vectra_config(ctx)
-
-        def load_inputs() -> SourceList:
+            config = vectra_config(ctx)
+            options = _SlangOptions.model_validate((config.model_extra or {}).get("slang", {}))
             catalog = catalog_factory(ctx)
-            return resolve_sources(
+            inputs = source_list(
                 catalog,
                 _rtl_recipe(catalog, path),
                 top,
-                target,
+                target=target,
                 context=context_factory(ctx),
                 exclude_macros=exclude_macros,
                 config=config,
             )
-
-        with command_errors():
-            run_check(load_inputs, config, output, local_only=local_only)
+            if not run_slang(inputs, args=options.args):
+                raise typer.Exit(1)
+            typer.echo("Slang check passed")
 
 
 def add_tree_command(

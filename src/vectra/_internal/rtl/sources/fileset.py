@@ -13,7 +13,7 @@ from typing_extensions import Self
 
 from ....api.errors import InvalidPackage
 from ..model import BuildContext
-from .paths import SourcePaths, available_matches, filtered_paths, source_candidates
+from .paths import SourcePaths, filtered_paths, source_candidates
 
 Name = Annotated[str, StringConstraints(min_length=1)]
 TopName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -75,12 +75,6 @@ class FileSet(FileSelection):
     )
     select: list[Selector] = Field(default_factory=list)
 
-    def all_selections(self) -> Iterable[FileSelection]:
-        """Include inactive cases when binding paths and protecting vendor models."""
-        yield self
-        for selector in self.select:
-            yield from selector.cases.values()
-
     @model_validator(mode="after")
     def _check_select(self) -> Self:
         if self.modules and not self.blackbox:
@@ -101,8 +95,6 @@ class FileSet(FileSelection):
         options: Mapping[str, str],
         context: BuildContext,
         description: str,
-        *,
-        required: bool = True,
     ) -> tuple[FileSelection, ...]:
         matching = []
         for selector in self.select:
@@ -112,8 +104,6 @@ class FileSet(FileSelection):
             else:
                 default = "default" if "default" in selector.cases else None
                 value = context.get(field, default)
-            if not required and (value is None or value not in selector.cases):
-                continue
             if value is None:
                 raise InvalidPackage(f"{description}: {kind} {field!r} is missing")
             if value not in selector.cases:
@@ -168,21 +158,6 @@ def resolve_fileset(
         blackbox=definition.blackbox,
         modules=tuple(definition.modules) if files or libraries else (),
     )
-
-
-def unselected_inputs(
-    paths: SourcePaths, definition: FileSet, cases: tuple[FileSelection, ...]
-) -> tuple[Path, ...]:
-    """Collect declarations that may explain intentionally missing modules."""
-    if definition.blackbox:
-        return ()
-    selected = (definition, *cases)
-    excluded = paths.exclusions(
-        (entry for item in selected for entry in item.exclude), optional=True
-    )
-    entries = (entry for item in selected for entry in (*item.add, *item.vlibs))
-    candidates = source_candidates(paths, available_matches(paths, entries), prune=excluded)
-    return tuple(filtered_paths(paths, candidates, excluded, None, optional=True))
 
 
 def _include_dirs(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...]:

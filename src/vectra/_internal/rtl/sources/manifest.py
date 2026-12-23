@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from itertools import chain
-from os import environ
 from pathlib import Path
 from typing import Annotated
 
@@ -18,7 +15,7 @@ from ...log_sections import source_location
 from ...yaml import UniqueKeyLoader
 from ..model import RtlTarget
 from .fileset import FileSet, Name, TopName
-from .paths import ENVIRONMENT_NAME, SOURCES_MANIFEST, SourcePaths, available_matches
+from .paths import SOURCES_MANIFEST
 
 TargetName = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$")]
 _DEPENDENCY_MODES = {
@@ -91,35 +88,6 @@ class SourcesManifest(BaseModel):
     @property
     def target_names(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys((*map(str, RtlTarget), *self.targets)))
-
-    def _model_entries(self) -> Iterable[str]:
-        for definition in self.filesets.values():
-            for item in definition.all_selections():
-                yield from chain(item.add, item.vlibs, item.exclude)
-
-    def source_paths(self, root: Path, variables: Mapping[str, str]) -> SourcePaths:
-        """Bind referenced environment values before any deferred model lookup."""
-        values = dict(variables)
-        for entry in self._model_entries():
-            for name in ENVIRONMENT_NAME.findall(entry):
-                values.setdefault(name, environ.get(name, ""))
-        return SourcePaths(root, values)
-
-    def skipped_omission_roots(
-        self, paths: SourcePaths, selected: tuple[str, ...]
-    ) -> Iterable[Path]:
-        """Protect skipped models during lookup, even outside the final tool inputs."""
-        for name, definition in self.filesets.items():
-            if not definition.blackbox:
-                continue
-            if name in selected and not definition.exclude and not definition.select:
-                # The selected inputs already protect these paths.
-                continue
-            for item in definition.all_selections():
-                entries = chain(item.add, item.vlibs)
-                yield from (
-                    paths.canonical(match.path) for match in available_matches(paths, entries)
-                )
 
     def select(self, target: str | None = None) -> SelectedTarget:
         """Use a whole target definition and keep the requested dependency mode."""

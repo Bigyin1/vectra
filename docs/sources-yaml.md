@@ -77,8 +77,7 @@ Here Vectra selects `fpga` for `demo.stdlib` even if `demo.cpu` requests
 `synth`. If `demo.stdlib` lacks `fpga`, it uses its local `default` and
 still requests `fpga` downstream. The usual direct overrides apply there.
 
-Vectra warns about differing requests and records them in the
-[Slang report](cli.md#slang-report), even when both names would
+Vectra warns about differing requests, even when both names would
 resolve to the same local `default`. This difference alone does not establish
 a design incompatibility. Unknown packages and unknown selected custom targets
 still fail. An override cannot restore excluded macros or change Conan options
@@ -147,12 +146,11 @@ targets:
   sim: {filesets: [rtl, memories], tops: [soc]}
 ```
 
-For `blackbox`, `modules` accepts exact names and
-case-sensitive shell globs. Vectra matches full module names reported missing
-by PySlang. It never infers names from paths. Use specific patterns, since
-a broad pattern can hide typos anywhere in the design. Leaving `modules`
-empty keeps unknown-module errors visible. A File Set contributes its names
-only if at least one source or library remains after selection and exclusions.
+The [Slang check](cli.md#slang) skips the files, libraries and include
+directories contributed by blackbox File Sets. Keep shared headers in a
+regular File Set. The optional `modules` list supplies names or patterns
+to Python consumers through `SourceList.blackboxes`. Slang still reports
+unresolved references to these modules.
 
 Use the same `blackbox` flag for encrypted models. Keep those files out of
 textual includes. A preprocessor can still read a file included directly

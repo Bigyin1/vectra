@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable, Iterable, Mapping, Set
-from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cached_property
 from glob import escape
@@ -27,12 +26,6 @@ INCLUDE_SUFFIXES = (*HEADER_SUFFIXES, ".h")
 ENVIRONMENT_NAME = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
-def available_matches(paths: SourcePaths, entries: Iterable[str]) -> Iterable[_PathMatch]:
-    for entry in entries:
-        with suppress(InvalidPackage):
-            yield from paths.matches((entry,), optional=True)
-
-
 def _unique_paths(entries: Iterable[_PathMatch]) -> Iterable[_PathMatch]:
     # Relative additions must still be checked for escapes after an absolute one.
     seen: set[tuple[Path, bool]] = set()
@@ -48,17 +41,15 @@ def filtered_paths(
     entries: Iterable[_PathMatch],
     excluded: PathSpec[Pattern] | None,
     omitted: dict[Path, None] | None,
-    *,
-    optional: bool = False,
 ) -> Iterable[Path]:
-    """Filter candidates once, keeping explicit omissions for module diagnostics."""
+    """Filter candidates once and record exclusions in the source list."""
     for match in _unique_paths(entries):
         path = match.path
         resolved = paths.canonical(path)
         if ".git" in path.parts or ".git" in resolved.parts:
             continue
         outside = match.relative and not resolved.is_relative_to(paths.root)
-        if (outside and optional) or _excluded(excluded, path, resolved):
+        if _excluded(excluded, path, resolved):
             if omitted is not None and not outside and resolved.is_file():
                 omitted[resolved] = None
             continue
@@ -196,19 +187,12 @@ class SourcePaths:
             )
         )
 
-    def exclusions(
-        self, entries: Iterable[str], *, optional: bool = False
-    ) -> PathSpec[Pattern] | None:
+    def exclusions(self, entries: Iterable[str]) -> PathSpec[Pattern] | None:
         """Anchor globs at the manifest without expanding them on disk."""
         patterns = []
         root = Path(escape(str(self.root)))
         for entry in entries:
-            try:
-                value = self._expand_variables(entry)
-            except InvalidPackage:
-                if optional:
-                    continue
-                raise
+            value = self._expand_variables(entry)
             patterns.append(abspath(root / value))
         if not patterns:
             return None
@@ -223,16 +207,13 @@ class SourcePaths:
         self,
         entries: Iterable[str],
         *,
-        optional: bool = False,
         glob_filter: Callable[[Path], bool] | None = None,
     ) -> Iterable[Path]:
-        for match in self.matches(entries, optional=optional):
+        for match in self.matches(entries):
             if match.explicit or glob_filter is None or glob_filter(match.path):
                 yield _resolve(match.path, self.root if match.relative else None)
 
-    def matches(
-        self, entries: Iterable[str], *, optional: bool = False, name: str | None = None
-    ) -> Iterable[_PathMatch]:
+    def matches(self, entries: Iterable[str], *, name: str | None = None) -> Iterable[_PathMatch]:
         """Expand entries lexically so exclusions can be applied before symlink checks."""
         root = self.root
         for template in entries:
@@ -244,7 +225,7 @@ class SourcePaths:
                 yield _PathMatch(candidate, explicit=True, relative=relative)
             elif escape(entry) != entry:
                 yield from self._glob(path, name, relative=relative)
-            elif not optional:
+            else:
                 raise InvalidPackage(
                     f"Missing source path in {root / SOURCES_MANIFEST}: {candidate}"
                 )

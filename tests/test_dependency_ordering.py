@@ -1,10 +1,10 @@
 """Ordering policies on the components of a single compilation unit."""
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import typer
-import yaml  # type: ignore[import-untyped]
 from typer.testing import CliRunner
 
 from tests.fixture_git import git_repository, git_upstream, write_files
@@ -14,7 +14,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.records import Ref
 from vectra.api.rtl import sort_packages, source_list
-from vectra.api.slang import SlangOptions, run_slang
+from vectra.api.slang import run_slang
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -68,7 +68,7 @@ def test_root_controls_package_order_for_all_components(
     (root / "width.sv").write_text("`define ROOT_WIDTH 3\n")
     resolved = source_list(catalog, recipe, "top", config=config)
     assert resolved.files == (*expected, root / "width.sv")
-    assert any("ROOT_WIDTH" in msg for msg in run_slang(resolved).diagnostics)
+    assert not run_slang(resolved)
 
 
 @pytest.mark.parametrize("local_mode", ["false", "not-a-valid-config"])
@@ -211,29 +211,20 @@ def test_check_uses_the_generated_dependency_order(
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     cfg = tmp_path / "vectra.yaml"
-    cfg.write_text(f"sort_packages: {enabled}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
+    cfg.write_text(f"sort_packages: {enabled}\n")
     inputs = source_list(
         catalog, locked_recipe(catalog, path), "top", config=VectraConfig.load(cfg)
     )
-    report = run_slang(inputs)
-    app = _cli(catalog)
-
-    result = CliRunner().invoke(app, ["--config", str(cfg), "slang", "top", "--recipe", str(path)])
-    assert result.exit_code == int(not enabled), result.output
-    checked = yaml.safe_load((tmp_path / "slang.yaml").read_text())
-    assert checked["status"] == ("passed" if enabled else "failed")
-    assert checked["output_files"] == list(map(str, inputs.files))
-    assert checked["order_errors"] == [
-        item.record() for item in report.issues if item.group == "order_errors"
-    ]
-    assert checked["rollup"] == report.rollup
-    assert checked["options"]["sort_packages"] is enabled
-    assert bool(report.order_errors) is (not enabled)
-    assert not report.design_errors
+    with patch("vectra.api.slang.run_slang", wraps=run_slang) as driver:
+        result = CliRunner().invoke(
+            _cli(catalog), ["--config", str(cfg), "slang", "top", "--recipe", str(path)]
+        )
+    driver.assert_called_once_with(inputs, args=())
+    assert result.exit_code == int(not run_slang(inputs))
 
 
-def test_check_rolls_up_local_and_inherited_causes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_check_prints_local_and_inherited_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     library = tmp_path / "library"
     write_files(
@@ -256,110 +247,17 @@ def test_check_rolls_up_local_and_inherited_causes(
     )
     locked_recipe(catalog, path)
     cfg = tmp_path / "vectra.yaml"
-    cfg.write_text(f"slang: {{report: {tmp_path}/slang.yaml}}\n")
+    cfg.write_text("{}\n")
     result = CliRunner().invoke(
         _cli(catalog), ["--config", str(cfg), "slang", "top", "--recipe", str(path)]
     )
     assert result.exit_code == 1 and not result.stdout
-    report = yaml.safe_load((tmp_path / "slang.yaml").read_text())
-    summary = report["rollup"]
-    assert summary["errors"] == 4, result.stderr
-    assert summary["by_origin"]["local"]["errors"] == 2
-    assert summary["by_origin"]["inherited"]["errors"] == 2
-    assert {row["component"]: row["errors"] for row in summary["by_component"]} == {
-        "ip.library/1.0": 2,
-        "ip.top/1.0": 2,
-    }
-    assert summary["by_cause"][0]["count"] == 3
-    assert summary["by_cause"][0]["code"] == "UnknownModule"
-    inherited = [e for e in report["order_errors"] if e["origin"] == "inherited"]
-    assert {e["line"] for e in inherited} == {1, 2}
-    assert all(e["file"] == str(library / "parts.svh") and e["column"] == 1 for e in inherited)
-    assert report["design_errors"][0]["component"] == "ip.top/1.0"
-    assert "module top;" not in report["design_errors"][0]["message"]
-    assert "UnknownModule x 2" in result.stderr
-    assert "3 x UnknownModule" in result.stderr
-    assert "Summary  errors=4" in result.stderr
-    assert "ip.library/1.0 (inherited)" in result.stderr
-    assert "ip.top/1.0 (local)" in result.stderr
-    assert result.stderr.rindex("Summary") > result.stderr.index("Design errors")
-
-
-@pytest.mark.parametrize("local_errors", [True, False])
-def test_local_diagnostics_keep_dependency_failure_status(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, local_errors: bool
-) -> None:
-    write_files(
-        tmp_path / "library",
-        {
-            "sources.yaml": "filesets: {rtl: {add: [leaf.sv], incdirs: [.]}}\n"
-            "targets: {default: {filesets: [rtl]}}\n",
-            "leaf.sv": 'module leaf;\n`include "parts.svh"\nendmodule\n',
-            "parts.svh": "dep_missing a(); dep_missing b();\n"
-            "logic [7:0] wide; wire [3:0] dep_short = wide;\n",
-        },
-    )
-    catalog = _workspace(tmp_path, monkeypatch)
-    path = write_rtl_recipe(tmp_path / "root", Ref("ip.top/1.0"), _LIB)
-    local = "root_missing c();" if local_errors else ""
-    write_files(
-        path.parent,
-        {
-            "sources.yaml": _FILES,
-            "top.sv": "module top; leaf i();\nlogic [7:0] wide; wire [3:0] root_short = wide;\n"
-            f"{local}\nendmodule\n",
-        },
-    )
-    recipe = locked_recipe(catalog, path)
-    cfg = tmp_path / "vectra.yaml"
-    cfg.write_text("log_level: debug\nslang: {local_only: true, warnings: true}\n")
-    api = run_slang(
-        source_list(catalog, recipe, "top"),
-        options=SlangOptions.from_config(VectraConfig.load(cfg)),
-    )
-    assert api.failed and len(api.issues) == 4 + local_errors
-    assert {i.component for i in api.visible_issues} == {"ip.top/1.0"}
-    output = tmp_path / "report.yaml"
-    args = ["--config", str(cfg), "slang", "top", "--recipe", str(path), "-o", str(output)]
-    result = CliRunner().invoke(_cli(catalog), args)
-    assert result.exit_code == 1, result.output
-    assert "Hidden dependency diagnostics  errors=2  warnings=1" in result.stderr
-    assert "dep_missing" not in result.stderr and "dep_short" not in result.stderr
-    assert "root_short" in result.stderr
-    report = yaml.safe_load(output.read_text())
-    assert report["status"] == "failed"
-    assert report["rollup"] == api.rollup
-    assert report["rollup"]["by_origin"]["inherited"] == {"errors": 2, "warnings": 1}
-    assert [row["component"] for row in report["rollup"]["by_component"]] == ["ip.top/1.0"]
-    assert "dep_missing" not in output.read_text()
-    assert len(report["order_errors"]) == int(local_errors)
-    assert [i["origin"] for i in report["design_warnings"]] == ["local"]
-
-    result = CliRunner().invoke(_cli(catalog), [*args, "--all-packages"])
-    assert result.exit_code == 1 and "dep_missing" in result.stderr
-    assert len(yaml.safe_load(output.read_text())["design_warnings"]) == 2
-
-
-def test_local_flag_hides_only_inherited_warnings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    catalog = _workspace(tmp_path, monkeypatch)
-    path = write_rtl_recipe(tmp_path / "root", Ref("ip.top/1.0"), _LIB)
-    leaf = "module leaf; logic [7:0] wide; wire [3:0] short_value = wide; endmodule\n"
-    write_files(tmp_path / "library", {"sources.yaml": _FILES, "leaf.sv": leaf})
-    write_files(path.parent, {"sources.yaml": _FILES, "top.sv": _TOP})
-    locked_recipe(catalog, path)
-    cfg = tmp_path / "vectra.yaml"
-    cfg.write_text("slang: {warnings: true}\n")
-    output = tmp_path / "report.yaml"
-    args = ["--config", str(cfg), "slang", "top", "--recipe", str(path), "-o", str(output)]
-    result = CliRunner().invoke(_cli(catalog), [*args, "--local-only"])
-    assert result.exit_code == 0, result.output
-    assert "Hidden dependency diagnostics  errors=0  warnings=1" in result.stderr
-    report = yaml.safe_load(output.read_text())
-    assert report["options"]["local_only"] is True
-    assert report["design_warnings"] == []
-    assert report["rollup"]["by_cause"] == []
+    errors = capfd.readouterr().err
+    assert errors.count("unknown module 'absent'") == 3
+    assert "parts.svh:1:" in errors and "parts.svh:2:" in errors
+    assert "top.sv:1:" in errors and "undeclared identifier 'oops'" in errors
+    assert "Summary" not in result.stderr
+    assert not (tmp_path / "slang.yaml").exists()
 
 
 def test_progress_does_not_resolve_workspace_twice(
@@ -377,7 +275,7 @@ def test_progress_does_not_resolve_workspace_twice(
     app = _cli(catalog)
     outputs = set()
     for level in ("warning", "status", "debug"):
-        cfg.write_text(f"log_level: {level}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
+        cfg.write_text(f"log_level: {level}\n")
         with trace_operations() as trace:
             result = CliRunner().invoke(app, args, env={"CONAN_LOG_LEVEL": "quiet"})
         assert result.exit_code == 0, result.stderr

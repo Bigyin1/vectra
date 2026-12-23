@@ -22,7 +22,7 @@ The renderer leaves existing output directories untouched.
 | [packet-router](packet-router) | Eight banks of 24 queues, two packages and one reset header. Only the reset macro requires shared preprocessor state. |
 | [acquisition](acquisition) | Twelve channels of eight stages, nested headers, aliases and 144 spare models. Compare `capture` and `calibrated` with their `_headers` counterparts, which select two package headers with one glob. |
 | [fabric](fabric) | A 119-file datapath with `synth` and `fast` implementations. |
-| [library](library) | Preserve library lookup order and distinguish an omitted model from an explicit exclusion. |
+| [library](library) | Preserve library lookup order and report a missing model for both an omitted File Set and an explicit exclusion. |
 | [cell-bank](cell-bank) | Check a design that uses two cells from two 32-cell libraries. |
 | [macro-cycle](macro-cycle) | Two modules require macros defined by each other. The compiler reports the first undefined macro. |
 

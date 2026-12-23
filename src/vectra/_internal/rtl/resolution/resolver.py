@@ -6,7 +6,6 @@ import logging
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
-from functools import partial
 from itertools import chain
 from pathlib import Path
 from time import perf_counter
@@ -154,12 +153,14 @@ def _merge_sources(
         target=resolved[root].target,
         context=resolved[root].context,
         incdirs=tuple(dict.fromkeys(chain(explicit, discovered))),
-        _canonical_incdirs=True,
         tool_cwd=include_cwd,
         defines=_merge_defines({ref: block.defines for ref, block in resolved.items()}),
         macros=macros,
         tops=resolved[root].tops,
         vlibs=tuple(libraries),
+        blackbox_incdirs=tuple(
+            dict.fromkeys(p for block in blocks for p in block.blackbox_incdirs)
+        ),
         blackbox_files=tuple(dict.fromkeys(p for block in blocks for p in block.blackbox_files)),
         blackbox_vlibs=tuple(dict.fromkeys(p for block in blocks for p in block.blackbox_vlibs)),
         blackboxes=tuple(dict.fromkeys(blackboxes)),
@@ -176,15 +177,8 @@ def _source_layout(
     config: VectraConfig,
 ) -> SourceLayout:
     blocks = resolved.values()
-    omitted = tuple(item for block in blocks for item in block._layout.omitted_filesets)
     return SourceLayout(
         groups=_merge_source_order(blocks),
-        omitted_filesets=omitted,
-        omission_guards=tuple(
-            partial(item.manifest.skipped_omission_roots, item.paths, item.configuration.filesets)
-            for item in selections.values()
-            if omitted and any(f.blackbox for f in item.manifest.filesets.values())
-        ),
         auto_incdirs_overrides={
             str(ref): selection.auto_incdirs
             for ref, selection in selections.items()

@@ -10,13 +10,13 @@ from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, sort_packages, source_list
-from vectra.api.slang import SlangOptions, run_slang
+from vectra.api.slang import run_slang
 from vectra.testing.configuration import configured_home
 
 
 @pytest.mark.parametrize(("enabled", "single_unit"), [(True, False), (False, True)])
 def test_missing_module_preserves_all_selected_inputs(
-    tmp_path: Path, enabled: bool, single_unit: bool
+    tmp_path: Path, enabled: bool, single_unit: bool, capfd: pytest.CaptureFixture[str]
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -40,12 +40,13 @@ targets: {default: {filesets: [rtl], tops: [top]}}
     if enabled:
         expected.insert(0, expected.pop())
     assert [path.name for path in inputs.files] == expected
-    report = run_slang(inputs)
-    assert any("missing_cell" in item for item in report.order_errors)
-    assert any("before its declaration" in item for item in report.order_errors) is (not enabled)
+    assert not run_slang(inputs)
+    assert "unknown module 'missing_cell'" in capfd.readouterr().err
 
 
-def test_report_distinguishes_order_and_design_problems(tmp_path: Path) -> None:
+def test_only_driver_diagnostics_are_printed(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     files = write_files(
         tmp_path,
         {
@@ -57,14 +58,11 @@ def test_report_distinguishes_order_and_design_problems(tmp_path: Path) -> None:
         },
     )
     inputs = SourceList(tuple(files.values()), "sim", tops=("top",))
-    quiet = run_slang(inputs)
-    report = run_slang(inputs, options=SlangOptions(warnings=True))
-    assert not quiet.design_warnings
-    assert quiet.diagnostics == report.diagnostics
-    assert "before its declaration" in report.order_errors[0]
-    assert "undeclared identifier 'bad'" in report.design_errors[0]
-    assert any("truncates" in item for item in report.design_warnings)
-    assert report.diagnostics == report.order_errors + report.design_errors
+    assert not run_slang(inputs, args=["-Wwidth-trunc"])
+    errors = capfd.readouterr().err
+    assert "undeclared identifier 'bad'" in errors
+    assert "truncates" in errors
+    assert "before its declaration" not in errors
 
 
 def test_generated_package_inventory_with_manual_and_automatic_order(tmp_path: Path) -> None:
@@ -88,15 +86,16 @@ def test_generated_package_inventory_with_manual_and_automatic_order(tmp_path: P
     assert inputs.files == sort_packages(manual).files
     assert inputs.files[:2] == (root / "defs.svh", root / "lib/words.sv")
     assert inputs.package_files == (root / "lib/words.sv",)
-    assert not run_slang(inputs).diagnostics
+    assert run_slang(inputs)
 
 
 @pytest.mark.parametrize("compat_vcs", [False, True])
-def test_driver_errors_survive_disabled_warnings(tmp_path: Path, compat_vcs: bool) -> None:
+def test_driver_errors_survive_disabled_warnings(
+    tmp_path: Path, compat_vcs: bool, capfd: pytest.CaptureFixture[str]
+) -> None:
     path = tmp_path / "top.sv"
     path.write_text("module top; initial $nosuchfunction; endmodule\n")
     inputs = SourceList((path,), "sim", tops=("top",))
-    report = run_slang(inputs, options=SlangOptions(compat_vcs=compat_vcs))
-    assert report.failed
-    assert [issue.code for issue in report.issues] == ["UnknownSystemName"]
-    assert "error: unknown system name" in report.design_errors[0]
+    flags = ["--compat", "vcs"] if compat_vcs else []
+    assert not run_slang(inputs, args=[*flags, "-Wnone"])
+    assert "error: unknown system name" in capfd.readouterr().err

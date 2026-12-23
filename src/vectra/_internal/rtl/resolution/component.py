@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from functools import cached_property, partial
+from functools import cached_property
 from pathlib import Path
 from subprocess import SubprocessError
 from typing import TYPE_CHECKING
@@ -19,13 +19,12 @@ from ...packages.graph import Graph
 from ..metadata import is_rtl_model_package
 from ..model import (
     BuildContext,
-    OmittedFileset,
     SourceLayout,
     SourceList,
     SourceOrderBlock,
     TargetOverride,
 )
-from ..sources.fileset import FileInputs, FileSet, resolve_fileset, unselected_inputs
+from ..sources.fileset import FileInputs, FileSet, resolve_fileset
 from ..sources.manifest import SelectedTarget, SourcesManifest
 from ..sources.paths import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST, SourcePaths
 
@@ -118,7 +117,7 @@ class ComponentSources:
 
     @cached_property
     def paths(self) -> SourcePaths:
-        return self.manifest.source_paths(self.root, self._source_variables())
+        return SourcePaths(self.root, self._source_variables())
 
     def resolve(
         self,
@@ -143,6 +142,7 @@ class ComponentSources:
             if self.fixed_top is not None
             else tuple(self.configuration.definition.tops or ()),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
+            blackbox_incdirs=tuple(dict.fromkeys(p for item in leaf for p in item.incdirs)),
             blackbox_files=tuple(dict.fromkeys(p for item in leaf for p in item.files)),
             blackbox_vlibs=tuple(dict.fromkeys(p for item in leaf for p in item.vlibs)),
             blackboxes=tuple(dict.fromkeys(n for item in inputs.values() for n in item.modules)),
@@ -153,7 +153,6 @@ class ComponentSources:
                     for name, item in inputs.items()
                     if item.files
                 ),
-                omitted_filesets=tuple(self._unselected_filesets(paths, ref, options, context)),
             ),
         )
 
@@ -182,17 +181,6 @@ class ComponentSources:
                     len(item.vlibs),
                 )
         return result
-
-    def _unselected_filesets(
-        self, paths: SourcePaths, ref: Ref, options: Mapping[str, str], context: BuildContext
-    ) -> Iterable[OmittedFileset]:
-        selected = frozenset(self.configuration.filesets)
-        for name, definition in self.manifest.filesets.items():
-            if name not in selected and not definition.blackbox:
-                cases = definition.selected(options, context, name, required=False)
-                yield OmittedFileset(
-                    ref, name, partial(unselected_inputs, paths, definition, cases)
-                )
 
 
 def _packaged_sources(

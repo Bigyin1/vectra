@@ -1,24 +1,17 @@
 """Elapsed time and progress messages shared by Vectra and flow stages."""
 
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from time import perf_counter
 
 
 @contextmanager
-def measure(
-    label: str | None,
-    logger: logging.Logger,
-    *,
-    record: Callable[[float], None] | None = None,
-) -> Iterator[None]:
-    announce = label is not None and logger.isEnabledFor(logging.INFO)
-    if not announce and record is None:
+def measure(label: str, logger: logging.Logger) -> Iterator[None]:
+    if not logger.isEnabledFor(logging.INFO):
         yield
         return
-    if announce:
-        logger.info("%s...", label)
+    logger.info("%s...", label)
     start = perf_counter()
     outcome = "stopped"
     try:
@@ -26,7 +19,4 @@ def measure(
         outcome = "completed"
     finally:
         elapsed = (perf_counter() - start) * 1000
-        if record is not None:
-            record(elapsed)
-        if announce:
-            logger.info("%s %s in %.1f ms", label, outcome, elapsed)
+        logger.info("%s %s in %.1f ms", label, outcome, elapsed)

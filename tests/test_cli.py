@@ -187,13 +187,31 @@ def _complete(app: typer.Typer, arguments: tuple[str, ...]) -> list[str]:
     return completed.stdout.split()
 
 
+def test_slang_completes_packaged_targets_and_tops_without_a_catalog(tmp_path: Path) -> None:
+    app = typer.Typer(callback=lambda: None)
+    add_slang_command(app, catalog_factory=lambda _: unavailable_catalog())
+    recipe = tmp_path / "conanfile.py"
+    recipe.touch()
+    manifest = tmp_path / "rtl/sources.yaml"
+    manifest.parent.mkdir()
+    manifest.write_text("targets: {smoke: {tops: [demo_top]}}\n")
+    args = ("slang", "--recipe", str(recipe))
+    assert _complete(app, (*args, "-t", "smo")) == ["smoke"]
+    assert _complete(app, (*args, "-t", "smoke", "demo")) == ["demo_top"]
+    assert not _complete(app, (*args, "-t", "unknown", "demo"))
+    manifest.write_text("targets: [")
+    assert not _complete(app, (*args, "demo"))
+
+
 class _SimulationModel(str, Enum):
     BEHAVIORAL = "behavioral"
     GATE = "gate"
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-def test_rtl_commands_agree_on_top_selection(tmp_path: Path, enabled: bool) -> None:
+def test_rtl_commands_agree_on_top_selection(
+    tmp_path: Path, enabled: bool, capfd: pytest.CaptureFixture[str]
+) -> None:
     project = tmp_path / "project"
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = write_rtl_recipe(project, Ref("ip.top/1.0"))
@@ -220,7 +238,7 @@ targets:
     )
     locked_recipe(catalog, recipe)
     config = project / "vectra.yaml"
-    config.write_text(f"sort_packages: {enabled}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
+    config.write_text(f"sort_packages: {enabled}\n")
     app = typer.Typer()
 
     @app.callback()
@@ -248,8 +266,9 @@ targets:
     ]:
         result = invoke("slang", *args)
         assert result.exit_code == 1 and not result.stdout
-        assert name in result.stderr
-        assert "bad default width" not in result.stderr
+        diagnostics = capfd.readouterr().err
+        assert name in diagnostics
+        assert "bad default width" not in diagnostics
         assert "Design errors" not in result.stderr
     for args in (
         ["top"],
@@ -267,7 +286,7 @@ targets:
     ids=("declared-order", "macro-after-use", "explicit-exclude"),
 )
 def test_flow_can_register_a_standalone_single_unit_check(
-    tmp_path: Path, *, valid: bool, excluded: bool
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], *, valid: bool, excluded: bool
 ) -> None:
     project = tmp_path / "project"
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -308,23 +327,14 @@ def test_flow_can_register_a_standalone_single_unit_check(
             str(recipe),
             "-t",
             "default",
-            "-o",
-            str(tmp_path / "slang.yaml"),
         ],
     )
-    if valid and not excluded:
-        assert result.exit_code == 0, (result.stderr, result.exception)
-        assert result.stdout.strip() == "Single-unit compilation passed"
-    else:
-        assert result.exit_code == 1, (result.stderr, result.exception)
-        diagnostic = "unknown module 'intentionally_omitted'" if excluded else "WIDTH"
-        assert diagnostic in result.stderr
-        assert "Single-unit compilation failed" in result.stderr
-        if not valid:
-            assert "`WIDTH is defined later at" in result.stderr
-            assert "macros.sv:1" in result.stderr
-            assert f"place {project / 'macros.sv'} before {project / 'top.sv'}" in result.stderr
-        assert result.stdout == ""
+    assert result.exit_code == 1
+    diagnostics = capfd.readouterr().err
+    assert "unknown module 'intentionally_omitted'" in diagnostics
+    assert ("unknown macro" in diagnostics) is (not valid)
+    assert "defined later" not in diagnostics
+    assert not (project / ".vectra/reports").exists()
 
 
 def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> None:
@@ -356,9 +366,7 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     assert runner.invoke(app, ["slang", "--recipe", str(tmp_path / "missing.py")]).exit_code == 2
     recipe = tmp_path / "conanfile.py"
     recipe.touch()
-    report = runner.invoke(
-        app, ["slang", "--recipe", str(recipe), "-o", str(tmp_path / "slang.yaml")]
-    )
+    report = runner.invoke(app, ["slang", "--recipe", str(recipe)])
     assert report.exit_code == 1
     assert "Unavailable test catalog" in report.stderr
     assert report.stdout == ""
@@ -642,13 +650,11 @@ def _unit_check(tmp_path: Path, inputs: dict[str, str], *groups: list[str]) -> R
     locked_recipe(catalog, recipe)
     app = typer.Typer(callback=lambda: None)
     add_slang_command(app, catalog_factory=lambda _: catalog)
-    return runner.invoke(
-        app, ["slang", "--recipe", str(recipe), "-o", str(tmp_path / "slang.yaml")]
-    )
+    return runner.invoke(app, ["slang", "--recipe", str(recipe)])
 
 
 @pytest.mark.parametrize("use", ["import words::*;", "words::word_t f;"])
-def test_check_rejects_late_package_across_filesets(tmp_path: Path, use: str) -> None:
+def test_only_slang_decides_if_forward_references_are_valid(tmp_path: Path, use: str) -> None:
     result = _unit_check(
         tmp_path,
         {
@@ -658,123 +664,48 @@ def test_check_rejects_late_package_across_filesets(tmp_path: Path, use: str) ->
         ["top.sv"],
         ["defs.svh"],
     )
-    assert result.exit_code == 1, (result.output, result.exception)
-    assert "File order and input errors" in result.stderr
-    assert "package 'words' before its declaration" in result.stderr
-    assert "top.sv:1" in result.stderr and "defs.svh:1" in result.stderr
-    assert "sources.yaml" in result.stderr
-    assert "Design errors" not in result.stderr
+    assert result.exit_code == 0, (result.stderr, result.exception)
 
 
-def test_check_groups_late_import_and_design_diagnostics(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        ("int x = not_declared;", "undeclared identifier 'not_declared'"),
+        ("int x = `INC(4);", "unknown macro"),
+        ("missing_cell u();", "unknown module 'missing_cell'"),
+    ],
+)
+def test_native_diagnostics_have_no_vectra_hints(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], body: str, error: str
+) -> None:
     result = _unit_check(
         tmp_path,
         {
-            "top.sv": "module top; import words::*; logic [3:0] a; logic [7:0] b; assign a=b; "
-            "int x = not_declared; endmodule\n",
-            "defs.sv": "package words; endpackage\n",
-        },
-        ["top.sv"],
-        ["defs.sv"],
-    )
-    assert result.exit_code == 1, (result.output, result.exception)
-    assert "Design warnings" not in result.stderr and "truncates" not in result.stderr
-    order, design = result.stderr.split("Design errors")
-    assert "File order and input errors" in order and "before its declaration" in order
-    assert "undeclared identifier 'not_declared'" in design
-
-
-def test_check_explains_same_input_and_included_declarations(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "top.sv": 'module top; import words::*; endmodule\n`include "defs.svh"\n',
-            "defs.svh": "package words; endpackage\n",
-        },
-        ["top.sv"],
-    )
-    assert result.exit_code == 1, (result.output, result.exception)
-    assert "Move the declaration or its include" in result.stderr
-    assert "defs.svh:1" in result.stderr and "top.sv:1" in result.stderr
-
-
-def test_check_lists_each_late_package_and_ignores_disabled_imports(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "top.sv": "module top;\n`ifdef OFF\nimport spare::*;\n`endif\n"
-            "import first::*; import second::*; first::word_t x; endmodule\n",
-            "first.sv": "package first; typedef int word_t; endpackage\n",
-            "second.sv": "package second; endpackage\n",
-            "spare.sv": "package spare; endpackage\n",
-        },
-        ["top.sv"],
-        ["*.sv"],
-    )
-    assert result.exit_code == 1, (result.output, result.exception)
-    assert result.stderr.count("before its declaration") == 2
-    assert "first.sv" in result.stderr and "second.sv" in result.stderr
-    assert "spare.sv" not in result.stderr
-
-
-def test_check_suggests_moving_the_input_that_includes_a_late_macro(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            "top.sv": f"module top; {body} endmodule\n",
             "wrapper.sv": '`include "defs.svh"\n',
-            "defs.svh": "// sizes\n`define WIDTH 4\n",
+            "defs.svh": "`define INC(n) ((n) + 1)\n",
         },
         ["top.sv", "wrapper.sv"],
     )
-    assert result.exit_code == 1
-    assert "`WIDTH is defined later at" in result.stderr
-    assert "defs.svh:2" in result.stderr
-    root = tmp_path / "project"
-    assert f"place {root / 'wrapper.sv'} before {root / 'top.sv'}" in result.stderr
+    assert result.exit_code == 1, result.exception
+    stderr = capfd.readouterr().err
+    assert "top.sv:1:" in stderr and error in stderr
+    assert "defined later" not in stderr and "Design errors" not in stderr
 
 
-def test_check_suggests_a_local_edit_for_a_late_function_macro(tmp_path: Path) -> None:
+def test_slang_checks_the_sorted_file_list(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     result = _unit_check(
         tmp_path,
         {
-            "top.sv": "module top; int x = `INC(4); endmodule\n`define INC(n) ((n) + 1)\n",
-        },
-        ["top.sv"],
-    )
-    assert result.exit_code == 1
-    assert "`INC is defined later at" in result.stderr and "top.sv:2" in result.stderr
-    assert "Move the definition or its include before the use" in result.stderr
-    assert "sources.yaml" not in result.stderr
-
-
-def test_check_ignores_inactive_unselected_and_undefined_macros(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "top.sv": "`define WIDTH 8\n`undef WIDTH\nmodule top; logic [`WIDTH:0] x; endmodule\n",
-            "off.sv": "// `define WIDTH 9\n`ifdef OFF\n`define WIDTH 5\n`endif\n",
-            "unselected.svh": "`define WIDTH 4\n",
-        },
-        ["top.sv", "off.sv"],
-    )
-    assert result.exit_code == 1
-    assert "unknown macro" in result.stderr
-    assert "defined later" not in result.stderr
-
-
-def test_check_reports_first_late_definition_after_package_sort(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "a_macro.sv": "`define WIDTH 3\n`undef WIDTH\n`define WIDTH 4\n",
+            "a_macro.sv": "`define WIDTH 4\n",
             "top.sv": "module top; import words::*; endmodule\n",
             "words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
         },
         ["*.sv"],
     )
     assert result.exit_code == 1
-    assert "`WIDTH is defined later at" in result.stderr
-    assert "earlier File Set" in result.stderr
-    assert "a_macro.sv:1" in result.stderr and "a_macro.sv:3" not in result.stderr
-    assert "words.sv" in result.stderr
+    stderr = capfd.readouterr().err
+    assert "words.sv:1:" in stderr and "WIDTH" in stderr
+    assert "earlier File Set" not in stderr
