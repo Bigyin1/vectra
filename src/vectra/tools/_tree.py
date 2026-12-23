@@ -2,43 +2,44 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Iterable
 
 from rich.text import Text
 from rich.tree import Tree
 
-if TYPE_CHECKING:
-    from .._internal.packages.graph import Graph
-    from ..api.records import Record, Ref
+from .._internal.conan.types import NativeGraph, NativePackage, resolved_options
+from ..api.records import Ref
 
 
-def _package_label(graph: Graph, ref: Ref, *, style: str = "") -> Text:
-    label = Text(str(ref.without_revision()), style=style)
-    if options := graph.options(ref):
+def _package_label(package: NativePackage, *, style: str = "") -> Text:
+    label = Text(str(package.ref), style=style)
+    if options := resolved_options(package):
         values = ", ".join(f"{name}={value}" for name, value in sorted(options.items()))
         label.append(f" [{values}]", style="dim")
     return label
 
 
-def dependency_tree(graph: Graph) -> Tree:
-    """Show resolved package options and expand each subtree once."""
-    expanded: dict[Ref, bool] = {}
-    root = Tree(_package_label(graph, graph.root_ref, style="bold"), guide_style="dim")
+def dependency_tree(graph: NativeGraph) -> Tree:
+    """Render Conan's direct host edges and expand each subtree once."""
+    expanded: dict[str, bool] = {}
+    editable = {node.ref for node in graph.nodes if node.recipe == "Editable"}
+    consumer = graph.root.conanfile
+    root = Tree(_package_label(consumer, style="bold"), guide_style="dim")
 
-    def add_children(branch: Tree, dependencies: tuple[Record, ...]) -> None:
-        for record in dependencies:
-            ref = record.ref
-            label = _package_label(graph, ref)
-            if record.is_editable:
+    def add_children(branch: Tree, children: Iterable[NativePackage]) -> None:
+        for package in sorted(children, key=lambda child: Ref(str(child.ref))):
+            ref = package.ref.repr_notime()
+            label = _package_label(package)
+            if package.ref in editable:
                 label.append(" (editable)", style="dim")
             if ref in expanded:
                 if expanded[ref]:
                     label.append(" (*)", style="dim")
                 branch.add(label)
                 continue
-            children = graph.dependencies(ref)
-            expanded[ref] = bool(children)
-            add_children(branch.add(label), children)
+            direct = tuple(package.dependencies.direct_host.values())
+            expanded[ref] = bool(direct)
+            add_children(branch.add(label), direct)
 
-    add_children(root, graph.dependencies())
+    add_children(root, consumer.dependencies.direct_host.values())
     return root

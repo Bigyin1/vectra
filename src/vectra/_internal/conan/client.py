@@ -6,8 +6,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
-from ...api.errors import CatalogError, NotFound
+from conan.api.model import PkgReference, RecipeReference  # type: ignore[import-untyped]
+
+from ...api.errors import NotFound
 from .commands import ConanCommands
+from .output import conan_output
 from .types import NativeGraph, declared_requirements
 
 
@@ -36,10 +39,14 @@ class ConanClient(ConanCommands):
         return self.cache_path(reference)
 
     def cache_path(self, reference: str) -> Path:
-        result = self.run("cache", "path", reference)
-        if not isinstance(result, str):
-            raise CatalogError("Conan returned an invalid cache path")
-        return Path(result)
+        try:
+            with conan_output():
+                cache = self.api().cache
+                if ":" in reference:
+                    return Path(cache.package_path(PkgReference.loads(reference)))
+                return Path(cache.export_path(RecipeReference.loads(reference)))
+        except Exception as error:
+            raise self._command_error(("cache", "path", reference), error) from error
 
     def graph(
         self,
@@ -50,21 +57,15 @@ class ConanClient(ConanCommands):
         update: bool = False,
     ) -> NativeGraph:
         consumer = (str(path),) if path is not None else _require_args(requires)
-        result = cast(
-            Mapping[str, object],
-            self.run(
-                "graph",
-                "info",
-                "--conf:host",
-                "*:tools.build:download_source=False",
-                *consumer,
-                "--lockfile",
-                str(lockfile) if lockfile is not None else "",
-                *(("--update",) if update else ()),
-                *self.source_args,
-            ),
+        graph = self._run_graph(
+            "graph",
+            "info",
+            "--conf:host",
+            "*:tools.build:download_source=False",
+            *consumer,
+            lockfile=lockfile,
+            update=update,
         )
-        graph = cast(NativeGraph, result["graph"])
         if not update and lockfile is None and self.remote and self._floating_requirements(graph):
             # A pinned recipe can still depend on packages without a pinned revision.
             return self.graph(path, requires=requires, update=True)
@@ -80,20 +81,14 @@ class ConanClient(ConanCommands):
     def export_package(
         self, path: Path, *, lockfile: Path | None = None, output: Path | None = None
     ) -> NativeGraph:
-        result = cast(
-            Mapping[str, object],
-            self.run(
-                "export-pkg",
-                str(path),
-                *(("--output-folder", str(output)) if output is not None else ()),
-                "--test-folder=",
-                "--skip-binaries",
-                "--lockfile",
-                str(lockfile) if lockfile is not None else "",
-                *self.source_args,
-            ),
+        return self._run_graph(
+            "export-pkg",
+            str(path),
+            *(("--output-folder", str(output)) if output is not None else ()),
+            "--test-folder=",
+            "--skip-binaries",
+            lockfile=lockfile,
         )
-        return cast(NativeGraph, result["graph"])
 
     def install(
         self,
@@ -106,22 +101,26 @@ class ConanClient(ConanCommands):
     ) -> NativeGraph:
         """Resolve and install the original consumer, leaving options and caching to Conan."""
         consumer = (str(path),) if path is not None else _require_args(requires)
-        result = cast(
-            Mapping[str, object],
-            self.run(
-                "install",
-                *consumer,
-                "--lockfile",
-                str(lockfile) if lockfile is not None else "",
-                "--build=never",
-                "--conf:host",
-                f"*:tools.build:download_source={sources}",
-                "--envs-generation=false",
-                *(("--update",) if update else ()),
-                *self.source_args,
-            ),
+        return self._run_graph(
+            "install",
+            *consumer,
+            "--build=never",
+            "--conf:host",
+            f"*:tools.build:download_source={sources}",
+            "--envs-generation=false",
+            lockfile=lockfile,
+            update=update,
         )
-        return cast(NativeGraph, result["graph"])
+
+    def _run_graph(self, *args: str, lockfile: Path | None, update: bool = False) -> NativeGraph:
+        result = self.run(
+            *args,
+            "--lockfile",
+            str(lockfile.expanduser().absolute()) if lockfile is not None else "",
+            *(("--update",) if update else ()),
+            *self.source_args,
+        )
+        return cast(Mapping[str, NativeGraph], result)["graph"]
 
     def upload(self, reference: str) -> None:
         self.run("upload", reference, "--remote", self.require_remote(), "--confirm")

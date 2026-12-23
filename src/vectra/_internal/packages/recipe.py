@@ -10,7 +10,7 @@ import yaml  # type: ignore[import-untyped]
 
 from ...api.errors import CatalogError, InvalidPackage
 from ...api.records import ComponentKind, Record, Ref
-from ..conan.types import NativePackage
+from ..conan.types import NativeNode, NativePackage
 from .references import from_conan_reference
 from .repository import Repository
 
@@ -53,6 +53,31 @@ class StoredRecipe:
             yaml.YAMLError,
         ) as exc:
             raise InvalidPackage(f"Invalid catalog recipe for {expected}: {exc}") from exc
+
+    @classmethod
+    def from_node(cls, node: NativeNode) -> StoredRecipe:
+        """Reuse the recipe metadata Conan has already read."""
+        from ...api.recipes import PackageRecipe
+
+        package = node.conanfile
+        if node.ref is None or package.recipe_folder is None:
+            raise InvalidPackage(f"Missing Conan recipe information for {node.ref}")
+        data = package.conan_data or {}
+        editable = node.recipe == "Editable"
+        if editable and isinstance(package, PackageRecipe) and package.output_schema:
+            outputs = package._publication_input()
+            package._collect_outputs(outputs)
+            data = {
+                **data,
+                "vectra": outputs._metadata(),
+                "files": {key: str(path) for key, path in outputs.files.items()},
+            }
+        return cls(
+            Path(package.recipe_folder),
+            reference=node.ref.repr_notime(),
+            conan_data=data,
+            is_editable=editable,
+        )
 
     @property
     def has_source(self) -> bool:

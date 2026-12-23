@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 from ...api.errors import Conflict, InvalidPackage, NotFound
 from ...api.records import Record, Ref
 from ..conan import registry, workspace
-from ..conan.graph import ResolvedConanGraph
-from .graph import Graph
+from ..conan.graph import host_nodes, validate_graph
+from .graph import Dependency
 from .recipe import StoredRecipe
 
 if TYPE_CHECKING:
@@ -45,15 +45,20 @@ class StoredPackage:
         return StoredRecipe(self._client.download_recipe(reference), reference=reference)
 
     def get(self, *, with_sources: bool = False) -> Record:
-        if workspace.editable(self._client, str(self.ref)) is not None:
-            return Graph(self._catalog, self.ref).record
+        if workspace.is_editable(self._client, self.ref._logical):
+            graph = self._client.graph(requires=(str(self.ref),))
+            validate_graph(graph)
+            (node,) = host_nodes(graph, direct=True)
+            return Dependency.load(self._catalog, node, installed=False).record
         recipe = self.recipe()
         fetch_source = with_sources and recipe.has_source
         if not recipe.record._packaged_names and not fetch_source:
             return recipe.record._with_contents()
-        installed = ResolvedConanGraph(
-            self._client.install(requires=(recipe.reference,), sources=fetch_source)
-        )
-        if recipe.reference in installed.editable_references:
+        graph = self._client.install(requires=(recipe.reference,), sources=fetch_source)
+        validate_graph(graph)
+        (node,) = host_nodes(graph, direct=True)
+        if node.recipe == "Editable":
             raise Conflict("Workspace changed; resolve the project again")
-        return recipe.installed(installed.package(recipe.record.ref), with_sources=fetch_source)
+        if node.conanfile.ref.repr_notime() != recipe.reference:
+            raise InvalidPackage(f"Conan selected a different revision for {recipe.reference}")
+        return recipe.installed(node.conanfile, with_sources=fetch_source)

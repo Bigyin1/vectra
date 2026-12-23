@@ -7,16 +7,21 @@ from typing import cast
 from conan.api.subapi.lockfile import LockfileAPI  # type: ignore[import-untyped]
 
 from vectra._internal.conan import registry
-from vectra._internal.conan.graph import ResolvedConanGraph
+from vectra._internal.conan.graph import host_nodes, validate_graph
 from vectra._internal.conan.output import conan_output
 from vectra._internal.conan.types import NativeGraph
-from vectra._internal.packages.graph import _graph_recipes
 from vectra._internal.packages.recipe import StoredRecipe
 from vectra._internal.publication.inputs import PackageInput, Publication, _prepare, publishing
 from vectra._internal.publication.release import publish as publish_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Record, Ref
+
+
+def _validate_inputs(graph: NativeGraph) -> None:
+    validate_graph(graph)
+    for node in host_nodes(graph):
+        StoredRecipe.from_node(node)
 
 
 def save_lockfile(graph: NativeGraph, output: Path) -> None:
@@ -66,7 +71,7 @@ def publish(  # noqa: PLR0913 - explicit test fixture inputs
                 graph = catalog._client.graph(
                     recipe_file, update=catalog._client.remote is not None
                 )
-                _graph_recipes(ResolvedConanGraph(graph))
+                _validate_inputs(graph)
                 lockfile = output / "conan.lock"
                 save_lockfile(graph, lockfile)
         if not seed:

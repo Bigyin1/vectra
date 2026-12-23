@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import ExitStack
-from functools import cache
 from itertools import pairwise
 from pathlib import Path
 from typing import cast
@@ -130,13 +128,9 @@ class ConanCommands:
         return cast(NativeAPI, conan)
 
     def _execute(self, arguments: tuple[str, ...], *, workspace: Path | None = None) -> object:
-        with conan_output() as verbosity, ExitStack() as cleanup:
+        with conan_output() as verbosity:
             conan = self.api(workspace)
-            if arguments[:2] == ("graph", "info") and conan.workspace._folder is not None:
-                # Conan reads the same workspace to load the consumer and then its dependencies.
-                packages = conan.workspace.packages
-                cleanup.callback(setattr, conan.workspace, "packages", packages)
-                conan.workspace.packages = cache(packages)
+            graph_info = arguments[:2] == ("graph", "info")
             if arguments[:2] == ("lock", "create"):
                 check_lock_editables(conan)
             _log_default_profiles(conan.profiles, arguments)
@@ -150,10 +144,12 @@ class ConanCommands:
                     "-cc",
                     self._core_config[1],
                 ],
-                raise_on_errors=False,
+                raise_on_errors=not graph_info,
             )
-        if isinstance(result, Mapping):
-            _check_command_result(result)
+        # graph info stringifies errors. Recover the native conflict / cycle exception.
+        if graph_info:
+            graph = cast(Mapping[str, NativeGraph], result)["graph"]
+            graph.report_graph_error()
         return result
 
     def inspect_recipe(self, path: Path) -> NativePackage:
@@ -204,16 +200,6 @@ def _command_detail(arguments: tuple[str, ...], message: str) -> str:
             if refs and not any(ref in message for ref in refs):
                 return f"{message}\nRequested packages: {', '.join(refs)}"
     return message
-
-
-def _check_command_result(result: Mapping[str, object]) -> None:
-    if "graph" in result:
-        cast(NativeGraph, result["graph"]).report_graph_error()
-    error = result.get("conan_error")
-    if isinstance(error, Exception):
-        raise error
-    if error:
-        raise ConanException(str(error))
 
 
 def _log_default_profiles(profiles: NativeProfiles, arguments: tuple[str, ...]) -> None:

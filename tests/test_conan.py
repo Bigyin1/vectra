@@ -55,7 +55,7 @@ def test_publish_uses_one_export_pkg_without_graph_or_export_commands(
     )
     assert published.ref.without_revision() == record().ref
     assert sum(arguments[0] == "export-pkg" for arguments in operations) == 1
-    assert not any(arguments[0] == "export" for arguments in operations)
+    assert not any(arguments[0] in {"export", "cache"} for arguments in operations)
     assert not any(arguments[:2] == ("graph", "info") for arguments in operations)
 
 

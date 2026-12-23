@@ -452,6 +452,7 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
         "    └── demo-ip.shared.release/v1 [layout=compact, tracks=9] (*)",
     ]
     assert trace.installs == trace.package_downloads == trace.source_clones == 0
+    assert trace.recipe_reads == 0
 
 
 def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:

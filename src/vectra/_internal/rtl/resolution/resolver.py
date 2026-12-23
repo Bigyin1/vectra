@@ -42,11 +42,17 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
 ) -> SourceList:
     """Resolve the target and collect its inputs in declaration order."""
     started = perf_counter()
-    graph = (
-        Graph(catalog, project, lockfile=lockfile, install=True)
-        if isinstance(project, Ref)
-        else project._resolve(catalog, install=True)
-    )
+    if isinstance(project, Ref):
+        native = catalog._client.install(
+            requires=(str(project),),
+            lockfile=lockfile,
+            update=project.revision is None
+            and lockfile is None
+            and catalog._client.remote is not None,
+        )
+        graph = Graph(catalog, native)
+    else:
+        graph = Graph(catalog, project._resolve(catalog, install=True), local=project._package_ref)
     ref, root = _source_root(graph, project, input_name, target)
     if top is not None:
         root = replace(root, fixed_top=top)

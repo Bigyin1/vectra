@@ -6,23 +6,21 @@ Conan itself currently ships without typing metadata.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 if TYPE_CHECKING:
-    from conan.api.model import ListPattern  # type: ignore[import-untyped]
+    from conan.api.model import ListPattern, PkgReference, RecipeReference  # type: ignore[import-untyped]
 
 
 class NativeReference(Protocol):
-    @property
-    def name(self) -> str: ...
+    name: str
 
     def repr_notime(self) -> str: ...
 
 
 class NativeBinaryReference(Protocol):
-    @property
-    def package_id(self) -> str: ...
+    package_id: str
 
     def repr_notime(self) -> str: ...
 
@@ -36,86 +34,43 @@ class NativeOptions(NativeConfiguration, Protocol):
 
 
 class NativeDependencies(Protocol):
-    @property
-    def host(self) -> NativeDependencies: ...
-
-    @property
-    def direct_host(self) -> NativeDependencies: ...
-
-    @property
-    def build(self) -> NativeDependencies: ...
-
-    @property
-    def topological_sort(self) -> NativeDependencies: ...
+    host: NativeDependencies
+    direct_host: NativeDependencies
+    build: NativeDependencies
+    topological_sort: NativeDependencies
 
     def values(self) -> Iterable[NativePackage]: ...
 
-    def __getitem__(self, name: str) -> NativePackage: ...
-
 
 class NativeFolders(Protocol):
-    @property
-    def source(self) -> str | None: ...
-
-    @property
-    def source_folder(self) -> str | None: ...
+    source: str | None
+    source_folder: str | None
 
 
 class NativePackage(Protocol):
-    @property
-    def conan_data(self) -> Mapping[str, object] | None: ...
-
-    @property
-    def ref(self) -> NativeReference: ...
-
-    @property
-    def pref(self) -> NativeBinaryReference: ...
-
-    @property
-    def recipe_folder(self) -> str | None: ...
-
-    @property
-    def package_folder(self) -> str | None: ...
-
-    @property
-    def folders(self) -> NativeFolders: ...
-
-    @property
-    def dependencies(self) -> NativeDependencies: ...
-
-    @property
-    def context(self) -> str: ...
-
-    @property
-    def settings(self) -> NativeConfiguration: ...
-
-    @property
-    def options(self) -> NativeOptions: ...
+    conan_data: Mapping[str, object] | None
+    ref: NativeReference
+    pref: NativeBinaryReference
+    recipe_folder: str | None
+    package_folder: str | None
+    folders: NativeFolders
+    dependencies: NativeDependencies
+    context: str
+    settings: NativeConfiguration
+    options: NativeOptions
 
 
 class NativeNode(Protocol):
-    @property
-    def pref(self) -> NativeBinaryReference: ...
-
-    @property
-    def recipe(self) -> str: ...
-
-    @property
-    def ref(self) -> NativeReference | None: ...
-
-    @property
-    def conanfile(self) -> NativePackage: ...
+    pref: NativeBinaryReference
+    recipe: str
+    ref: NativeReference | None
+    conanfile: NativePackage
 
 
 class NativeGraph(Protocol):
-    @property
-    def root(self) -> NativeNode: ...
-
-    @property
-    def nodes(self) -> Sequence[NativeNode]: ...
-
-    @property
-    def options_conflicts(self) -> Mapping[str, Mapping[str, object]]: ...
+    root: NativeNode
+    nodes: Sequence[NativeNode]
+    options_conflicts: Mapping[str, Mapping[str, object]]
 
     def report_graph_error(self) -> None: ...
 
@@ -134,13 +89,10 @@ class _Remotes(Protocol):
 
 class WorkspaceEntry(TypedDict):
     path: str
-    conanfile: NativePackage
 
 
 class _Workspace(Protocol):
-    _folder: str | None
-    _ws: object
-    packages: Callable[[], dict[NativeReference, WorkspaceEntry] | None]
+    def packages(self) -> dict[NativeReference, WorkspaceEntry] | None: ...
 
     def enable(self, value: bool) -> None: ...
 
@@ -169,7 +121,14 @@ class NativeProfiles(Protocol):
     def get_default_build(self) -> str: ...
 
 
+class _Cache(Protocol):
+    def export_path(self, ref: RecipeReference) -> str: ...
+
+    def package_path(self, pref: PkgReference) -> str: ...
+
+
 class NativeAPI(Protocol):
+    cache: _Cache
     command: _Commands
     remotes: _Remotes
     workspace: _Workspace
@@ -178,8 +137,7 @@ class NativeAPI(Protocol):
     list: _List
     profiles: NativeProfiles
 
-    @property
-    def home_folder(self) -> str: ...
+    home_folder: str
 
 
 def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:

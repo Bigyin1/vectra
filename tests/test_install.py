@@ -64,7 +64,10 @@ def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> 
     soc = _publish_demo(env)
     client = env.new_catalog()
     with patch("pyslang.driver.Driver", side_effect=AssertionError("unexpected analysis")):
-        assert not _cli(client, soc / "rtl", "install")
+        with trace_operations() as trace:
+            assert not _cli(client, soc / "rtl", "install")
+        assert [cmd[0] for cmd in trace.commands] == ["install"]
+        assert trace.recipe_reads == 0
         assert not (soc / "rtl/.vectra").exists()
         manifest = Path(_cli(client, soc / "backend/synth", "install"))
         groups = yaml.safe_load(manifest.read_text())["inputs"]

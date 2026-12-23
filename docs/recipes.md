@@ -9,12 +9,15 @@ directories can share a Git repository.
 Both `vectra install` and `vectra sources` run Conan install once for the
 consumer, with its options, workspace and lockfile. Conan can download
 transitive packages and Git checkouts on the first run. Subsequent runs reuse
-the Conan cache. The manifest lists only direct inputs. RTL filters such as
+the Conan cache. For RTL, `vectra install` stops after Conan installs the
+dependencies. For other recipes, Vectra reads artifact metadata only for
+direct inputs and writes `inputs.yaml`. RTL filters such as
 `--exclude-macros` affect the file list after installation.
 
 Use `vectra sources --input demo.cpu` to select a direct RTL dependency
 within the same resolution. This preserves options set by the consumer.
-`vectra tree` and `vectra publish` resolve dependencies without installing them.
+`vectra tree` and `vectra publish` use the Conan graph directly, without
+installing dependency binaries or opening their artifact manifests.
 
 ## RTL checkout
 

@@ -205,6 +205,7 @@ class Scan(PackageRecipe):
     assert [item["ref"] for item in groups["packages"]] == [str(scripts.ref)]
     assert [cmd[0] for cmd in trace.commands] == ["install"]
     assert trace.package_downloads == 3
+    assert trace.recipe_reads == 2
 
 
 @pytest.mark.conan_remote

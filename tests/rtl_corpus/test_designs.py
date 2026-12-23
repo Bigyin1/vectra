@@ -328,7 +328,8 @@ def test_cheshire_rtl_corpus(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     reader, recipe = _prepare_cheshire(rtl_corpus, conan_server, tmp_path)
-    assert len(recipe._resolve(reader).records) == 24
+    graph = recipe._resolve(reader)
+    assert len(tuple(graph.root.conanfile.dependencies.host.values())) == 24
 
     # Slang rejects a forward reference in dmi_jtag. The target tool accepts it.
     inputs = source_list(reader, recipe, target="synth")

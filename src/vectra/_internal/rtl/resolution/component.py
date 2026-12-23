@@ -66,7 +66,7 @@ def declared_sources(
         root, manifest, models = _packaged_sources(record.ref, record.files)
         config_path = record.files.get(CONFIG_FILENAME)
     else:
-        root = graph.recipe_source_directory(record)
+        root = graph.dependency(record.ref).recipe_source_directory()
         manifest, models = SourcesManifest.load(root), ()
         config_path = root / CONFIG_FILENAME
     return ComponentSources(
