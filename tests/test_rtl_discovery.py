@@ -6,11 +6,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from vectra_rtl._internal.sources.fileset import FileSet, resolve_fileset, unselected_inputs
-from vectra_rtl._internal.sources.paths import SourcePaths
 
 from tests.fixture_git import git_repository, write_files
-from vectra.api.errors import InvalidPackage
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.rtl.sources.fileset import FileSet, resolve_fileset
+from vectra._internal.rtl.sources.paths import SourcePaths
 
 
 def test_exclusions_run_before_hdl_symlink_validation(tmp_path: Path) -> None:
@@ -56,7 +56,7 @@ def test_explicit_ignored_file_only_yields_to_manifest_exclusions(tmp_path: Path
     root = git_repository(tmp_path / "checkout", {".gitignore": "generated/\n"})
     path = write_files(root, {"generated/top.sv": ""})["generated/top.sv"]
     paths = SourcePaths(root, {})
-    with patch("vectra_rtl._internal.sources.gitignore.run") as git:
+    with patch("vectra._internal.rtl.sources.gitignore.run") as git:
         sources = resolve_fileset(paths, FileSet(add=["generated/top.sv"]), ())
         assert sources.files == (path,)
         excluded = resolve_fileset(
@@ -99,18 +99,15 @@ def test_overlapping_globs_resolve_each_candidate_once(tmp_path: Path) -> None:
     assert resolve.call_count == len(files)
 
 
-def test_skipped_model_guard_reuses_selected_glob(tmp_path: Path) -> None:
-    from vectra_rtl._internal.sources.manifest import SourcesManifest
+def test_blackbox_reuses_selected_glob(tmp_path: Path) -> None:
 
     write_files(tmp_path, {"models/a.v": "", "models/b.v": ""})
     models = FileSet(blackbox=True, add=["models/*.v"], exclude=["models/b.v"])
-    manifest = SourcesManifest(filesets={"models": models})
     paths = SourcePaths(tmp_path, {})
     with patch.object(Path, "glob", autospec=True, side_effect=Path.glob) as glob:
         selected = resolve_fileset(paths, models, ())
-        guarded = tuple(manifest.skipped_omission_roots(paths, ("models",)))
+        assert resolve_fileset(paths, models, ()) == selected
     assert selected.files == (tmp_path / "models/a.v",)
-    assert guarded == (tmp_path / "models/a.v", tmp_path / "models/b.v")
     assert glob.call_count == 1
 
 
@@ -127,11 +124,9 @@ def test_exclude_never_expands_a_glob_on_disk(tmp_path: Path) -> None:
     )
     with patch.object(Path, "glob", side_effect=AssertionError("unexpected glob scan")):
         selected = resolve_fileset(paths, fileset, ())
-        omitted = unselected_inputs(paths, fileset, ())
     assert selected.files == (root / "rtl/top.sv",)
     assert selected.vlibs == (shared / "fast/ram.v",)
     assert selected.excluded_files == (root / "rtl/debug.sv", shared / "slow/ram.v")
-    assert omitted == (*selected.files, *selected.vlibs)
 
 
 def test_exclude_patterns_are_anchored_and_match_directory_components(tmp_path: Path) -> None:
@@ -142,14 +137,12 @@ def test_exclude_patterns_are_anchored_and_match_directory_components(tmp_path: 
     selected = resolve_fileset(paths, fileset, ())
     assert selected.files == (tmp_path / "rtl/nested/a.sv",)
     assert set(selected.excluded_files) == {tmp_path / f for f in files} - set(selected.files)
-    assert unselected_inputs(paths, fileset, ()) == selected.files
 
 
-def test_unselected_exclude_can_reference_an_unavailable_installation(tmp_path: Path) -> None:
+def test_selected_exclude_rejects_an_unavailable_installation(tmp_path: Path) -> None:
     write_files(tmp_path, {"a.sv": "", "b.sv": ""})
     paths = SourcePaths(tmp_path, {})
     fileset = FileSet(add=["."], exclude=["${VECTRA_TEST_UNSET}/**/*.sv", "**/a.sv"])
-    assert unselected_inputs(paths, fileset, ()) == (tmp_path / "b.sv",)
     with pytest.raises(InvalidPackage, match="VECTRA_TEST_UNSET"):
         resolve_fileset(paths, fileset, ())
 

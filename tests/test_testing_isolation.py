@@ -7,7 +7,7 @@ import pytest
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
 from tests.sandbox import Sandbox
-from vectra.api.catalog import Catalog
+from vectra._internal.packages.catalog import Catalog
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 

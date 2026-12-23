@@ -2,39 +2,35 @@
 
 import json
 import logging
-import re
 from enum import Enum
 from pathlib import Path
 from shlex import join
-from typing import Annotated, cast
 
 import pytest
 import typer
 import yaml  # type: ignore[import-untyped]
 from conan.api.output import LEVEL_WARNING, ConanOutput  # type: ignore[import-untyped]
 from typer.testing import CliRunner, Result
-from vectra_rtl import BuildContext
-from vectra_rtl.cli import ConfigOption, RtlTarget, RtlTop, add_slang_command, rtl_top_argument
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_commit, write_files
 from tests.fixture_publication import export_recipe, publish
-from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
+from tests.helpers import local_record, locked_recipe, release, rtl_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
-from tests.rtl_helpers import set_options
-from vectra import get_logger, timed
-from vectra._internal.conan.lockfile import create_lockfile
-from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError
-from vectra.api.records import Record, Ref
-from vectra.api.workspace import Workspace
+from vectra._internal.errors import CatalogError, InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Record, Ref
+from vectra._internal.packages.workspace import Workspace
+from vectra._internal.rtl.sources.manifest import SourcesManifest
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
     LogFileOption,
     LogLevelOption,
     RecipeOption,
+    RtlTarget,
+    RtlTop,
     add_lock_command,
+    add_slang_command,
     add_tree_command,
     create_workspace_app,
 )
@@ -43,10 +39,9 @@ runner = CliRunner()
 
 
 @pytest.mark.parametrize("level", ["quiet", "warning", "status", "debug"])
-def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
+def test_cli_applies_log_settings_to_child_loggers(tmp_path: Path, level: str) -> None:
     app = typer.Typer()
-    flow_logger = get_logger("sample_flow")
-    assert flow_logger is not get_logger("another_flow")
+    flow_logger = logging.getLogger("vectra.sample_flow")
     log = tmp_path / "vectra.log"
 
     @app.callback()
@@ -55,70 +50,36 @@ def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
 
     @app.command()
     def synth() -> None:
-        with timed("Running synthesis"):
-            flow_logger.debug("Selected synthesis inputs")
-            typer.echo("netlist.v")
+        flow_logger.info("Running synthesis")
+        flow_logger.debug("Selected synthesis inputs")
+        typer.echo("netlist.v")
 
     result = runner.invoke(app, ["--log-file", str(log), "--log-level", level, "synth"])
     assert result.exit_code == 0, (result.output, result.exception)
     assert result.stdout == "netlist.v\n"
     if level in {"status", "debug"}:
-        assert result.stderr.startswith("vectra: Running synthesis...\n")
-        assert re.search(r"vectra: Running synthesis completed in \d+\.\d ms\n$", result.stderr)
+        assert result.stderr.startswith("vectra: Running synthesis\n")
     else:
         assert result.stderr == ""
     assert ("vectra: Selected synthesis inputs" in result.stderr) is (level == "debug")
     assert log.read_text(encoding="utf-8") == result.stderr
 
 
-def test_flow_timer_reports_stopped_stage_and_preserves_error(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    logger = get_logger("simulator")
-    error = RuntimeError("simulator failed")
-    with (
-        caplog.at_level(logging.INFO, logger=logger.name),
-        pytest.raises(RuntimeError) as raised,
-        timed("Running Xcelium", logger=logger),
-    ):
-        raise error
-
-    assert raised.value is error
-    assert [record.name for record in caplog.records] == [logger.name, logger.name]
-    assert caplog.messages[0] == "Running Xcelium..."
-    assert re.fullmatch(r"Running Xcelium stopped in \d+\.\d ms", caplog.messages[1])
-
-
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("diagnostics: {max_errors: 0}\n", "max_errors"),
-        ("diagnostics: {max_items: false}\n", "max_items"),
-        ("my_flow: {}\nmy_flow: {}\n", "duplicate key"),
+        ("single_unit: {sort_packages: true}\n", "single_unit"),
+        ("sort_packages: packages\n", "sort_packages"),
+        ("log_level: debug\n", "log_level"),
+        ("auto_incdirs: true\nauto_incdirs: false\n", "duplicate key"),
     ],
 )
-def test_flow_reports_invalid_vectra_configuration(
-    tmp_path: Path, contents: str, message: str
-) -> None:
-    # Rich can wrap a long temporary path in the middle of the filename.
-    app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
-
-    @app.callback()
-    def configure(_config: ConfigOption = None) -> None:
-        pass
-
-    @app.command()
-    def lint() -> None:
-        pytest.fail("The command ran with an invalid configuration")
-
-    config = tmp_path / "settings.yaml"
-    config.write_text(contents, encoding="utf-8")
-
-    result = runner.invoke(app, ["--config", str(config), "lint"])
-
-    assert result.exit_code == 2, result.output
-    assert str(config) in result.stderr
-    assert message in result.stderr
+def test_invalid_manifest_settings(tmp_path: Path, contents: str, message: str) -> None:
+    manifest = tmp_path / "sources.yaml"
+    manifest.write_text(contents)
+    with pytest.raises(InvalidPackage, match=message) as error:
+        SourcesManifest.load(tmp_path)
+    assert str(manifest) in str(error.value)
 
 
 def unavailable_catalog() -> Catalog:
@@ -185,78 +146,31 @@ def _complete(app: typer.Typer, arguments: tuple[str, ...]) -> list[str]:
     return completed.stdout.split()
 
 
+def test_slang_completes_packaged_targets_and_tops_without_a_catalog(tmp_path: Path) -> None:
+    app = typer.Typer(callback=lambda: None)
+    add_slang_command(app, catalog_factory=lambda _: unavailable_catalog())
+    recipe = tmp_path / "conanfile.py"
+    recipe.touch()
+    manifest = tmp_path / "rtl/sources.yaml"
+    manifest.parent.mkdir()
+    manifest.write_text("targets: {smoke: {tops: [demo_top]}}\n")
+    args = ("slang", "--recipe", str(recipe))
+    assert _complete(app, (*args, "-t", "smo")) == ["smoke"]
+    assert _complete(app, (*args, "-t", "smoke", "demo")) == ["demo_top"]
+    assert not _complete(app, (*args, "-t", "unknown", "demo"))
+    manifest.write_text("targets: [")
+    assert not _complete(app, (*args, "demo"))
+
+
 class _SimulationModel(str, Enum):
     BEHAVIORAL = "behavioral"
     GATE = "gate"
 
 
-@pytest.mark.parametrize(
-    ("default_model", "default_top"),
-    [(None, "tb_default"), (_SimulationModel.BEHAVIORAL, "tb_behavioral")],
-)
-def test_flow_resolves_and_completes_tops_with_its_own_context(
-    tmp_path: Path, default_model: _SimulationModel | None, default_top: str
-) -> None:
-    project = tmp_path / "project"
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    recipe = write_rtl_recipe(project, Ref("ip.top/1.0"))
-    write_files(
-        project,
-        {
-            "sources.yaml": """\
-filesets:
-  suites:
-    select:
-      - context: simulation_model
-        cases:
-          default: {add: [tb_default.sv]}
-          behavioral: {add: [tb_behavioral.sv]}
-          gate: {add: [tb_gate.sv]}
-targets:
-  custom: {filesets: [suites], tops: {from: [suites]}}
-""",
-            "tb_behavioral.sv": "module tb_behavioral; endmodule\n",
-            "tb_default.sv": "module tb_default; endmodule\n",
-            "tb_gate.sv": "module tb_gate; endmodule\n",
-        },
-    )
-    locked_recipe(catalog, recipe)
-    app = typer.Typer()
-
-    @app.callback()
-    def flow(
-        model: Annotated[_SimulationModel | None, typer.Option("--model")] = default_model,
-    ) -> None:
-        pass
-
-    def build_context(ctx: typer.Context) -> BuildContext:
-        assert ctx.parent is not None
-        model = cast(str | None, ctx.parent.params["model"])
-        if model is None:
-            return BuildContext()
-        return BuildContext(simulation_model=_SimulationModel(model))
-
-    @app.command()
-    def run(
-        top: Annotated[str | None, rtl_top_argument(build_context)] = None,
-        *,
-        definition: RecipeOption = Path("conanfile.py"),
-        mode: RtlTarget = "custom",
-    ) -> None:
-        typer.echo(f"{definition}: {mode}, {top}")
-
-    add_slang_command(app, catalog_factory=lambda _: catalog, context_factory=build_context)
-    args = ("--recipe", str(recipe), "--target", "custom")
-    check = ("--model", "gate", "slang", "-o", str(tmp_path / "slang.yaml"), *args)
-    assert _complete(app, (*check, "tb_")) == ["tb_gate"]
-    assert runner.invoke(app, (*check, "tb_gate")).exit_code == 0
-    assert _complete(app, ("--model", "")) == ["behavioral", "gate"]
-    assert _complete(app, ("run", *args, "tb_")) == [default_top]
-    assert _complete(app, ("--model", "gate", "run", *args, "tb_")) == ["tb_gate"]
-
-
 @pytest.mark.parametrize("enabled", [True, False])
-def test_rtl_commands_agree_on_top_selection(tmp_path: Path, enabled: bool) -> None:
+def test_rtl_commands_agree_on_top_selection(
+    tmp_path: Path, enabled: bool, capfd: pytest.CaptureFixture[str]
+) -> None:
     project = tmp_path / "project"
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = write_rtl_recipe(project, Ref("ip.top/1.0"))
@@ -269,7 +183,7 @@ filesets:
   testbench: {add: [tb_wrong.sv]}
 targets:
   default: {filesets: [rtl]}
-  sim: {filesets: [testbench], tops: {from: [testbench]}}
+  sim: {filesets: [testbench]}
   broken: {filesets: [rtl], tops: [top, typo]}
   enabled: {filesets: [rtl], defines: [FEATURE], tops: [gated]}
 """,
@@ -282,19 +196,18 @@ targets:
         },
     )
     locked_recipe(catalog, recipe)
-    set_options(project, sort_packages=enabled)
+    manifest = project / "sources.yaml"
+    manifest.write_text(f"sort_packages: {enabled}\n" + manifest.read_text())
     app = typer.Typer()
 
     @app.callback()
-    def configure(settings: ConfigOption = None) -> None:
+    def configure() -> None:
         pass
 
     add_slang_command(app, catalog_factory=lambda _: catalog)
 
     def invoke(command: str, *args: str) -> Result:
-        return runner.invoke(
-            app, [command, "--recipe", str(recipe), "-o", str(tmp_path / "slang.yaml"), *args]
-        )
+        return runner.invoke(app, [command, "--recipe", str(recipe), *args])
 
     no_top = invoke("slang")
     assert no_top.exit_code == 1
@@ -306,12 +219,13 @@ targets:
         (["gated"], "gated"),
         (["model"], "model"),
         (["-t", "broken"], "typo"),
-        (["-t", "sim"], "tb_wrong"),
+        (["-t", "sim", "tb_wrong"], "tb_wrong"),
     ]:
         result = invoke("slang", *args)
         assert result.exit_code == 1 and not result.stdout
-        assert f"No RTL declarations for '{name}'" in result.stderr
-        assert "bad default width" not in result.stderr
+        diagnostics = capfd.readouterr().err
+        assert name in diagnostics
+        assert "bad default width" not in diagnostics
         assert "Design errors" not in result.stderr
     for args in (
         ["top"],
@@ -329,7 +243,7 @@ targets:
     ids=("declared-order", "macro-after-use", "explicit-exclude"),
 )
 def test_flow_can_register_a_standalone_single_unit_check(
-    tmp_path: Path, *, valid: bool, excluded: bool
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], *, valid: bool, excluded: bool
 ) -> None:
     project = tmp_path / "project"
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -370,23 +284,14 @@ def test_flow_can_register_a_standalone_single_unit_check(
             str(recipe),
             "-t",
             "default",
-            "-o",
-            str(tmp_path / "slang.yaml"),
         ],
     )
-    if valid and not excluded:
-        assert result.exit_code == 0, (result.stderr, result.exception)
-        assert result.stdout.strip() == "Single-unit compilation passed"
-    else:
-        assert result.exit_code == 1, (result.stderr, result.exception)
-        diagnostic = "unknown module 'intentionally_omitted'" if excluded else "WIDTH"
-        assert diagnostic in result.stderr
-        assert "Single-unit compilation failed" in result.stderr
-        if not valid:
-            assert "`WIDTH is defined later at" in result.stderr
-            assert "macros.sv:1" in result.stderr
-            assert f"place {project / 'macros.sv'} before {project / 'top.sv'}" in result.stderr
-        assert result.stdout == ""
+    assert result.exit_code == 1
+    diagnostics = capfd.readouterr().err
+    assert "unknown module 'intentionally_omitted'" in diagnostics
+    assert ("unknown macro" in diagnostics) is (not valid)
+    assert "defined later" not in diagnostics
+    assert not (project / ".vectra/reports").exists()
 
 
 def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> None:
@@ -418,9 +323,7 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     assert runner.invoke(app, ["slang", "--recipe", str(tmp_path / "missing.py")]).exit_code == 2
     recipe = tmp_path / "conanfile.py"
     recipe.touch()
-    report = runner.invoke(
-        app, ["slang", "--recipe", str(recipe), "-o", str(tmp_path / "slang.yaml")]
-    )
+    report = runner.invoke(app, ["slang", "--recipe", str(recipe)])
     assert report.exit_code == 1
     assert "Unavailable test catalog" in report.stderr
     assert report.stdout == ""
@@ -467,23 +370,18 @@ class Library(ConanFile):
 def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
     catalog: Catalog, tmp_path: Path
 ) -> None:
-    leaf = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("demo-ip.leaf/v1")))
+    leaf = publish(catalog, FIXTURE_RECIPE, local_record(release("leaf")))
     shared_path = write_rtl_recipe(
         tmp_path / "shared",
-        Ref("demo-ip.shared/v1"),
+        release("shared").ref.without_revision(),
         f"    requires = ({str(leaf.ref)!r},)\n"
         "    track_sources = False\n"
         '    options = {"tracks": [7, 9], "layout": ["compact", "wide"]}\n'
         '    default_options = {"tracks": 7, "layout": "compact"}\n',
     )
-    shared = catalog.prepare(locked_recipe(catalog, shared_path)).publish()
+    shared = catalog.publish(locked_recipe(catalog, shared_path))
     left, right = (
-        publish(
-            catalog,
-            FIXTURE_RECIPE,
-            PackageInput(Ref(f"demo-ip.{side}/v1")),
-            dependencies=(shared.ref,),
-        )
+        publish(catalog, FIXTURE_RECIPE, local_record(release(side)), dependencies=(shared.ref,))
         for side in ("left", "right")
     )
     requires = tuple(str(record.ref.without_revision()) for record in (right, left))
@@ -492,7 +390,7 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
         Ref("demo.root/1.0"),
         f"    requires = {requires!r}\n"
         '    options = {"trace": [True, False]}\n'
-        '    default_options = {"trace": False, "demo-ip.shared/*:tracks": 9}\n',
+        '    default_options = {"trace": False, "demo-ip.shared.release/*:tracks": 9}\n',
     )
     locked_recipe(catalog, path)
     app = typer.Typer(callback=lambda: None)
@@ -504,13 +402,14 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
     assert result.exit_code == 0, (result.output, result.exception)
     assert result.stdout.splitlines() == [
         "demo.root/1.0 [trace=False]",
-        "├── demo-ip.left/v1",
-        "│   └── demo-ip.shared/v1 [layout=compact, tracks=9]",
-        "│       └── demo-ip.leaf/v1",
-        "└── demo-ip.right/v1",
-        "    └── demo-ip.shared/v1 [layout=compact, tracks=9] (*)",
+        "├── demo-ip.left.release/v1 [runtime]",
+        "│   └── demo-ip.shared.release/v1 [layout=compact, tracks=9] [runtime]",
+        "│       └── demo-ip.leaf.release/v1 [runtime]",
+        "└── demo-ip.right.release/v1 [runtime]",
+        "    └── demo-ip.shared.release/v1 [layout=compact, tracks=9] [runtime] (*)",
     ]
     assert trace.installs == trace.package_downloads == trace.source_clones == 0
+    assert trace.recipe_reads == 0
 
 
 def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:
@@ -546,7 +445,7 @@ def test_dotted_editable_names_are_quiet_during_workspace_reads(
     assert "Name containing special chars" not in result.stderr
 
     capsys.readouterr()
-    assert catalog.get(ref, with_sources=True).is_editable
+    assert catalog.get_with_sources(ref).is_editable
     assert "Name containing special chars" not in capsys.readouterr().err
     assert ConanOutput.get_output_level() == LEVEL_WARNING
 
@@ -571,8 +470,8 @@ def test_cli_workspace_lifecycle_preserves_working_copy(
 ) -> None:
     assert git_origin.is_dir()
     path = checkout / "conanfile.py"
-    git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu/1.0"))}, push=True)
-    record = catalog.prepare(locked_recipe(catalog, path, commit=True)).publish()
+    git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl/1.0"))}, push=True)
+    record = catalog.publish(locked_recipe(catalog, path, commit=True))
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=lambda: catalog), name="workspace")
     project = tmp_path / "project with spaces"
@@ -603,23 +502,11 @@ def test_cli_workspace_lifecycle_preserves_working_copy(
 
 
 def _publish_nested_recipes(catalog: Catalog, checkout: Path) -> tuple[Record, Record]:
-    def stage(folder: str, result: str) -> Path:
-        path = checkout / folder / "conanfile.py"
-        path.parent.mkdir()
-        path.write_text(
-            "from vectra.api.recipes import PackageRecipe\n\n"
-            "class Recipe(PackageRecipe):\n"
-            f"    name = 'soc.cpu.be.{result}'\n"
-            "    version = '1.0'\n"
-            "    track_sources = True\n"
-        )
-        return path
-
-    synth = stage("synth", "netlist")
-    route = stage("route", "result")
+    synth = write_rtl_recipe(checkout / "synth", Ref("soc.cpu.be.netlist/1.0"))
+    route = write_rtl_recipe(checkout / "route", Ref("soc.cpu.be.result/1.0"))
     first, second = locked_recipe(catalog, synth), locked_recipe(catalog, route)
     git_commit(checkout, push=True)
-    return catalog.prepare(first).publish(), catalog.prepare(second).publish()
+    return catalog.publish(first), catalog.publish(second)
 
 
 @pytest.mark.conan_remote
@@ -647,7 +534,7 @@ def test_cli_opens_two_nested_recipes_in_one_checkout(
         first.ref.without_revision(): synth,
         second.ref.without_revision(): route,
     }
-    installed = catalog.get(second.ref, with_sources=True)
+    installed = catalog.get_with_sources(second.ref)
     assert installed.source is not None
     assert (installed.source / "route/conanfile.py").is_file()
 
@@ -672,7 +559,7 @@ def test_cli_reports_invalid_ref_and_workspace_without_tracebacks(
 def test_cli_adds_an_existing_package_with_a_recipe(catalog: Catalog, tmp_path: Path) -> None:
     package = tmp_path / "existing package"
     package.mkdir()
-    recipe = write_rtl_recipe(package, Ref("soc.cpu/1.0"))
+    recipe = write_rtl_recipe(package, Ref("soc.cpu.rtl/1.0"))
     (package / "cpu.sv").write_text("uncommitted local source")
     project = tmp_path / "consumer"
     app = create_workspace_app(catalog_factory=lambda: catalog)
@@ -683,7 +570,7 @@ def test_cli_adds_an_existing_package_with_a_recipe(catalog: Catalog, tmp_path: 
         assert str(package) in result.stdout
     assert not (package / ".git").exists()
     assert (package / "cpu.sv").read_text() == "uncommitted local source"
-    ref = Ref("soc.cpu/1.0")
+    ref = Ref("soc.cpu.rtl/1.0")
     assert Workspace(catalog, project / "conanws.yml").members == {ref: package}
     result = runner.invoke(app, ["remove", str(package), "--project-dir", str(project)])
     assert result.exit_code == 0
@@ -721,176 +608,62 @@ def _unit_check(tmp_path: Path, inputs: dict[str, str], *groups: list[str]) -> R
     locked_recipe(catalog, recipe)
     app = typer.Typer(callback=lambda: None)
     add_slang_command(app, catalog_factory=lambda _: catalog)
-    return runner.invoke(
-        app, ["slang", "--recipe", str(recipe), "-o", str(tmp_path / "slang.yaml")]
-    )
+    return runner.invoke(app, ["slang", "--recipe", str(recipe)])
 
 
-def test_check_groups_missing_module_and_design_diagnostics(tmp_path: Path) -> None:
+@pytest.mark.parametrize("use", ["import words::*;", "words::word_t f;"])
+def test_only_slang_decides_if_forward_references_are_valid(tmp_path: Path, use: str) -> None:
     result = _unit_check(
         tmp_path,
         {
-            "top.sv": "module top; missing u(); logic [3:0] a; logic [7:0] b; assign a=b; "
-            "int x = not_declared; endmodule\n",
-            "defs.sv": "package words; endpackage\n",
+            "top.sv": f"module top; {use} endmodule\n",
+            "defs.svh": "package words; typedef int word_t; endpackage\n",
         },
         ["top.sv"],
-        ["defs.sv"],
+        ["defs.svh"],
     )
-    assert result.exit_code == 1, (result.output, result.exception)
-    assert "Design warnings" not in result.stderr and "truncates" not in result.stderr
-    order, design = result.stderr.split("Design errors")
-    assert "File order and input errors" in order and "UnknownModule" in order
-    assert "undeclared identifier 'not_declared'" in design
+    assert result.exit_code == 0, (result.stderr, result.exception)
 
 
-def test_check_suggests_moving_the_input_that_includes_a_late_macro(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        ("int x = not_declared;", "undeclared identifier 'not_declared'"),
+        ("int x = `INC(4);", "unknown macro"),
+        ("missing_cell u();", "unknown module 'missing_cell'"),
+    ],
+)
+def test_native_diagnostics_have_no_vectra_hints(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], body: str, error: str
+) -> None:
     result = _unit_check(
         tmp_path,
         {
-            "top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            "top.sv": f"module top; {body} endmodule\n",
             "wrapper.sv": '`include "defs.svh"\n',
-            "defs.svh": "// sizes\n`define WIDTH 4\n",
+            "defs.svh": "`define INC(n) ((n) + 1)\n",
         },
         ["top.sv", "wrapper.sv"],
     )
-    assert result.exit_code == 1
-    assert "`WIDTH is defined later at" in result.stderr
-    assert "defs.svh:2" in result.stderr
-    root = tmp_path / "project"
-    assert f"place {root / 'wrapper.sv'} before {root / 'top.sv'}" in result.stderr
+    assert result.exit_code == 1, result.exception
+    stderr = capfd.readouterr().err
+    assert "top.sv:1:" in stderr and error in stderr
+    assert "defined later" not in stderr and "Design errors" not in stderr
 
 
-def test_check_suggests_a_local_edit_for_a_late_function_macro(tmp_path: Path) -> None:
+def test_slang_checks_the_sorted_file_list(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     result = _unit_check(
         tmp_path,
         {
-            "top.sv": "module top; int x = `INC(4); endmodule\n`define INC(n) ((n) + 1)\n",
-        },
-        ["top.sv"],
-    )
-    assert result.exit_code == 1
-    assert "`INC is defined later at" in result.stderr and "top.sv:2" in result.stderr
-    assert "Move the definition or its include before the use" in result.stderr
-    assert "sources.yaml" not in result.stderr
-
-
-def test_check_ignores_inactive_unselected_and_undefined_macros(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "top.sv": "`define WIDTH 8\n`undef WIDTH\nmodule top; logic [`WIDTH:0] x; endmodule\n",
-            "off.sv": "// `define WIDTH 9\n`ifdef OFF\n`define WIDTH 5\n`endif\n",
-            "unselected.svh": "`define WIDTH 4\n",
-        },
-        ["top.sv", "off.sv"],
-    )
-    assert result.exit_code == 1
-    assert "unknown macro" in result.stderr
-    assert "defined later" not in result.stderr
-
-
-def test_check_reports_first_late_definition_after_package_sort(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "a_macro.sv": "`define WIDTH 3\n`undef WIDTH\n`define WIDTH 4\n",
+            "a_macro.sv": "`define WIDTH 4\n",
             "top.sv": "module top; import words::*; endmodule\n",
             "words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
         },
         ["*.sv"],
     )
     assert result.exit_code == 1
-    assert "`WIDTH is defined later at" in result.stderr
-    assert "earlier File Set" in result.stderr
-    assert "a_macro.sv:1" in result.stderr and "a_macro.sv:3" not in result.stderr
-    assert "words.sv" in result.stderr
-
-
-def test_custom_bench_patterns_match_cli_and_completion(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    recipe = write_rtl_recipe(tmp_path, Ref("ip.top/1.0"))
-    write_files(
-        tmp_path,
-        {
-            "sources.yaml": "filesets: {testbench: {add: [tb]}}\n"
-            "targets: {sim: {filesets: [testbench], "
-            "tops: {from: [testbench], patterns: ['*_test', 'CHECK??']}}, "
-            "fixed: {filesets: [testbench], tops: [tb_a]}}\n",
-            "tb/tb_a.sv": "module tb_a; endmodule\n",
-            "tb/Bus_Test.sv": "module Bus_Test; endmodule\n",
-            "tb/check01.v": "module check01; endmodule\n",
-            "custom.yaml": "log_level: warning\n",
-        },
-    )
-    locked_recipe(catalog, recipe)
-    app = typer.Typer()
-
-    @app.callback()
-    def configure(settings: ConfigOption = None) -> None:
-        pass
-
-    add_slang_command(app, catalog_factory=lambda _: catalog)
-    command = ("slang", "-t", "sim")
-    for args, expected in (
-        (command, ["Bus_Test", "check01"]),
-        (("--config", "custom.yaml", *command), ["Bus_Test", "check01"]),
-        (("slang", "-t", "fixed"), ["tb_a"]),
-    ):
-        result = runner.invoke(app, args)
-        assert result.exit_code == 0, result.output
-        assert (
-            sorted(yaml.safe_load(Path(".vectra/reports/slang.yaml").read_text())["tops"])
-            == expected
-        )
-        assert _complete(app, (*args, "")) == expected
-
-
-def test_tree_shows_active_scopes(catalog: Catalog, tmp_path: Path) -> None:
-    for name in ("cpu--pnr", "helper"):
-        publish(catalog, FIXTURE_RECIPE, PackageInput(Ref(f"{name}/1.0")))
-    path = tmp_path / "conanfile.py"
-    base = """from vectra.api.recipes import Input, PackageRecipe
-from vectra.api.runtime import Package
-
-class Recipe(PackageRecipe):
-    version = "1.0"
-    name = "soc--rtl"
-
-    @classmethod
-    def resolve_inputs(cls):
-"""
-    path.write_text(
-        base
-        + """
-        yield Input("cpu--pnr/1.0", Package, "dev")
-        yield Input("helper/1.0", Package, "runtime", group="utilities")
-"""
-    )
-    catalog.prepare(locked_recipe(catalog, path)).publish()
-
-    create_lockfile(catalog._client, path, dev=True)
-    app = typer.Typer(callback=lambda: None)
-    add_tree_command(app, catalog_factory=lambda _: catalog)
-    args = ["tree", "--recipe", str(path)]
-    with trace_operations() as trace:
-        ordinary = runner.invoke(app, args)
-        dev = runner.invoke(app, [*args, "--dev"])
-    assert trace.installs == trace.package_downloads == 0
-    assert "helper/1.0 [runtime] [group=utilities]" in ordinary.stdout
-    assert "cpu--pnr/1.0" not in ordinary.stdout
-    assert "cpu--pnr/1.0 [dev]" in dev.stdout
-    path.write_text(
-        base.replace("soc--rtl", "soc--synth")
-        + """
-        yield Input("soc--rtl/1.0", Package, "build")
-"""
-    )
-    locked_recipe(catalog, path)
-    result = runner.invoke(app, args)
-    assert result.exit_code == 0, result.output
-    assert "soc--rtl/1.0 [build]" in result.stdout
-    assert "cpu--pnr/1.0" not in result.stdout
+    stderr = capfd.readouterr().err
+    assert "words.sv:1:" in stderr and "WIDTH" in stderr
+    assert "earlier File Set" not in stderr

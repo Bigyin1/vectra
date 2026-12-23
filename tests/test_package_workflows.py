@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -16,11 +15,10 @@ from dulwich.repo import Repo
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
+from vectra._internal.errors import CatalogError, Conflict
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Record, Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, Conflict, InvalidPackage
-from vectra.api.records import Record, Ref
-from vectra.testing import LocalServer
 
 pytestmark = pytest.mark.conan_remote
 
@@ -59,7 +57,7 @@ def history(catalog: Catalog, checkout: Path, git_origin: Path, tmp_path: Path) 
     report = tmp_path / "report"
     report.write_text("first")
     local = PackageInput(
-        Ref.from_fields("soc.cpu.rtl.default", "1.0"),
+        Ref.from_fields("soc", "cpu", "rtl", None, "1.0"),
         {"generation": 1},
         source=checkout,
         files={"report": report},
@@ -67,113 +65,10 @@ def history(catalog: Catalog, checkout: Path, git_origin: Path, tmp_path: Path) 
     return SourceHistory(catalog, local, publish(catalog, FIXTURE_RECIPE, local), git_origin)
 
 
-@pytest.fixture(params=["local", "published"])
-def snapshot(
-    history: SourceHistory,
-    conan_server: LocalServer,
-    tmp_path: Path,
-    request: pytest.FixtureRequest,
-) -> Graph:
-    reader = Catalog(conan_server.configure(tmp_path / "reader", local_sources=True))
-    meta = publish(
-        history.publisher,
-        FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc.meta.run.default", "1.0")),
-    )
-    root = PackageInput(Ref.from_fields("soc.top.rtl.default", "1.0"))
-    requirements = (history.first.ref, meta.ref)
-    if request.param == "local":
-        return Graph(reader, root, dependencies=requirements)
-    published = publish(history.publisher, FIXTURE_RECIPE, root, dependencies=requirements)
-    return Graph(reader, Ref.from_fields(**published.ref.to_dict()))
-
-
-def test_file_then_source_upgrade_survives_new_revision_and_lost_publisher(
-    history: SourceHistory, snapshot: Graph, tmp_path: Path
-) -> None:
-    lock = snapshot.create_lockfile(tmp_path / "project.lock")
-    before = snapshot.records
-    with patch.object(
-        snapshot.catalog._client, "materialize", wraps=snapshot.catalog._client.materialize
-    ) as run:
-        files = snapshot.get((history.first.ref.without_revision(), history.first.ref))
-        assert len(files) == 1 and files[0].source is None
-        assert files[0].files["report"].read_text() == "first"
-        second = history.advance()
-        assert history.local.source is not None
-        shutil.rmtree(history.local.source)
-        shutil.rmtree(history.publisher._client.home)
-        lock.write_text("The project lockfile is no longer usable")
-        ready = snapshot.get((history.first.ref.without_revision(),), with_sources=True)[0]
-        assert ready.ref == history.first.ref and ready.payload == {"generation": 1}
-        assert ready.source is not None
-        assert "updated" not in (ready.source / "cpu.sv").read_text()
-        assert ready.files["report"].read_text() == "first"
-        assert files[0].source is None  # The earlier Record remains a snapshot too.
-        assert snapshot.get((history.first.ref,))[0] is ready
-        assert snapshot.records == before
-        assert run.call_count == 2
-    latest = snapshot.catalog.get(second.ref, with_sources=True)
-    assert latest.ref == second.ref and latest.source is not None
-    assert "updated" in (latest.source / "cpu.sv").read_text()
-    assert latest.files["report"].read_text() == "second"
-    snapshot.create_lockfile(lock)
-    assert Graph(snapshot.catalog, ready.ref, lockfile=lock).record.ref == history.first.ref
-
-
-def test_failed_git_upgrade_preserves_files_and_retries_after_origin_returns(
-    history: SourceHistory, snapshot: Graph, tmp_path: Path
-) -> None:
-    with patch.object(
-        snapshot.catalog._client, "materialize", wraps=snapshot.catalog._client.materialize
-    ) as run:
-        files = snapshot.get((history.first.ref,))[0]
-        history.origin.rename(tmp_path / "offline.git")
-        with pytest.raises(CatalogError):
-            snapshot.get((history.first.ref,), with_sources=True)
-        assert snapshot.get((history.first.ref,))[0] is files
-        assert files.source is None and files.files["report"].read_text() == "first"
-        assert run.call_count == 2
-        (tmp_path / "offline.git").rename(history.origin)
-        ready = snapshot.get(
-            (history.first.ref, history.first.ref.without_revision()), with_sources=True
-        )
-        assert len(ready) == 1 and ready[0].source is not None
-        assert (ready[0].source / "cpu.sv").is_file()
-        assert ready[0].files == files.files
-        assert snapshot.get((history.first.ref,), with_sources=True)[0] is ready[0]
-        assert run.call_count == 3
-
-
-@pytest.mark.parametrize("invalid", ["unknown", "revision"])
-def test_mixed_valid_and_invalid_batch_does_no_io_and_does_not_poison_retry(
-    history: SourceHistory, snapshot: Graph, invalid: str
-) -> None:
-    coordinates = history.first.ref.without_revision().to_dict()
-    if invalid == "unknown":
-        coordinates["name"] = "absent"
-    else:
-        coordinates["revision"] = "a" * 32
-    bad = Ref.from_fields(**coordinates)
-    with patch.object(
-        snapshot.catalog._client, "run", side_effect=AssertionError("Unexpected I/O")
-    ):
-        with pytest.raises(InvalidPackage):
-            snapshot.get(
-                (history.first.ref, bad, history.first.ref.without_revision()), with_sources=True
-            )
-        assert snapshot.get(()) == ()
-    fetched = snapshot.get(
-        (history.first.ref, history.first.ref.without_revision()), with_sources=True
-    )
-    assert len(fetched) == 1 and fetched[0].ref == history.first.ref
-    assert fetched[0].source is not None
-
-
 def test_retry_publication_after_upload_failure_keeps_the_original_lock_choice(
     history: SourceHistory, tmp_path: Path
 ) -> None:
-    local = PackageInput(Ref.from_fields("soc.result.be.lib-lef", "1.0"))
+    local = PackageInput(Ref.from_fields("soc", "result", "be", "lib-lef", "1.0"))
     graph = Graph(history.publisher, local, dependencies=(history.first.ref.without_revision(),))
     lock = graph.create_lockfile(tmp_path / "result.lock")
     with (
@@ -200,7 +95,7 @@ def test_retry_publication_after_upload_failure_keeps_the_original_lock_choice(
     assert locked.requirements == (history.first.ref,)
     assert Graph(history.publisher, published.ref).requirements == (second.ref,)
     assert len(registry_refs(history.publisher, "*.result.*/*#*")) == 1
-    assert graph.get((history.first.ref,), with_sources=True)[0].payload == {"generation": 1}
+    assert graph.info(history.first.ref).payload == {"generation": 1}
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -210,7 +105,7 @@ def test_conflicting_diamond_revisions_do_not_damage_independent_snapshots(
     left = publish(
         history.publisher,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc.left.rtl.default", "1.0")),
+        PackageInput(Ref.from_fields("soc", "left", "rtl", None, "1.0")),
         dependencies=(history.first.ref,),
     )
     existing = Graph(history.publisher, left.ref)
@@ -218,16 +113,15 @@ def test_conflicting_diamond_revisions_do_not_damage_independent_snapshots(
     right = publish(
         history.publisher,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc.right.rtl.default", "1.0")),
+        PackageInput(Ref.from_fields("soc", "right", "rtl", None, "1.0")),
         dependencies=(second.ref,),
     )
     requirements = (right.ref, left.ref) if reverse else (left.ref, right.ref)
     with pytest.raises(Conflict):
         Graph(
             history.publisher,
-            PackageInput(Ref.from_fields("soc.top.rtl.default", "1.0")),
+            PackageInput(Ref.from_fields("soc", "top", "rtl", None, "1.0")),
             dependencies=requirements,
         )
     assert history.first.ref in {record.ref for record in existing.records}
     assert second.ref in {record.ref for record in Graph(history.publisher, right.ref).records}
-    assert existing.get((history.first.ref,), with_sources=True)[0].source is not None

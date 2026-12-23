@@ -118,7 +118,7 @@
         },
         "blackbox": {
           "default": false,
-          "description": "Skip leaf models in PySlang and keep them for the EDA tool.",
+          "description": "Keep these files for the EDA tool and skip their contents during analysis.",
           "title": "Blackbox",
           "type": "boolean"
         },
@@ -222,47 +222,14 @@
               "type": "array"
             },
             {
-              "$ref": "#/$defs/TopDiscovery"
+              "type": "null"
             }
           ],
+          "default": null,
           "title": "Tops"
         }
       },
       "title": "Target",
-      "type": "object"
-    },
-    "TopDiscovery": {
-      "additionalProperties": false,
-      "description": "Match filename stems in selected local File Sets.",
-      "properties": {
-        "from": {
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "minItems": 1,
-          "title": "From",
-          "type": "array"
-        },
-        "patterns": {
-          "default": [
-            "tb",
-            "tb_*",
-            "*_tb"
-          ],
-          "description": "Case-insensitive globs for filenames without extensions.",
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "title": "Patterns",
-          "type": "array"
-        }
-      },
-      "required": [
-        "from"
-      ],
-      "title": "TopDiscovery",
       "type": "object"
     }
   },
@@ -272,7 +239,6 @@
   "properties": {
     "auto_incdirs": {
       "default": false,
-      "description": "Discover header directories. Inherit from root when omitted.",
       "title": "Auto Incdirs",
       "type": "boolean"
     },
@@ -288,13 +254,27 @@
     },
     "single_unit": {
       "default": true,
-      "description": "Use a shared compilation unit.",
       "title": "Single Unit",
       "type": "boolean"
     },
+    "slang": {
+      "additionalProperties": false,
+      "description": "Additional driver arguments for the explicit Slang check.",
+      "properties": {
+        "args": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Args",
+          "type": "array"
+        }
+      },
+      "title": "SlangOptions",
+      "type": "object"
+    },
     "sort_packages": {
       "default": true,
-      "description": "Order packages within each File Set.",
       "title": "Sort Packages",
       "type": "boolean"
     },
@@ -306,6 +286,19 @@
       },
       "title": "Targets",
       "type": "object"
+    },
+    "tool_cwd": {
+      "anyOf": [
+        {
+          "format": "directory-path",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": ".",
+      "title": "Tool Cwd"
     }
   },
   "title": "Vectra RTL sources",

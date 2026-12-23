@@ -11,21 +11,21 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import export_recipe, publish
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
+from vectra._internal.errors import CatalogError
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Record, Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError
-from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer
 
 
 @pytest.fixture
 def tree(catalog: Catalog) -> tuple[Record, Record, Record]:
-    left = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.left.rtl.default/1.0")))
-    right = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.right.rtl.default/1.0")))
+    left = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.left.rtl/1.0")))
+    right = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.right.rtl/1.0")))
     root = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.root.rtl.default/1.0")),
+        PackageInput(Ref("soc.root.rtl/1.0")),
         dependencies=(left.ref, right.ref),
     )
     return left, right, root
@@ -41,8 +41,7 @@ def test_cached_exact_tree_needs_no_network(
         assert Graph(catalog, root.ref).dependencies() == (left, right)
         graph = Graph(catalog, root.ref)
         assert graph.records == tuple(sorted(tree, key=lambda record: record.ref))
-        assert graph.get((root.ref, left.ref)) == (root, left)
-        local = PackageInput(Ref("soc.consumer.rtl.default/1.0"))
+        local = PackageInput(Ref("soc.consumer.rtl/1.0"))
         assert Graph(catalog, local, dependencies=(root.ref,)).requirements == (root.ref,)
 
 
@@ -56,7 +55,7 @@ def test_fresh_graph_reads_recipes_from_native_paths(
 ) -> None:
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     ref = Ref(str(tree[-1].ref))
-    local = PackageInput(Ref("soc.consumer.rtl.default/1.0"))
+    local = PackageInput(Ref("soc.consumer.rtl/1.0"))
     with (
         patch.object(reader._client, "run", wraps=reader._client.run) as commands,
         patch.object(reader._client, "download_recipe", side_effect=AssertionError("Reload")),
@@ -66,8 +65,6 @@ def test_fresh_graph_reads_recipes_from_native_paths(
         assert commands.call_count == 1
         assert commands.call_args.args[:2] == ("graph", "info")
         assert "--update" not in commands.call_args.args
-        assert graph.get(tuple(record.ref for record in tree)) == tree
-        assert commands.call_count == 1
 
 
 def test_unpinned_graph_resolves_before_metadata_reads(
@@ -77,7 +74,7 @@ def test_unpinned_graph_resolves_before_metadata_reads(
 ) -> None:
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     ref = Ref(str(tree[-1].ref.without_revision()))
-    local = PackageInput(Ref("soc.consumer.rtl.default/1.0"))
+    local = PackageInput(Ref("soc.consumer.rtl/1.0"))
     with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
         graph = Graph(reader, local, dependencies=(ref,))
         assert commands.call_count == 1
@@ -92,9 +89,9 @@ def test_unpinned_graph_resolves_before_metadata_reads(
 
 
 def test_floating_requirements_use_latest_revision(catalog: Catalog, tmp_path: Path) -> None:
-    ref = Ref("soc.leaf.rtl.default/1.0")
+    ref = Ref("soc.leaf.rtl/1.0")
     publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 1}))
-    root = PackageInput(Ref("soc.external.rtl.default/1.0"))
+    root = PackageInput(Ref("soc.external.rtl/1.0"))
     LocalRecipe(root, (str(ref),)).write(tmp_path / "recipe")
     catalog._client.upload(export_recipe(catalog, tmp_path / "recipe"))
     second = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}), seed=True)
@@ -107,15 +104,15 @@ def test_cache_errors_do_not_trigger_remote_fallback(catalog: Catalog) -> None:
         patch.object(catalog._client, "run", side_effect=AssertionError("Unexpected download")),
         pytest.raises(CatalogError, match="Unreadable cache"),
     ):
-        catalog._client.download_recipe("soc.root.rtl.default/1.0#" + "a" * 32)
+        catalog._client.download_recipe("soc.root.rtl/1.0#" + "a" * 32)
 
 
 def test_pinned_external_recipe_refreshes_floating_dependencies(
     catalog: Catalog, conan_server: LocalServer, tmp_path: Path
 ) -> None:
-    logical = Ref("soc.leaf.rtl.default/1.0")
+    logical = Ref("soc.leaf.rtl/1.0")
     first = publish(catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 1}))
-    external = PackageInput(Ref("soc.external.rtl.default/1.0"))
+    external = PackageInput(Ref("soc.external.rtl/1.0"))
     LocalRecipe(external, (str(logical),)).write(tmp_path / "recipe")
     pinned = export_recipe(catalog, tmp_path / "recipe")
     catalog._client.upload(pinned)
@@ -130,5 +127,5 @@ def test_pinned_external_recipe_refreshes_floating_dependencies(
         assert all(args[:2] == ("graph", "info") for args in calls)
         assert "--update" not in calls[0] and "--update" in calls[1]
     assert Graph(reader, ref, lockfile=lock).requirements == (first.ref,)
-    local = PackageInput(Ref("soc.consumer.rtl.default/1.0"))
+    local = PackageInput(Ref("soc.consumer.rtl/1.0"))
     assert second in Graph(reader, local, dependencies=(ref,)).records

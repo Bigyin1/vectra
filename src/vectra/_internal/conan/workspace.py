@@ -5,17 +5,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from conan.api.model import RecipeReference  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
-from ...api.errors import CatalogError, Conflict
+from ..errors import CatalogError, Conflict
 from ..log_sections import error_detail
 from .output import conan_output
 
 if TYPE_CHECKING:
     from ..packages.repository import Repository
     from .commands import ConanCommands
-    from .types import NativePackage, NativeReference, WorkspaceEntry
+    from .types import NativeReference, WorkspaceEntry
 
 
 def _workspace_packages(
@@ -25,14 +26,10 @@ def _workspace_packages(
         return client.api(directory).workspace.packages() or {}
 
 
-def editable(client: ConanCommands, reference: str) -> NativePackage | None:
-    """Ask Conan whether the current workspace supplies this package."""
-    logical = reference.split("#", 1)[0]
+def is_editable(client: ConanCommands, reference: str) -> bool:
+    """Check membership using Conan's revision-independent workspace keys."""
     try:
-        packages = _workspace_packages(client)
-        return next(
-            (entry["conanfile"] for ref, entry in packages.items() if str(ref) == logical), None
-        )
+        return RecipeReference.loads(reference) in _workspace_packages(client)
     except (ConanException, OSError) as error:
         raise CatalogError(f"Could not inspect working packages: {error_detail(error)}") from error
 

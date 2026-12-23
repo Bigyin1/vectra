@@ -5,21 +5,21 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from vectra_rtl import RtlSources, source_list
-from vectra_rtl._internal.slang.options import SlangOptions
-from vectra_rtl._internal.slang.pipeline import check_sources
-from vectra_rtl.recipes import RtlRecipe
 
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
-from tests.rtl_helpers import set_options
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Ref
-from vectra.api.runtime import Context
-from vectra.api.workspace import Workspace
+from vectra._internal.config import RtlOptions
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.packages.workspace import Workspace
+from vectra._internal.rtl.inputs import source_list
+from vectra._internal.rtl.inputs import testbench_sources as resolve_benches
+from vectra._internal.rtl.slang import run_slang
+from vectra.api.recipes import RtlRecipe
 from vectra.testing.configuration import configured_home
 
+_AUTO = RtlOptions(auto_incdirs=True)
 _MANIFEST = """\
 filesets:
   rtl: {add: ["rtl/*.sv"], incdirs: [manual]}
@@ -48,15 +48,14 @@ targets: {default: {filesets: [rtl], tops: [top]}}
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    set_options(root, auto_incdirs=True)
-    with patch("vectra_rtl._internal.sources.paths.scandir", wraps=os.scandir) as scans:
-        result = source_list(catalog, recipe)
+    with patch("vectra._internal.rtl.sources.paths.scandir", wraps=os.scandir) as scans:
+        result = source_list(catalog, recipe, config=_AUTO)
     assert result.files == (root / "rtl/top.sv",)
     assert result.incdirs == (root / "skipped/inc",)
     expected = [root, root / "rtl", root / "skipped", root / "skipped/inc"]
     assert sorted(call.args[0] for call in scans.call_args_list) == sorted(expected)
     write_files(root, {"new/new.h": ""})
-    assert source_list(catalog, recipe).incdirs == (root / "new", *result.incdirs)
+    assert source_list(catalog, recipe, config=_AUTO).incdirs == (root / "new", *result.incdirs)
 
 
 def test_guarded_includes_keep_all_discovered_directories(tmp_path: Path) -> None:
@@ -75,9 +74,14 @@ def test_guarded_includes_keep_all_discovered_directories(tmp_path: Path) -> Non
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    set_options(root, auto_incdirs=True)
+    cfg = RtlOptions.model_validate(
+        {
+            "auto_incdirs": True,
+            "tool_cwd": tmp_path,
+        }
+    )
     with patch.object(Path, "is_file", autospec=True, side_effect=Path.is_file) as probes:
-        inputs = source_list(catalog, recipe)
+        inputs = source_list(catalog, recipe, config=cfg)
     assert inputs.incdirs == (root / "a", root / "b", *sorted((root / "other").iterdir()))
     checks = [call.args[0] for call in probes.call_args_list if call.args[0].name == "width.svh"]
     assert not checks
@@ -106,14 +110,15 @@ def test_discovery_scans_the_package_without_compiling_headers(tmp_path: Path) -
     assert isinstance(recipe, RtlRecipe)
     manual = source_list(catalog, recipe)
     assert manual.incdirs == (root / "manual",)
-    set_options(root, auto_incdirs=True, sort_packages=False)
+    manifest = root / "sources.yaml"
+    manifest.write_text("auto_incdirs: true\nsort_packages: false\n" + manifest.read_text())
     inputs = source_list(catalog, recipe)
     assert inputs.files == manual.files == (root / "rtl/top.sv",)
     assert inputs.incdirs == tuple(
         root / name for name in ("manual", "board/nested", "config", "misc", "types")
     )
-    assert not check_sources(inputs).diagnostics
-    assert source_list(catalog, recipe, target="sim").incdirs == inputs.incdirs
+    assert run_slang(inputs)
+    assert resolve_benches(catalog, recipe, config=_AUTO)["top"].incdirs == inputs.incdirs
 
 
 @pytest.mark.parametrize("use_cwd", [False, True])
@@ -139,13 +144,18 @@ def test_auto_search_prefers_tool_workdir_then_explicit_paths(
     )
     if use_cwd:
         (work / "pick.svh").write_text("`define PICK logic\n")
-    set_options(root, auto_incdirs=True)
+    config = RtlOptions.model_validate(
+        {
+            "auto_incdirs": True,
+        }
+    )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    inputs = source_list(catalog, recipe)
+    inputs = source_list(catalog, recipe, config=config)
+    assert inputs.tool_cwd == work
     assert inputs.incdirs == (root / "manual", root / "aaa", root / "rtl")
     monkeypatch.chdir(root)
-    assert not check_sources(inputs, SlangOptions(tool_cwd=work)).diagnostics
+    assert run_slang(inputs)
 
 
 def test_tool_workdir_controls_nested_includes_and_top_discovery(tmp_path: Path) -> None:
@@ -164,9 +174,10 @@ def test_tool_workdir_controls_nested_includes_and_top_discovery(tmp_path: Path)
     work = tmp_path / "simulation"
     write_files(work, {"choose.h": '`include "body.vh"\n'})
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    inputs = source_list(catalog, locked_recipe(catalog, path))
+    config = RtlOptions(tool_cwd=work)
+    inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
     assert inputs.incdirs == (root / "manual",)
-    assert not check_sources(inputs, SlangOptions(tool_cwd=work)).diagnostics
+    assert run_slang(inputs)
 
 
 def test_discovery_retains_source_directory_for_a_local_header(tmp_path: Path) -> None:
@@ -183,11 +194,10 @@ def test_discovery_retains_source_directory_for_a_local_header(tmp_path: Path) -
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    native = source_list(catalog, recipe)
-    assert check_sources(native).failed
-    assert not check_sources(native, SlangOptions(tool_cwd=None)).diagnostics
-    set_options(root, auto_incdirs=True)
-    inputs = source_list(catalog, recipe)
+    assert not run_slang(source_list(catalog, recipe))
+    native = source_list(catalog, recipe, config=RtlOptions(tool_cwd=None))
+    assert run_slang(native)
+    inputs = source_list(catalog, recipe, config=_AUTO)
     assert inputs.incdirs == (root / "manual", root / "rtl")
 
 
@@ -221,10 +231,9 @@ def test_discovery_in_workspace_keeps_all_explicit_paths_first(
     )
     workspace.add(dep)
     monkeypatch.chdir(workspace.path.parent)
-    set_options(root, auto_incdirs=True)
-    inputs = source_list(catalog, locked_recipe(catalog, path))
+    inputs = source_list(catalog, locked_recipe(catalog, path), config=_AUTO)
     assert inputs.incdirs == (root / "manual", dep / "bits", root / "aux")
-    assert not check_sources(inputs).diagnostics
+    assert run_slang(inputs)
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -250,15 +259,17 @@ def test_dependency_can_override_discovery_without_affecting_children(
                 "extra/other.svh": "",
             },
         )
-    set_options(leaf, sort_packages=False)
-    set_options(dep, auto_incdirs=enabled)
+    dep_manifest = dep / "sources.yaml"
+    dep_manifest.write_text(
+        f"auto_incdirs: {enabled}\ntool_cwd: /does/not/exist\n" + dep_manifest.read_text()
+    )
     workspace.add(leaf)
     workspace.add(dep)
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, root / "conanfile.py")
-    set_options(root, auto_incdirs=not enabled)
-    with patch("vectra_rtl._internal.sources.paths.scandir", wraps=os.scandir) as scans:
-        result = source_list(catalog, recipe, "top")
+    config = RtlOptions.model_validate({"auto_incdirs": not enabled})
+    with patch("vectra._internal.rtl.sources.paths.scandir", wraps=os.scandir) as scans:
+        result = source_list(catalog, recipe, "top", config=config)
     expected = [dep] if enabled else [leaf, root]
     assert result.incdirs == (
         leaf / "manual",
@@ -269,9 +280,9 @@ def test_dependency_can_override_discovery_without_affecting_children(
     assert {call.args[0] for call in scans.call_args_list} == {
         directory for p in expected for directory in (p, p / "manual", p / "extra")
     }
-    (dep / "sources.yaml").write_text("auto_incdirs: invalid\n")
+    dep_manifest.write_text("auto_incdirs: invalid\n")
     with pytest.raises(InvalidPackage, match=r"dep/sources\.yaml(?s:.*)auto_incdirs"):
-        source_list(catalog, recipe, "top")
+        source_list(catalog, recipe, "top", config=config)
 
 
 @pytest.mark.conan_remote
@@ -280,16 +291,14 @@ def test_discovery_from_a_published_checkout(catalog: Catalog, tmp_path: Path) -
         tmp_path / "library",
         {
             "conanfile.py": rtl_recipe(Ref("ip.lib/1.0")),
-            "sources.yaml": "auto_incdirs: true\n" + _MANIFEST,
+            "sources.yaml": _MANIFEST,
             "rtl/top.sv": '`include "data.h"\nmodule top; `TYPE value; endmodule\n',
             "manual/spare.h": "",
             "platform/data.h": "`define TYPE int\n",
         },
     )
     git_upstream(root, tmp_path / "library.git")
-    record = catalog.prepare(
-        locked_recipe(catalog, root / "conanfile.py", commit=True), expected=Context
-    ).publish()
-    inputs = RtlSources(catalog.info(record.ref)).sources(catalog)
+    record = catalog.publish(locked_recipe(catalog, root / "conanfile.py", commit=True))
+    inputs = source_list(catalog, record.ref, config=_AUTO)
     assert inputs.incdirs[-1] == inputs.files[0].parent.parent / "platform"
-    assert not check_sources(inputs).diagnostics
+    assert run_slang(inputs)

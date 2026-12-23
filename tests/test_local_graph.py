@@ -10,9 +10,9 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.helpers import local_record
-from vectra.api.catalog import Catalog
-from vectra.api.errors import Conflict, InvalidPackage, NotFound
-from vectra.api.records import Record, Ref
+from vectra._internal.errors import Conflict, InvalidPackage, NotFound
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Record, Ref
 
 
 @pytest.fixture
@@ -21,7 +21,7 @@ def local_catalog(catalog: Catalog) -> Catalog:
 
 
 def record(name: str, version: str = "1.0") -> Record:
-    return Record(Ref.from_fields(f"soc.{name}.rtl.default", version))
+    return Record(Ref.from_fields("soc", name, "rtl", None, version))
 
 
 def test_unpublished_consumer_resolves_shared_dependencies(local_catalog: Catalog) -> None:
@@ -41,12 +41,7 @@ def test_unpublished_consumer_resolves_shared_dependencies(local_catalog: Catalo
         (left.ref, leaf.ref),
         (right.ref, leaf.ref),
     }
-    left_view = graph.for_package(left.ref)
-    assert left_view.topological_refs == (leaf.ref, left.ref)
-    assert left_view.info(leaf.ref) is graph.info(leaf.ref)
-    host = graph._resolved.native.root.conanfile.dependencies.host
-    native_order = tuple(Ref(item.ref.repr_notime()) for item in host.topological_sort.values())
-    assert tuple(record.ref for record in graph.get()) == native_order
+    assert graph.consumers_first[-1] == leaf.ref
     assert graph.root_ref == root.ref
     with pytest.raises(NotFound):
         catalog.get(Ref.from_fields(**root.ref.to_dict()))
@@ -93,14 +88,12 @@ def test_local_graph_checks_versions_across_branches(local_catalog: Catalog) -> 
 def test_local_graph_rejects_cycles_and_missing_dependencies(local_catalog: Catalog) -> None:
     catalog = local_catalog
     root, child = record("top"), record("child")
-    with pytest.raises(InvalidPackage):
-        Graph(catalog, local_record(root), dependencies=(root.ref,))
     with pytest.raises(NotFound):
         Graph(catalog, local_record(root), dependencies=(child.ref,))
     root = publish(catalog, FIXTURE_RECIPE, local_record(root))
     child = publish(catalog, FIXTURE_RECIPE, local_record(child), dependencies=(root.ref,))
-    with pytest.raises(InvalidPackage):
-        Graph(catalog, local_record(root), dependencies=(child.ref,))
+    with pytest.raises(InvalidPackage, match="contains a cycle"):
+        publish(catalog, FIXTURE_RECIPE, local_record(root), dependencies=(child.ref,))
 
 
 def test_conan_resolves_one_consumer_without_exporting(
@@ -152,7 +145,7 @@ def test_conan_local_consumer_uses_opaque_project_lockfile(
     connection._client.run(
         "lock",
         "remove",
-        "--requires=soc.leaf.rtl.default/*",
+        "--requires=soc.leaf.rtl/*",
         "--lockfile",
         str(lockfile),
         "--lockfile-out",

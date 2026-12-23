@@ -10,11 +10,11 @@ import yaml  # type: ignore[import-untyped]
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
 from tests.native_recipes import LocalRecipe
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.recipe import StoredRecipe
+from vectra._internal.packages.records import Record, Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Record, Ref
 
 
 def test_files_are_available_on_fetch_and_source_is_optional(
@@ -23,7 +23,7 @@ def test_files_are_available_on_fetch_and_source_is_optional(
     artifact = tmp_path / "cpu.lib"
     artifact.write_text("library(cpu) {}")
     local = PackageInput(
-        Ref.from_fields("soc.cpu.rtl.default", "1.0"),
+        Ref.from_fields("soc", "cpu", "rtl", None, "1.0"),
         payload={"lef": str(tmp_path / "mounted/cpu.lef")},
         source=checkout,
         files={"timing.lib": artifact},
@@ -35,7 +35,7 @@ def test_files_are_available_on_fetch_and_source_is_optional(
     assert published.files["timing.lib"].read_text() == artifact.read_text()
     fetched = catalog.get(published.ref)
     assert fetched.files["timing.lib"].read_text() == artifact.read_text()
-    materialized = catalog.get(fetched.ref, with_sources=True)
+    materialized = catalog.get_with_sources(fetched.ref)
     assert isinstance(materialized, Record)
     assert materialized.source is not None
     assert (materialized.source / "cpu.sv").is_file()
@@ -53,7 +53,7 @@ def test_payload_only_record_does_not_install_a_binary(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref.from_fields("soc.cpu.be.lib-lef", "4.0"),
+            Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"),
             payload={"paths": paths},
         ),
     )
@@ -65,8 +65,8 @@ def test_payload_only_record_does_not_install_a_binary(
         return run(*arguments)
 
     monkeypatch.setattr(catalog._client, "run", track)
-    for with_sources in (False, True):
-        local = catalog.get(record.ref, with_sources=with_sources)
+    for fetch in (catalog.get, catalog.get_with_sources):
+        local = fetch(record.ref)
         assert local.payload == {"paths": paths}
         assert local.files == {}
         assert local.source is None
@@ -75,7 +75,7 @@ def test_payload_only_record_does_not_install_a_binary(
 
 def test_local_metadata_uses_names_and_record_decodes_package_paths(tmp_path: Path) -> None:
     local = PackageInput(
-        Ref.from_fields("soc.cpu.rtl.default", "1.0"),
+        Ref.from_fields("soc", "cpu", "rtl", None, "1.0"),
         payload={"lef": str(tmp_path / "nfs/cpu.lef")},
         source=tmp_path / "working-tree",
         files={"timing/cpu.lib": tmp_path / "output.lib"},
@@ -96,15 +96,19 @@ def test_published_coordinates_come_from_conan(tmp_path: Path) -> None:
     LocalRecipe(record).write(tmp_path)
 
     stored = StoredRecipe(tmp_path, reference=str(ref)).record
+    assert stored.ref.team == "be"
     assert stored.ref.to_dict() == {
-        "name": "soc.cpu.be.lib-lef",
+        "namespace": "soc",
+        "component": "cpu",
+        "team": "be",
+        "type": "lib-lef",
         "version": "1.0",
     }
 
 
 @pytest.mark.parametrize("field", ["source", "source_path", "scm"])
 def test_package_source_metadata_belongs_to_conan(tmp_path: Path, field: str) -> None:
-    local = PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0"))
+    local = PackageInput(Ref.from_fields("soc", "cpu", "rtl", None, "1.0"))
     LocalRecipe(local).write(tmp_path)
     path = tmp_path / "conandata.yml"
     data = yaml.safe_load(path.read_text())
@@ -112,3 +116,15 @@ def test_package_source_metadata_belongs_to_conan(tmp_path: Path, field: str) ->
     path.write_text(yaml.safe_dump(data))
     with pytest.raises(InvalidPackage, match="Conan SCM"):
         StoredRecipe(tmp_path, reference=str(local.ref))
+
+
+def test_invalid_directory_role_reports_the_recipe_when_read(tmp_path: Path) -> None:
+    recipe = StoredRecipe(
+        tmp_path,
+        reference="demo.soc.dft.output/1.3",
+        conan_data={"vectra": {"payload": None, "roles": {"dft_rtl": {"directory": 42}}}},
+    )
+    with pytest.raises(
+        InvalidPackage, match=r"Invalid artifact roles for demo\.soc\.dft\.output/1\.3"
+    ):
+        _ = recipe.roles

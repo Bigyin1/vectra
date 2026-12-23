@@ -1,0 +1,5 @@
+artifacts:
+  rtl: {path: "rtl/*"}
+  liberty: {path: "*.lib"}
+  lef: {path: "*.lef"}
+  gds: {path: "*.gds"}

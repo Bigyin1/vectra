@@ -1,6 +1,6 @@
 # Single-unit RTL corpus
 
-Each directory is a project with an ordinary [sources.yaml](../../../docs/rtl/sources-yaml.md).
+Each directory is a project with an ordinary [sources.yaml](../../../docs/sources-yaml.md).
 Static RTL and models live next to it. Repeated modules use HDL templates so the
 same design can exercise both small and large compilation units.
 
@@ -10,7 +10,7 @@ From the repository root, choose a new output directory for each run.
 
 ```sh
 uv run --frozen python -m tests.rtl_corpus.projects acquisition .build/acquisition
-uv run --frozen python -m tests.rtl_corpus.projects soft-unit .build/soft-unit --size 1024
+uv run --frozen python -m tests.rtl_corpus.projects soft-unit .build/soft-unit --size 8
 ```
 
 The output contains the RTL, the manifest and a local Conan recipe. The tests
@@ -22,23 +22,21 @@ The renderer leaves existing output directories untouched.
 | [packet-router](packet-router) | Eight banks of 24 queues, two packages and one reset header. Only the reset macro requires shared preprocessor state. |
 | [acquisition](acquisition) | Twelve channels of eight stages, nested headers, aliases and 144 spare models. Compare `capture` and `calibrated` with their `_headers` counterparts, which select two package headers with one glob. |
 | [fabric](fabric) | A 119-file datapath with `synth` and `fast` implementations. |
-| [library](library) | Preserve library lookup order and distinguish an omitted model from an explicit exclusion. |
+| [library](library) | Preserve library lookup order and report a missing model for both an omitted File Set and an explicit exclusion. |
 | [cell-bank](cell-bank) | Check a design that uses two cells from two 32-cell libraries. |
 | [macro-cycle](macro-cycle) | Two modules require macros defined by each other. The compiler reports the first undefined macro. |
 
 ## Scale one input dimension
 
 The `--size` option changes the `index` axis of a scalable project.
-The performance tests resolve each manifest once. They count file reads in a separate warm-up. Each timed sample runs only `sort_packages` on the same raw inputs.
-File creation, Conan and the final correctness check are outside
-the five timed samples. CI enforces compilation counts and records timings
-in the benchmark JSON for comparisons on equivalent machines.
+The package sorting benchmark uses a chain of 16 packages.
+You can generate other sizes manually with the same templates.
 
 | Design | Meaning of size | Expected behavior |
 | --- | --- | --- |
 | [soft-unit](soft-unit) | Independent pipeline stages with a reset macro shared by two files | Compare raw and ordered inputs for `synth` and `typed`. Only the latter uses a package in its wrapper. The reset header stays first in both cases. |
-| [package-chain](package-chain) | Packages in reverse import order | Recover the full chain in at most two compilations. |
-| [guarded-includes](guarded-includes) | Levels of two branches sharing the next guarded header | One compilation. Both header and line lookups should grow linearly as shared subtrees get deeper. |
+| [package-chain](package-chain) | Packages in reverse import order | Recover the full chain by scanning import statements. |
+| [guarded-includes](guarded-includes) | Levels of two branches sharing the next guarded header | Sorting skips textual includes. Validation exercises the header guards. |
 
 ## Regression cases
 
@@ -48,8 +46,7 @@ Run `uv run --frozen pytest tests/test_single_unit_projects.py`.
   wildcard import. The `prepared` target lists the macro provider first.
   The `called` target exposes a macro used before its definition.
 - [header-events](header-events) combines a macro-generated include path,
-  nested guards, duplicate includes and an inactive include. Debug logs
-  distinguish entered headers from skipped ones.
+  nested guards, duplicate includes and an inactive include.
 - [duplicate-definitions](duplicate-definitions) declares a module and a
   package twice under `SECOND`. Explicit validation reports both conflicts
   before and after sorting, even if neither definition is used.
@@ -58,11 +55,8 @@ Run `uv run --frozen pytest tests/test_single_unit_projects.py`.
 - [shared-header](shared-header) includes the same guarded macro from two
   modules.
 - [scoped-port](scoped-port) references a package type in a port without an
-  import. PySlang accepts a forward reference. Icarus requires the package
-  first, as in the `explicit` target. The `local` and `unit` targets import
-  `word_t` in the module header or earlier in the compilation unit. The
-  `bare` and `other` targets demonstrate that neither declaring the package
-  nor importing its members inside a different module makes `word_t` visible.
+  import. Packages move before modules in the same File Set. The `explicit`
+  target already lists the package first.
 
 ## Add a design
 

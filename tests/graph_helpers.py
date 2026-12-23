@@ -6,15 +6,15 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from vectra._internal.conan import lockfile as locks
-from vectra._internal.conan.graph import ResolvedConanGraph
+from tests.fixture_publication import save_lockfile
+from vectra._internal.conan.graph import validate_root
+from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.graph import Graph as ResolvedGraph
+from vectra._internal.packages.records import Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Ref
 
 if TYPE_CHECKING:
-    from vectra.api.catalog import Catalog
+    from vectra._internal.packages.catalog import Catalog
 
 
 class Graph(ResolvedGraph):
@@ -25,36 +25,35 @@ class Graph(ResolvedGraph):
         *,
         dependencies: tuple[Ref, ...] = (),
         lockfile: Path | None = None,
-        recipe_file: Path | None = None,
+        install: bool = False,
     ) -> None:
         self.catalog = catalog
-        lockfile = lockfile.expanduser().absolute() if lockfile is not None else None
+        local = None
+        consumer = None
         if isinstance(record, Ref):
             if dependencies:
                 raise InvalidPackage("Published graph requirements come from its recipe")
-            super().__init__(catalog, record, lockfile=lockfile)
-            return
-        if record.ref.revision is not None:
-            raise InvalidPackage("A local package root must not specify a revision")
-        if recipe_file is not None:
-            super().__init__(catalog, record.ref, lockfile=lockfile, recipe_file=recipe_file)
-            return
-        if any(dependency.without_revision() == record.ref for dependency in dependencies):
-            raise InvalidPackage("A consumer cannot depend on itself")
-        graph = ResolvedConanGraph(
-            catalog._client.graph(
-                tuple(map(str, dependencies))
-                if dependencies
-                else Path(__file__).with_name("empty_consumer.txt"),
-                lockfile=lockfile,
-                update=(
-                    lockfile is None
-                    and catalog._client.remote is not None
-                    and any(dep.revision is None for dep in dependencies)
-                ),
-            )
+            dependencies = (record,)
+        else:
+            local = record.ref
+            if local.revision is not None:
+                raise InvalidPackage("A local package root must not specify a revision")
+            if not dependencies:
+                consumer = Path(__file__).with_name("empty_consumer.txt")
+        resolve = catalog._client.install if install else catalog._client.graph
+        self._native = resolve(
+            consumer,
+            requires=tuple(map(str, dependencies)),
+            lockfile=lockfile,
+            update=(
+                lockfile is None
+                and catalog._client.remote is not None
+                and any(dep.revision is None for dep in dependencies)
+            ),
         )
-        self._initialize(catalog, record.ref, graph, mode="working")
+        if local is not None:
+            validate_root(self._native, local)
+        super().__init__(catalog, self._native, local=local, installed=install)
 
     @property
     def requirements(self) -> tuple[Ref, ...]:
@@ -68,5 +67,5 @@ class Graph(ResolvedGraph):
 
     def create_lockfile(self, path: str | Path) -> Path:
         output = Path(path).expanduser().resolve()
-        locks.save_lockfile(self._resolved.native, output)
+        save_lockfile(self._native, output)
         return output

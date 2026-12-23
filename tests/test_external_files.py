@@ -11,10 +11,10 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.operation_trace import trace_operations
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Ref
 from vectra.testing import LocalServer
 
 pytestmark = pytest.mark.conan_remote
@@ -64,7 +64,7 @@ def test_mixed_package_resolves_both_paths_and_installs_only_embedded_files(
             external_names=frozenset({"gds"}),
         ),
     )
-    recipe_folder = catalog._stored_recipe(published.ref).directory
+    recipe_folder = catalog._package(published.ref).recipe().directory
     exported = yaml.safe_load((recipe_folder / "conandata.yml").read_text())["vectra"]
     assert exported["payload"] == {"stage": "route"}
     assert exported["external_files"] == {"gds": str(layout)}
@@ -74,9 +74,7 @@ def test_mixed_package_resolves_both_paths_and_installs_only_embedded_files(
 
     with trace_operations() as trace:
         if lookup == "graph":
-            graph = Graph(reader, published.ref)
-            (result,) = graph.get((published.ref,))
-            assert graph.get() == (result,)
+            result = Graph(reader, published.ref, install=True).record
         else:
             result = reader.get(published.ref)
 
@@ -84,7 +82,7 @@ def test_mixed_package_resolves_both_paths_and_installs_only_embedded_files(
     assert set(result.files) == {"gds", "run.log"}
     assert result.files["gds"] == layout
     assert result.files["run.log"].read_text() == "backend log"
-    assert trace.materializations == trace.package_downloads == 1
+    assert trace.installs == trace.package_downloads == 1
 
 
 def test_external_path_changes_require_a_new_version(

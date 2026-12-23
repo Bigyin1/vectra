@@ -3,15 +3,69 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
+from enum import Enum
 from pathlib import Path
 
-from tests.fixture_git import commit_lockfile
+from tests.fixture_git import git_commit
 from tests.fixture_publication import create_lockfile
 from tests.graph_helpers import Graph
+from vectra._internal.config import RtlOptions
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import JSON, Record, Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
 from vectra.api.recipes import PackageRecipe
-from vectra.api.records import Record, Ref
+
+MANUAL_ORDER = RtlOptions(sort_packages=False)
+
+
+class ProjectTypeId(str, Enum):
+    RTL_PROJECT = "test.rtl-project"
+    HARDMACRO = "test.hardmacro"
+
+
+class RunTypeId(str, Enum):
+    SYNTHESIS = "test.synthesis-run"
+    LINT = "test.lint-run"
+
+
+def release(
+    name: str, version: str = "v1", *, manifest: Mapping[str, JSON] | None = None
+) -> Record:
+    return Record(
+        Ref.from_fields("demo-ip", name, "release", None, version),
+        {
+            "resources": [
+                {
+                    "provider": "git",
+                    "repository_url": "https://example.invalid/rtl.git",
+                    "requested_ref": "demo-tag",
+                    "resolved_commit": "a" * 40,
+                }
+            ],
+            "type_id": ProjectTypeId.RTL_PROJECT,
+            "team_id": "demo",
+            "manifest": manifest or {},
+        },
+    )
+
+
+def run(name: str, *, type_id: str = RunTypeId.SYNTHESIS) -> Record:
+    return Record(
+        Ref.from_fields("flow", name, "run", None, "1.0"),
+        {"type_id": type_id, "purpose": "synthesis", "details": {"array": [3, 1, 2]}},
+    )
+
+
+def content(record: Record) -> Mapping[str, JSON]:
+    assert isinstance(record.payload, Mapping)
+    return record.payload
+
+
+def resources(record: Record) -> tuple[JSON, ...]:
+    items = content(record)["resources"]
+    assert isinstance(items, tuple)
+    return items
 
 
 def graph_json(result: Graph) -> str:
@@ -26,7 +80,7 @@ def graph_json(result: Graph) -> str:
 
 
 def resolve_published(catalog: Catalog, ref: Ref, *, lockfile: Path | None = None) -> Graph:
-    """Resolve the published root itself through the public API."""
+    """Resolve the published root itself through the catalog."""
     return Graph(catalog, Ref.from_fields(**ref.to_dict()), lockfile=lockfile)
 
 
@@ -45,7 +99,7 @@ def local_record(
 def rtl_recipe(ref: Ref, fields: str = "") -> str:
     """Write small standalone recipe declarations for inline RTL fixtures."""
     return (
-        "from vectra_rtl.recipes import RtlRecipe\n"
+        "from vectra.api import ComponentKind, RtlRecipe\n"
         "\n"
         "class Recipe(RtlRecipe):\n"
         f"    name = {ref.package_name!r}\n"
@@ -67,5 +121,5 @@ def locked_recipe(catalog: Catalog, path: Path, *, commit: bool = False) -> Pack
     lockfile = recipe.lockfile
     create_lockfile(catalog, lockfile.parent)
     if commit:
-        commit_lockfile(lockfile)
+        git_commit(lockfile.parent, {lockfile.name: lockfile.read_bytes()}, push=True)
     return recipe

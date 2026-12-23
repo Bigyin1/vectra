@@ -1,9 +1,0 @@
-# yaml-language-server: $schema=../../../../../schemas/sources.schema.json
-filesets:
-  rtl: {add: [cpu.sv]}
-
-targets:
-  default: {filesets: [rtl]}
-  synth:
-    filesets: [rtl]
-    tops: [cpu]

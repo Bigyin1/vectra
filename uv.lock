@@ -8,17 +8,6 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 
-[manifest]
-members = [
-    "vectra",
-    "vectra-cells",
-    "vectra-dft",
-    "vectra-physical",
-    "vectra-rtl",
-    "vectra-stub-flow",
-    "vectra-stub-tools",
-]
-
 [[package]]
 name = "annotated-doc"
 version = "0.0.5"
@@ -677,6 +666,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/bb/49/441199f5970812a82783c8841d579b6956dd62279e1117237f055bd23368/dulwich-1.2.19-cp315-cp315t-win32.whl", hash = "sha256:b1e763816c16637cc0ccfdb6d6c927e41e4ff40c7d52bf69017360a33b42cffd", size = 1111024, upload-time = "2026-10-22T10:06:50.19Z" },
     { url = "https://files.pythonhosted.org/packages/39/c6/1ba5ff4a5cba18360bc52ee098d7116e8e4fedb8a153b54923a4ec8efae1/dulwich-1.2.19-cp315-cp315t-win_amd64.whl", hash = "sha256:3983613d7027c60085bf9e3b3ff05591fb48ec34db5498e25de4e708dcb37039", size = 1128824, upload-time = "2026-10-22T10:06:51.871Z" },
     { url = "https://files.pythonhosted.org/packages/f3/f1/f8abd5626e413c356a70aef0804893895dbc75de770cec87dba72302c577/dulwich-1.2.19-py3-none-any.whl", hash = "sha256:efe585c9c2a921a26136dc2fba785faafb16d5eed39ea6d40c5dd1cd8140f0a3", size = 755694, upload-time = "2026-10-22T10:06:53.357Z" },
+]
+
+[[package]]
+name = "edalize"
+version = "0.6.8"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "jinja2" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5e/77/e7b0f6b96c6eafdb798a8b7a4c76c064522d94aecb7fc0ea442ff7d6291b/edalize-0.6.8.tar.gz", hash = "sha256:d1d2b9d441789c718e7480c9c4ce55fd39b463f2a7f0f328da1daed7179b1e72", size = 397573, upload-time = "2026-04-24T21:18:51.276Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/33/35/dc7aeba94c4514394ecd8528e271a6dcdf92c41106b4bc03c84b0f7f9dd9/edalize-0.6.8-py3-none-any.whl", hash = "sha256:e8d8287358dac914fa68d388c468dd62eb39f7d1402c95bdb89f85a73593c0ba", size = 179483, upload-time = "2026-04-24T21:18:48.557Z" },
 ]
 
 [[package]]
@@ -1774,15 +1775,23 @@ source = { editable = "." }
 dependencies = [
     { name = "conan" },
     { name = "frozendict" },
+    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pathspec" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "rich" },
+    { name = "typer" },
     { name = "typing-extensions" },
 ]
 
 [package.optional-dependencies]
-cli = [
-    { name = "rich" },
-    { name = "typer" },
+edalize = [
+    { name = "edalize" },
+]
+slang = [
+    { name = "pyslang-py310" },
 ]
 testing = [
     { name = "conan-server" },
@@ -1792,172 +1801,45 @@ testing = [
 dev = [
     { name = "conan-server" },
     { name = "dulwich" },
+    { name = "edalize" },
     { name = "jinja2" },
     { name = "mypy" },
+    { name = "pyslang-py310" },
     { name = "pytest" },
     { name = "pytest-benchmark" },
     { name = "pytest-cov" },
     { name = "ruff" },
     { name = "typer" },
-    { name = "vectra-rtl", extra = ["slang"] },
-    { name = "vectra-stub-flow" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "conan", specifier = ">=2.35,<2.36" },
     { name = "conan-server", marker = "extra == 'testing'", specifier = ">=2.35,<2.36" },
+    { name = "edalize", marker = "extra == 'edalize'", specifier = "==0.6.8" },
     { name = "frozendict", specifier = ">=2.4.7,<3" },
+    { name = "networkx", specifier = ">=3.4.2,<4" },
+    { name = "pathspec", specifier = ">=1.1,<2" },
     { name = "pydantic", specifier = ">=2.14,<3" },
+    { name = "pyslang-py310", marker = "extra == 'slang'", specifier = "==12.2.0" },
     { name = "pyyaml", specifier = ">=6,<7" },
-    { name = "rich", marker = "extra == 'cli'", specifier = ">=13.8,<16" },
-    { name = "typer", marker = "extra == 'cli'", specifier = ">=0.24,<1" },
+    { name = "rich", specifier = ">=13.8,<16" },
+    { name = "typer", specifier = ">=0.24,<1" },
     { name = "typing-extensions", specifier = ">=4.12,<5" },
 ]
-provides-extras = ["cli", "testing"]
+provides-extras = ["slang", "edalize", "testing"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "conan-server", specifier = ">=2.35,<2.36" },
     { name = "dulwich", specifier = ">=1.2.18,<2" },
+    { name = "edalize", specifier = "==0.6.8" },
     { name = "jinja2", specifier = ">=3.1,<4" },
     { name = "mypy", specifier = ">=1.18" },
+    { name = "pyslang-py310", specifier = "==12.2.0" },
     { name = "pytest", specifier = ">=8.4" },
     { name = "pytest-benchmark", specifier = ">=5.3,<6" },
     { name = "pytest-cov", specifier = ">=6" },
     { name = "ruff", specifier = ">=0.14" },
     { name = "typer", specifier = ">=0.24,<1" },
-    { name = "vectra-rtl", extras = ["slang"], editable = "extensions/rtl" },
-    { name = "vectra-stub-flow", editable = "examples/stub-flow" },
-]
-
-[[package]]
-name = "vectra-cells"
-version = "0.1.0"
-source = { editable = "extensions/cells" }
-dependencies = [
-    { name = "vectra" },
-    { name = "vectra-physical" },
-]
-
-[package.optional-dependencies]
-rtl = [
-    { name = "vectra-rtl" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "vectra", editable = "." },
-    { name = "vectra-physical", editable = "extensions/physical" },
-    { name = "vectra-rtl", marker = "extra == 'rtl'", editable = "extensions/rtl" },
-]
-provides-extras = ["rtl"]
-
-[[package]]
-name = "vectra-dft"
-version = "0.1.0"
-source = { editable = "extensions/dft" }
-dependencies = [
-    { name = "vectra" },
-]
-
-[package.optional-dependencies]
-physical = [
-    { name = "vectra-physical" },
-]
-rtl = [
-    { name = "vectra-rtl" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "vectra", editable = "." },
-    { name = "vectra-physical", marker = "extra == 'physical'", editable = "extensions/physical" },
-    { name = "vectra-rtl", marker = "extra == 'rtl'", editable = "extensions/rtl" },
-]
-provides-extras = ["rtl", "physical"]
-
-[[package]]
-name = "vectra-physical"
-version = "0.1.0"
-source = { editable = "extensions/physical" }
-dependencies = [
-    { name = "vectra" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "vectra", editable = "." }]
-
-[[package]]
-name = "vectra-rtl"
-version = "0.1.0"
-source = { editable = "extensions/rtl" }
-dependencies = [
-    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "pathspec" },
-    { name = "vectra" },
-]
-
-[package.optional-dependencies]
-cli = [
-    { name = "vectra", extra = ["cli"] },
-]
-slang = [
-    { name = "pyslang-py310" },
-    { name = "vectra", extra = ["cli"] },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "networkx", specifier = ">=3.4.2,<4" },
-    { name = "pathspec", specifier = ">=1.1,<2" },
-    { name = "pyslang-py310", marker = "extra == 'slang'", specifier = "==12.2.0" },
-    { name = "vectra", editable = "." },
-    { name = "vectra", extras = ["cli"], marker = "extra == 'cli'", editable = "." },
-    { name = "vectra", extras = ["cli"], marker = "extra == 'slang'", editable = "." },
-]
-provides-extras = ["slang", "cli"]
-
-[[package]]
-name = "vectra-stub-flow"
-version = "0.1.0"
-source = { editable = "examples/stub-flow" }
-dependencies = [
-    { name = "typer" },
-    { name = "vectra", extra = ["cli"] },
-    { name = "vectra-cells", extra = ["rtl"] },
-    { name = "vectra-dft", extra = ["physical", "rtl"] },
-    { name = "vectra-physical" },
-    { name = "vectra-rtl", extra = ["cli"] },
-    { name = "vectra-stub-tools" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "typer", specifier = ">=0.24,<1" },
-    { name = "vectra", extras = ["cli"], editable = "." },
-    { name = "vectra-cells", extras = ["rtl"], editable = "extensions/cells" },
-    { name = "vectra-dft", extras = ["rtl", "physical"], editable = "extensions/dft" },
-    { name = "vectra-physical", editable = "extensions/physical" },
-    { name = "vectra-rtl", extras = ["cli"], editable = "extensions/rtl" },
-    { name = "vectra-stub-tools", editable = "examples/stub-tools" },
-]
-
-[[package]]
-name = "vectra-stub-tools"
-version = "0.1.0"
-source = { editable = "examples/stub-tools" }
-dependencies = [
-    { name = "vectra" },
-    { name = "vectra-physical" },
-    { name = "vectra-rtl" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "vectra", editable = "." },
-    { name = "vectra-physical", editable = "extensions/physical" },
-    { name = "vectra-rtl", editable = "extensions/rtl" },
 ]

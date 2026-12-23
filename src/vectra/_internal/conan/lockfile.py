@@ -9,10 +9,11 @@ from conan.api.model import RecipeReference  # type: ignore[import-untyped]
 from conan.api.subapi.lockfile import LockfileAPI  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
 
-from ...api.errors import CatalogError, InvalidPackage
+from ..errors import InvalidPackage
 from ..log_sections import error_detail
+from .graph import test_requirement_args
 from .output import conan_output
-from .types import NativeAPI, NativeGraph
+from .types import NativeAPI
 
 if TYPE_CHECKING:
     from .commands import ConanCommands
@@ -30,22 +31,15 @@ def _unpinned_references(path: Path) -> set[str]:
     return unpinned
 
 
-def development_args(dev: bool) -> tuple[str, ...]:
-    """Activate optional inputs only on the root consumer."""
-    return ("--conf:host", "&:user.vectra:dev=True") if dev else ()
-
-
-def create_lockfile(
-    client: ConanCommands, recipe: Path, *, update: bool = False, dev: bool = False
-) -> Path:
+def create_lockfile(client: ConanCommands, recipe: Path, *, update: bool = False) -> Path:
     """Resolve the recipe afresh and write its native lockfile alongside it."""
     output = recipe.with_name("conan.lock")
     client.run(
         "lock",
         "create",
         str(recipe),
-        f"--lockfile={output}" if dev and output.exists() and not update else "--lockfile=",
-        *development_args(dev),
+        *test_requirement_args(dev=True),
+        "--lockfile=",
         "--lockfile-out",
         str(output),
         *(("--update",) if update else ()),
@@ -67,18 +61,6 @@ def validate_release_lockfile(path: Path) -> None:
             f"Release lockfile {path} has dependencies without recipe revisions: {refs}. "
             "Run 'lock' without active editable packages before publishing."
         )
-
-
-def save_lockfile(graph: NativeGraph, output: Path) -> None:
-    """Let Conan create an opaque lockfile from an already resolved graph."""
-    try:
-        with conan_output():
-            lockfile = LockfileAPI.update_lockfile(None, graph, clean=True)
-            LockfileAPI.save_lockfile(lockfile, str(output))
-    except (ConanException, OSError) as error:
-        raise CatalogError(
-            f"Could not save dependency lockfile {output}: {error_detail(error)}"
-        ) from error
 
 
 def check_lock_editables(conan: NativeAPI) -> None:

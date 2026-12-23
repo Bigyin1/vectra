@@ -1,78 +1,96 @@
-"""Validation and projection of a native Conan graph, without package I/O."""
+"""Read the host dependencies selected by Conan."""
 
 from __future__ import annotations
 
-from ...api.errors import InvalidPackage
-from ...api.records import Ref
+from collections.abc import Iterator
+
+from ..errors import InvalidPackage
+from ..packages.records import Ref
 from .types import (
+    NativeDependencies,
     NativeGraph,
     NativeNode,
     NativePackage,
+    NativeRequirement,
     declared_requirements,
-    is_editable,
-    missing_binary,
 )
 
 
-class ResolvedConanGraph:
-    """A native resolution with checked host dependencies and exact references."""
+def test_requirement_args(*, dev: bool) -> tuple[str, ...]:
+    """Only the project under development can contribute test requirements."""
+    return (
+        "--conf:host",
+        "~&:tools.graph:skip_test=True",
+        "--conf:host",
+        f"&:tools.graph:skip_test={not dev}",
+        "--conf:build",
+        "*:tools.graph:skip_test=True",
+    )
 
-    def __init__(self, graph: NativeGraph) -> None:
-        self.native = graph
-        self.hosts = self._host_nodes()
-        self.nodes: dict[Ref, NativeNode] = {}
-        selected: dict[str, Ref] = {}
-        for package in graph.root.conanfile.dependencies.host.topological_sort.values():
-            self._validate_package(package)
-            ref = Ref(package.ref.repr_notime())
-            if selected.setdefault(ref._logical, ref) != ref:
-                raise InvalidPackage(f"Conan selected multiple revisions for {ref._logical}")
-            if str(ref) not in self.hosts:
-                raise InvalidPackage(f"Conan did not return the recipe for {ref}")
-            node = self.hosts[str(ref)]
-            data = package.conan_data or {}
-            if missing_binary(node) and "vectra" in data and data.get("package_id_mode"):
-                raise InvalidPackage(f"Missing Conan binary for {ref}:{node.pref.package_id}")
-            self.nodes[ref] = node
-        if graph.options_conflicts:
-            details = ", ".join(
-                f"{ref} ({', '.join(options)})" for ref, options in graph.options_conflicts.items()
-            )
-            raise InvalidPackage(f"Incompatible Conan options for {details}")
 
-    def _host_nodes(self) -> dict[str, NativeNode]:
-        """The graph owns the recipe instances, dependency interfaces only supply order."""
-        hosts = {}
-        for node in self.native.nodes:
-            for reference in declared_requirements(node.conanfile):
-                Ref(reference)
-            if node is self.native.root or node.ref is None or node.conanfile.context != "host":
-                continue
-            hosts[node.ref.repr_notime()] = node
-        return hosts
+def input_scope(requirement: NativeRequirement) -> str:
+    """Describe an edge, not the package it points to."""
+    if requirement.build:
+        return "tool"
+    if requirement.test:
+        return "dev"
+    return "runtime" if requirement.visible else "build"
 
-    @property
-    def editable_references(self) -> set[Ref]:
-        return {ref for ref, node in self.nodes.items() if is_editable(node)}
 
-    def package(self, ref: Ref) -> NativePackage:
-        if ref not in self.nodes:
-            raise InvalidPackage(f"Conan did not select the requested revision for {ref}")
-        return self.nodes[ref].conanfile
+def host_inputs(
+    package: NativePackage, *, direct: bool = False, public_only: bool = False
+) -> NativeDependencies:
+    """Use Conan's host selection, including active tests of the working recipe."""
+    traits = {"build": False, "skip": False}
+    if direct:
+        traits["direct"] = True
+    if public_only:
+        traits.update(visible=True, test=False)
+    return package.dependencies.filter(traits)
 
-    def validate_root(self, ref: Ref) -> None:
-        native_ref = self.native.root.ref
-        if native_ref is not None and native_ref.name is not None:
-            package = self.native.root.conanfile
-            if str(package.ref) != str(ref):
-                raise InvalidPackage("Conan graph root differs from the requested reference")
-            self._validate_package(package)
-        elif any(key.package_name == ref.package_name for key in self.nodes):
-            raise InvalidPackage(f"Dependency cycle through the local root {ref}")
 
-    @staticmethod
-    def _validate_package(package: NativePackage) -> None:
-        if package.context != "host" or package.settings.dumps():
-            raise InvalidPackage("Conan settings and build dependencies are unsupported")
-        if tuple(package.dependencies.build.values()):
-            raise InvalidPackage("Build requirements are unsupported")
+def validate_graph(graph: NativeGraph) -> None:
+    """Check Vectra constraints on the graph selected by Conan."""
+    if graph.options_conflicts:
+        details = ", ".join(
+            f"{ref} ({', '.join(options)})" for ref, options in graph.options_conflicts.items()
+        )
+        raise InvalidPackage(f"Incompatible Conan options for {details}")
+    for node in graph.nodes:
+        if node.conanfile.context != "host":
+            continue
+        for reference in declared_requirements(node.conanfile):
+            Ref(reference)
+    for package in host_inputs(graph.root.conanfile).values():
+        _validate_package(package)
+
+
+def validate_root(graph: NativeGraph, root: Ref) -> None:
+    validate_graph(graph)
+    if graph.root.ref is not None and graph.root.ref.name is not None:
+        if str(graph.root.ref) != str(root):
+            raise InvalidPackage("Conan graph root differs from the requested reference")
+        _validate_package(graph.root.conanfile)
+    elif any(
+        dep.ref.name == root.package_name for dep in host_inputs(graph.root.conanfile).values()
+    ):
+        raise InvalidPackage(f"Dependency cycle through the local root {root}")
+
+
+def host_nodes(graph: NativeGraph, *, direct: bool = False) -> Iterator[tuple[str, NativeNode]]:
+    """Pair Conan's dependency order with the loaded recipe and editable status."""
+    # Only index the consumer's own edges. Private branches elsewhere in graph.nodes
+    # can contain skipped copies of the same ref. Conan may also alias requirement keys.
+    nodes = {
+        dep.node.ref: dep.node for edge, dep in graph.root.transitive_deps.items() if not edge.build
+    }
+    selected = host_inputs(graph.root.conanfile, direct=direct)
+    if not direct:
+        selected = selected.topological_sort
+    for requirement, package in selected.items():
+        yield input_scope(requirement), nodes[package.ref]
+
+
+def _validate_package(package: NativePackage) -> None:
+    if package.settings.dumps():
+        raise InvalidPackage("Conan settings are unsupported for Vectra host packages")

@@ -14,9 +14,9 @@ from tests.fixture_publication import create_lockfile, export_recipe, publish, r
 from tests.graph_helpers import Graph
 from tests.helpers import local_record, resolve_published
 from tests.native_recipes import LocalRecipe
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
-from vectra.api.records import Record, Ref
+from vectra._internal.errors import CatalogError, Conflict, InvalidPackage, NotFound
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Record, Ref
 from vectra.testing.configuration import configured_home
 
 pytestmark = pytest.mark.conan
@@ -28,10 +28,10 @@ def conan_catalog(catalog: Catalog) -> Catalog:
 
 
 def record(
-    kind: str = "rtl", version: str = "1.0", name: str = "cpu", *, package_type: str = "default"
+    kind: str = "rtl", version: str = "1.0", name: str = "cpu", *, package_type: str | None = None
 ) -> Record:
     return Record(
-        Ref.from_fields(f"soc.{name}.{kind}.{package_type}", version),
+        Ref.from_fields("soc", name, kind, package_type, version),
         {"files": [f"{name}.{kind}"]},
     )
 
@@ -55,7 +55,7 @@ def test_publish_uses_one_export_pkg_without_graph_or_export_commands(
     )
     assert published.ref.without_revision() == record().ref
     assert sum(arguments[0] == "export-pkg" for arguments in operations) == 1
-    assert not any(arguments[0] == "export" for arguments in operations)
+    assert not any(arguments[0] in {"export", "cache"} for arguments in operations)
     assert not any(arguments[:2] == ("graph", "info") for arguments in operations)
 
 
@@ -75,7 +75,7 @@ def test_publish_rejects_invalid_resolved_metadata_before_exporting(
     conan_catalog: Catalog,
 ) -> None:
     dependency = publish(conan_catalog, FIXTURE_RECIPE, local_record(record()))
-    directory = conan_catalog._stored_recipe(dependency.ref).directory
+    directory = conan_catalog._package(dependency.ref).recipe().directory
     path = directory / "conandata.yml"
     data = yaml.safe_load(path.read_text())
     data["vectra"] = []
@@ -106,7 +106,7 @@ def test_conan_round_trip_search_and_project_lockfile(
     assert tuple(sorted(expected.edges)) == ((be.ref, rtl.ref),)
     assert len(expected.records) == 2
     assert Graph(catalog, Ref.from_fields(**be.ref.to_dict())).dependencies()[0] == stored
-    folder = conan_catalog._stored_recipe(be.ref).directory
+    folder = conan_catalog._package(be.ref).recipe().directory
     assert not (folder / "conan.lock").exists()
     lockfile = Graph(
         conan_catalog,
@@ -187,7 +187,7 @@ def test_external_ci_recipe_is_readable(conan_catalog: Catalog, tmp_path: Path) 
     assert tuple(sorted(graph.edges)) == ((graph.record.ref, rtl.ref),)
 
 
-@pytest.mark.parametrize("damage", ["missing", "invalid-yaml", "invalid-schema", "invalid-path"])
+@pytest.mark.parametrize("damage", ["missing", "invalid-yaml", "invalid-kind", "invalid-path"])
 def test_corrupt_recipe_is_an_error(conan_catalog: Catalog, damage: str) -> None:
     rtl, be = (
         record(),
@@ -195,12 +195,12 @@ def test_corrupt_recipe_is_an_error(conan_catalog: Catalog, damage: str) -> None
     )
     rtl = publish(conan_catalog, FIXTURE_RECIPE, local_record(rtl))
     be = publish(conan_catalog, FIXTURE_RECIPE, local_record(be), dependencies=(rtl.ref,))
-    path = conan_catalog._stored_recipe(be.ref).directory / "conandata.yml"
+    path = conan_catalog._package(be.ref).recipe().directory / "conandata.yml"
     data = yaml.safe_load(path.read_text())
     if damage == "missing":
         del data["vectra"]
-    elif damage == "invalid-schema":
-        data["vectra"]["interfaces"] = {"test": {"version": "broken"}}
+    elif damage == "invalid-kind":
+        data["vectra"]["component_kind"] = "unknown-kind"
     else:
         data["vectra"]["files"] = ["../escape"]
     path.write_text("invalid: [" if damage == "invalid-yaml" else yaml.safe_dump(data))
@@ -216,7 +216,7 @@ def test_upload_failure_is_reported_for_the_single_package(
     root = record()
 
     def fail_upload(reference: str) -> None:
-        assert reference.startswith("soc.cpu.rtl.default/1.0#")
+        assert reference.startswith("soc.cpu.rtl/1.0#")
         raise CatalogError("simulated lost response")
 
     monkeypatch.setattr(conan_catalog._client, "upload", fail_upload)
@@ -246,7 +246,7 @@ def test_native_graph_uses_explicit_home_without_changing_process_state(
     ambient_home = tmp_path / "unrelated-home"
     monkeypatch.setenv("CONAN_HOME", str(ambient_home))
     cwd = Path.cwd()
-    graph = conan_catalog._client.graph(conan_catalog._stored_recipe(root.ref).directory)
+    graph = conan_catalog._client.graph(conan_catalog._package(root.ref).recipe().directory)
     assert tuple(graph.root.conanfile.dependencies.host.topological_sort.values()) == ()
     assert graph.root.conanfile.recipe_folder is not None
     assert Path(graph.root.conanfile.recipe_folder).is_relative_to(conan_catalog._client.home)
@@ -266,7 +266,7 @@ def test_native_graph_reports_missing_pinned_dependency(conan_catalog: Catalog) 
     conan_catalog._client.run("remove", str(rtl.ref), "--remote", "catalog-test", "--confirm")
     conan_catalog._client.run("remove", str(rtl.ref), "--confirm")
     with pytest.raises(CatalogError):
-        conan_catalog._client.graph(conan_catalog._stored_recipe(macro.ref).directory)
+        conan_catalog._client.graph(conan_catalog._package(macro.ref).recipe().directory)
 
 
 def test_native_api_failure_is_a_catalog_error(
@@ -319,7 +319,7 @@ def test_native_graph_rejects_an_unlocked_transitive_dependency(
     conan_catalog._client.run(
         "lock",
         "remove",
-        "--requires=soc.leaf.rtl.default/*",
+        "--requires=soc.leaf.rtl/*",
         "--lockfile",
         str(lock_path),
         "--lockfile-out",

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,15 +10,14 @@ import pytest
 import typer
 from requests.exceptions import ConnectionError as HttpConnectionError
 from typer.testing import CliRunner
-from vectra_rtl.cli import add_slang_command
 
 from tests.helpers import write_rtl_recipe
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Ref
-from vectra.api.workspace import Workspace
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.packages.workspace import Workspace
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import add_lock_command
+from vectra.tools.cli import add_lock_command, add_slang_command
 
 
 def _lock_app(catalog: Catalog) -> typer.Typer:
@@ -80,8 +78,9 @@ def test_editable_workspace_uses_the_existing_release_lock(
     workspace.init()
     monkeypatch.chdir(recipe.parent)
     monkeypatch.setenv("CONAN_HOME", str(catalog._client.home))
+    from vectra.tools.main import app
 
-    runner, app = CliRunner(), import_module("vectra_stub_flow.rtl.cli").app
+    runner = CliRunner()
     result = runner.invoke(app, ["lock"])
     assert result.exit_code == 0, result.output
     lockfile = recipe.with_name("conan.lock")
@@ -101,9 +100,9 @@ def test_editable_workspace_uses_the_existing_release_lock(
     assert "Conan editable packages are active: demo.dep/1.0" in result.stderr
     assert lockfile.read_bytes() == original
 
-    result = runner.invoke(app, ["lint"])
+    result = runner.invoke(app, ["sources", "-o", "inputs.f"])
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout)["sources"] == ["editable.sv"]
+    assert "editable.sv" in Path("inputs.f").read_text()
     assert lockfile.read_bytes() == original
 
 
@@ -124,4 +123,4 @@ def test_publication_rejects_old_lock_entries_without_revisions(tmp_path: Path, 
 
     message = r"dependencies without recipe revisions: demo\.dep/1\.0"
     with pytest.raises(InvalidPackage, match=message):
-        catalog.prepare(recipe).publish()
+        catalog.publish(recipe)

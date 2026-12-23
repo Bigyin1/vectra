@@ -16,30 +16,22 @@ jobs:
       - run: uv run --frozen ruff check .
       - run: uv run --frozen ruff format --check .
       - run: uv run --frozen mypy
-      - run: uv build --all-packages
-      - name: Test the core wheel without extensions
+      - run: uv build
+      - name: Test the installed wheel without optional EDA tools
         run: |
           uv venv .core-test
-          uv export --frozen --all-packages --no-emit-workspace --no-hashes > .core-test/constraints.txt
-          uv pip install --python .core-test/bin/python -c .core-test/constraints.txt dist/vectra-*.whl pytest conan-server dulwich
-          .core-test/bin/python -c "from importlib.util import find_spec; assert find_spec('vectra_rtl') is None and find_spec('pyslang') is None"
-          .core-test/bin/python -m pytest -o addopts="" tests/test_stage_runtime.py tests/test_stage_context.py tests/test_interfaces.py
-      - name: Test installed extension wheels
-        run: |
-          uv pip install --python .core-test/bin/python --no-index dist/vectra_dft-*.whl
-          .core-test/bin/python -c "import vectra_dft"
-          uv pip install --python .core-test/bin/python --no-index dist/vectra_physical-*.whl
-          .core-test/bin/python -m pytest -o addopts="" tests/test_extensions.py
-          uv pip install --python .core-test/bin/python -c .core-test/constraints.txt dist/vectra_rtl-*.whl
-          .core-test/bin/python -c "from importlib.util import find_spec; assert find_spec('vectra_cells') is None and find_spec('vectra_stub_flow') is None"
-          .core-test/bin/python -m pytest -o addopts="" tests/test_rtl_providers.py
-          uv pip install --python .core-test/bin/python --no-index dist/vectra_stub_tools-*.whl
-          .core-test/bin/python -m pytest -o addopts="" tests/test_standalone_synthesis.py
-          uv pip install --python .core-test/bin/python -c .core-test/constraints.txt dist/vectra_cells-*.whl
-          .core-test/bin/python -c "from vectra_cells.recipes import CompiledMemoryRecipe, TechnologyLibraryRecipe"
-          uv pip install --python .core-test/bin/python -c .core-test/constraints.txt dist/vectra_stub_flow-*.whl
-          .core-test/bin/vectra-stub-be --help
-          .core-test/bin/python -m pytest -o addopts="" tests/test_external_soft_ip.py
+          uv export --frozen --no-emit-project --no-hashes > .core-test/constraints.txt
+          uv pip install --python .core-test/bin/python -c .core-test/constraints.txt dist/vectra-*.whl
+          source .core-test/bin/activate
+          python -c "from importlib.util import find_spec; assert find_spec('edalize') is None and find_spec('pyslang') is None"
+          cd "$(mktemp -d)"
+          export CONAN_HOME="$PWD/conan-home"
+          conan profile detect
+          mkdir demo && cd demo
+          vectra init demo.counter
+          echo 'module counter; endmodule' > counter.sv
+          vectra lock
+          vectra sources | grep -F counter.sv
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -49,7 +41,8 @@ jobs:
         with:
           version: "0.13.4"
       - run: uv sync --frozen
-      - run: uv run --frozen pytest --cov=vectra --cov=vectra_rtl --cov=vectra_physical --cov=vectra_dft --cov=vectra_cells --cov-fail-under=95
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: uv run --frozen pytest --cov=vectra --cov-fail-under=95
   rtl-corpus:
     runs-on: ubuntu-latest
     timeout-minutes: 10

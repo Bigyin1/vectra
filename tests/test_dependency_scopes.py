@@ -1,0 +1,208 @@
+"""Exercise native Conan scopes through Vectra's CLI and an isolated registry."""
+
+from pathlib import Path
+
+import pytest
+import yaml  # type: ignore[import-untyped]
+from typer.testing import CliRunner
+
+from tests.fixture_publication import create_lockfile as editable_lock
+from tests.helpers import write_rtl_recipe
+from tests.operation_trace import trace_operations
+from tests.sandbox import Sandbox
+from vectra._internal.conan.lockfile import create_lockfile
+from vectra._internal.errors import CatalogError
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.packages.workspace import Workspace
+from vectra.testing import LocalServer
+from vectra.tools.main import app
+
+pytestmark = pytest.mark.conan_remote
+_MANIFEST = "filesets: {rtl: {add: ['*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
+
+
+def _command(catalog: Catalog, project: Path, *args: str) -> str:
+    result = CliRunner().invoke(
+        app, ["--conan-home", str(catalog._client.home), *args, "--recipe", str(project)]
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    return result.stdout.strip()
+
+
+def _rtl(env: Sandbox, name: str, *dependencies: str) -> None:
+    env.publish(
+        env.package(
+            Ref(f"demo.{name}/1.0"),
+            sources={
+                "sources.yaml": _MANIFEST,
+                f"{name}.sv": f"module {name}; endmodule\n",
+            },
+            files={"result": name},
+        ),
+        dependencies=tuple(Ref(f"demo.{dep}/1.0") for dep in dependencies),
+    )
+
+
+def _stage(env: Sandbox, name: str, declarations: str) -> Path:
+    folder = env.root / name
+    folder.mkdir()
+    path = folder / "conanfile.py"
+    path.write_text(
+        "from vectra.api import PackageRecipe\nclass Stage(PackageRecipe):\n"
+        f"    name = 'demo.{name}'\n    version = '1.0'\n"
+        "    outputs = {'result': 'result.txt'}\n" + declarations
+    )
+    (folder / "result.txt").write_text(name)
+    create_lockfile(env.catalog._client, path)
+    return path
+
+
+def test_private_rtl_is_available_to_dft_but_skipped_for_its_consumer(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _rtl(env, "base")
+    _rtl(env, "core", "base")
+    _rtl(env, "vip")
+    dft = _stage(
+        env,
+        "cpu.dft.output",
+        "    test_requires = 'demo.vip/1.0'\n"
+        "    def requirements(self):\n"
+        "        self.build_input('demo.core/1.0')\n",
+    )
+    assert "demo.vip" in (dft.parent / "conan.lock").read_text()
+    reader = env.new_catalog()
+    with trace_operations() as trace:
+        files = _command(reader, dft, "sources", "--input", "demo.core")
+    assert [Path(f).name for f in files.splitlines()] == ["base.sv", "core.sv"]
+    assert trace.installs == 1 and trace.package_downloads == trace.source_clones == 2
+
+    _check_dev_inputs(reader, dft)
+    record = env.catalog.publish(env.catalog.read_recipe(dft))
+    metadata = env.catalog._client.cache_path(str(record.ref)) / "conandata.yml"
+    assert "demo.vip" not in metadata.read_text()
+    assert "demo.core" in metadata.read_text()
+    synthesis = _stage(env, "cpu.be.netlist", "    requires = 'demo.cpu.dft.output/1.0'\n")
+    assert "demo.vip" not in (synthesis.parent / "conan.lock").read_text()
+    with trace_operations() as downstream:
+        path = _command(env.new_catalog(), synthesis, "install", "--dev")
+    groups = yaml.safe_load(Path(path).read_text())["inputs"]
+    assert list(groups) == ["dft.output"]
+    assert groups["dft.output"][0]["scope"] == "runtime"
+    assert downstream.recipe_downloads == 3
+    assert downstream.package_downloads == 1 and downstream.source_clones == 0
+
+
+def _check_dev_inputs(reader: Catalog, dft: Path) -> None:
+    recipe = reader.read_recipe(dft)
+    regular = reader.resolve(recipe)
+    development = reader.resolve(recipe, dev=True)
+    assert regular.root.pref.package_id
+    assert regular.root.pref.package_id == development.root.pref.package_id
+    assert "demo.vip" not in _command(reader, dft, "tree")
+    tree = _command(reader, dft, "tree", "--dev")
+    assert "demo.core/1.0 [build]" in tree and "demo.vip/1.0 [dev]" in tree
+    assert "demo.base/1.0 [runtime]" in tree
+    assert _command(reader, dft, "sources", "--input", "demo.vip", "--dev").endswith("vip.sv")
+    path = Path(_command(reader, dft, "install", "--dev"))
+    rtl = yaml.safe_load(path.read_text())["inputs"]["rtl"]
+    assert [item["scope"] for item in rtl] == ["build", "dev"]
+    _command(reader, dft, "install")
+    assert [item["scope"] for item in yaml.safe_load(path.read_text())["inputs"]["rtl"]] == [
+        "build"
+    ]
+
+
+def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _rtl(env, "shared")
+    _rtl(env, "helper")
+    _rtl(env, "vip", "helper", "shared")
+    top = write_rtl_recipe(
+        tmp_path,
+        Ref("demo.top/1.0"),
+        "    requires = 'demo.shared/1.0'\n"
+        "    def build_requirements(self):\n"
+        "        self.test_requires('demo.vip/1.0')\n",
+    )
+    (tmp_path / "sources.yaml").write_text(
+        "filesets: {rtl: {add: [top.sv]}}\ntargets: {default: {filesets: [rtl], tops: [top]}}\n"
+    )
+    (tmp_path / "top.sv").write_text("module top; vip dut(); endmodule\n")
+    create_lockfile(env.catalog._client, top)
+    reader = env.new_catalog()
+    normal = _command(reader, top, "sources", "-t", "sim")
+    assert [Path(f).name for f in normal.splitlines()] == ["shared.sv", "top.sv"]
+    dev = _command(reader, top, "sources", "-t", "sim", "--dev")
+    files = [Path(f).name for f in dev.splitlines()]
+    assert sorted(files) == ["helper.sv", "shared.sv", "top.sv", "vip.sv"]
+    assert files.index("helper.sv") < files.index("vip.sv") < files.index("top.sv")
+    assert "passed" in _command(reader, top, "slang", "--dev")
+    for tool in ("xcelium", "icarus"):
+        args = (tool, "sim" if tool == "xcelium" else "run", "--generate-only")
+        folder = Path(_command(reader, top, *args))
+        assert "vip.sv" in (folder / "edam.json").read_text()
+        _command(reader, top, *args, "--no-dev")
+        assert "vip.sv" not in (folder / "edam.json").read_text()
+
+
+def test_private_edges_of_editable_dependency_stay_private(
+    conan_server: LocalServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _rtl(env, "hidden")
+    _rtl(env, "shared")
+    for name, fields in (
+        (
+            "block",
+            "    def requirements(self):\n"
+            "        self.build_input('demo.hidden/1.0')\n"
+            "        self.requires('demo.shared/1.0', visible=False)\n",
+        ),
+        ("top", "    requires = ('demo.block/1.0', 'demo.shared/1.0')\n"),
+    ):
+        directory = tmp_path / name
+        write_rtl_recipe(directory, Ref(f"demo.{name}/1.0"), fields)
+        (directory / "sources.yaml").write_text(_MANIFEST)
+        (directory / f"{name}.sv").write_text(f"module {name}; endmodule\n")
+    workspace = Workspace(env.catalog, tmp_path / "top/conanws.yml")
+    workspace.add(tmp_path / "block")
+    monkeypatch.chdir(tmp_path / "top")
+    editable_lock(env.catalog, tmp_path / "top")
+    top = tmp_path / "top/conanfile.py"
+    files = _command(env.catalog, top, "sources", "--dev")
+    assert sorted(Path(f).name for f in files.splitlines()) == ["block.sv", "shared.sv", "top.sv"]
+    tree = _command(env.catalog, top, "tree", "--dev")
+    assert "demo.hidden" not in tree and tree.count("demo.shared") == 1
+
+
+def test_native_tool_is_not_an_artifact_input(conan_server: LocalServer, tmp_path: Path) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    env.publish(env.package(Ref("demo.generator/1.0"), files={"generator": "script"}))
+    path = _stage(env, "scripts", "    tool_requires = 'demo.generator/1.0'\n")
+    assert "demo.generator/1.0 [tool]" in _command(env.catalog, path, "tree")
+    manifest = Path(_command(env.catalog, path, "install"))
+    assert yaml.safe_load(manifest.read_text()) == {"inputs": {}}
+    env.catalog.publish(env.catalog.read_recipe(path))
+
+
+def test_lock_checks_versions_shared_by_runtime_and_dev(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _rtl(env, "common")
+    _rtl(env, "vip", "common")
+    env.publish(env.package(Ref("demo.common/2.0"), files={"result": "other"}))
+    top = write_rtl_recipe(
+        tmp_path,
+        Ref("demo.top/1.0"),
+        "    requires = 'demo.common/2.0'\n    test_requires = 'demo.vip/1.0'\n",
+    )
+    client = env.catalog._client
+    assert len(client.graph(top).nodes) == 2
+    with pytest.raises(CatalogError, match=r"demo\.common"):
+        create_lockfile(client, top)

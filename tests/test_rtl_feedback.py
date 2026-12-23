@@ -1,4 +1,4 @@
-"""CLI feedback under partial failures, retries and repeated diagnostics."""
+"""Native Slang errors and Vectra CLI logging."""
 
 from pathlib import Path
 
@@ -8,23 +8,25 @@ import yaml  # type: ignore[import-untyped]
 from conan.api.output import ConanOutput  # type: ignore[import-untyped]
 from rich.text import Text
 from typer.testing import CliRunner, Result
-from vectra_rtl.cli import ConfigOption, add_slang_command
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra._internal.conan.output import conan_output
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError
-from vectra.api.records import Ref
+from vectra._internal.errors import CatalogError
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import LogFileOption, LogLevelOption
+from vectra.tools.cli import (
+    LogFileOption,
+    LogLevelOption,
+    add_slang_command,
+)
 
 
 def _invoke(
     root: Path,
     rtl: str,
     *,
-    settings: str = "",
     filesets: dict[str, object] | None = None,
 ) -> Result:
     catalog = Catalog(configured_home(root / "conan"))
@@ -43,61 +45,26 @@ def _invoke(
         },
     )
     locked_recipe(catalog, recipe)
-    cfg = root / "vectra.yaml"
-    cfg.write_text(settings or "{}")
     app = typer.Typer()
 
     @app.callback()
-    def configure(config: ConfigOption = None) -> None:
+    def configure() -> None:
         pass
 
     add_slang_command(app, catalog_factory=lambda _: catalog)
-    return CliRunner().invoke(
-        app,
-        [
-            "--config",
-            str(cfg),
-            "slang",
-            "--recipe",
-            str(recipe),
-            "-o",
-            str(root / "reports/slang.yaml"),
-        ],
-    )
+    return CliRunner().invoke(app, ["slang", "--recipe", str(recipe)])
 
 
-@pytest.mark.parametrize("valid", [True, False])
-def test_unwritable_report_preserves_the_check_result(tmp_path: Path, *, valid: bool) -> None:
-    reports = tmp_path / "reports"
-    reports.write_text("blocked")
-    rtl = "module top; endmodule\n" if valid else "module top; missing u(); endmodule\n"
-    result = _invoke(tmp_path, rtl, settings="log_level: quiet\n")
+def test_slang_uses_native_errors_and_writes_no_report(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    result = _invoke(tmp_path, "module top; absent a(); absent b(); endmodule\n")
     assert result.exit_code == 1
-    assert "Cannot write Slang report" in result.stderr and "slang.yaml" in result.stderr
-    assert ("compilation failed" in result.stderr) is not valid
-    assert ("UnknownModule" in result.stderr) is not valid
-    assert ("compilation passed" in result.stdout) is valid
-
-
-def test_unwritable_directory_preserves_resolution_error(tmp_path: Path) -> None:
-    (tmp_path / "reports").write_text("blocked")
-    result = _invoke(tmp_path, "module top; endmodule\n", filesets={"rtl": {"add": ["missing.sv"]}})
-    assert "Missing source path" in result.stderr and "missing.sv" in result.stderr
-    assert result.exit_code == 1
-    assert "Cannot write Slang report" in result.stderr
-
-
-def test_error_limit_counts_distinct_causes(tmp_path: Path) -> None:
-    result = _invoke(
-        tmp_path,
-        "module top; missing a(); missing b(); missing c(); missing d(); int x=bad; endmodule\n",
-        settings="diagnostics: {max_errors: 2}\n",
-    )
-    assert result.exit_code == 1
-    assert "UnknownModule x 4" in result.stderr
-    assert "UndeclaredIdentifier" in result.stderr
-    assert "Summary  errors=5" in result.stderr
-    assert "more error group" not in result.stderr
+    errors = capfd.readouterr().err
+    assert errors.count("unknown module 'absent'") == 2
+    assert "top.sv:1:" in errors
+    assert not (tmp_path / "reports").exists()
+    assert "Summary" not in result.stderr
 
 
 @pytest.mark.parametrize("level", ["quiet", "warning", "status", "debug"])
@@ -137,10 +104,9 @@ def test_conan_colors_stay_in_terminal_only(tmp_path: Path) -> None:
     add_slang_command(app, catalog_factory=unavailable)
     recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.feedback/1.0"))
     log = tmp_path / "vectra.log"
-    report = tmp_path / "slang.yaml"
     result = CliRunner().invoke(
         app,
-        ["--log-file", str(log), "slang", "--recipe", str(recipe), "-o", str(report)],
+        ["--log-file", str(log), "slang", "--recipe", str(recipe)],
         env={"CLICOLOR_FORCE": "1"},
         color=True,
     )
@@ -151,80 +117,37 @@ def test_conan_colors_stay_in_terminal_only(tmp_path: Path) -> None:
     assert "\x1b" not in saved
     assert "conan: ERROR: Failed to load the graph\n" in saved
     assert "Missing profile" in saved and "Run conan profile detect" in saved
-    data = yaml.safe_load(report.read_text())
-    assert data["diagnostics"][0]["message"] == "Missing profile\nRun conan profile detect"
-    assert data["summary"] == {"errors": 1, "warnings": 0}
-    assert "\x1b" not in report.read_text()
 
 
-def test_model_globs_match_only_unknown_module_names(tmp_path: Path) -> None:
-    root = tmp_path / "project"
+def test_blackbox_skips_files_libraries_and_search_paths(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     write_files(
-        root,
+        tmp_path / "project",
         {
-            "ram.v": "invalid model body",
-            "lib/rom_A.v": "invalid model body",
             "vendor.v": "invalid model body",
+            "lib/rom.v": "invalid model body",
+            "ram.v": "invalid model body",
+            "private/config.svh": "invalid model header",
+            "public/config.svh": "`define WIDTH 4\n",
         },
     )
+    filesets = {
+        "models": {
+            "blackbox": True,
+            "add": ["vendor.v"],
+            "vlibs": ["lib", "ram.v"],
+            "incdirs": ["private"],
+        },
+        "rtl": {"add": ["top.sv"], "incdirs": ["public"]},
+    }
     result = _invoke(
         tmp_path,
-        "module top; sram_16x8 a(); rom_A b(); cell3 c(); fixed d(); "
-        "SRAM_16x8 e(); rom_AB f(); cell9 g(); not_fixed h(); endmodule\n",
-        filesets={
-            "rtl": {"add": ["top.sv"]},
-            "mem": {
-                "blackbox": True,
-                "modules": ["sram_*", "rom_?", "cell[1-4]", "fixed"],
-                "add": ["ram.v"],
-                "vlibs": ["lib", "vendor.v"],
-            },
-        },
+        '`include "config.svh"\nmodule top; logic [`WIDTH:0] a; rom u(); endmodule\n',
+        filesets=filesets,
     )
     assert result.exit_code == 1
-    report = yaml.safe_load((tmp_path / "reports/slang.yaml").read_text())
-    assert report["suppressed_modules"] == dict.fromkeys(
-        ["sram_16x8", "rom_A", "cell3", "fixed"], "blackbox"
-    )
-    errors = report["diagnostics"]
-    assert {issue["code"] for issue in errors} == {"UnknownModule"}
-    assert len(errors) == 4
-    for name in ("SRAM_16x8", "rom_AB", "cell9", "not_fixed"):
-        assert any(f"unknown module '{name}'" in item["message"] for item in errors)
-    assert report["blackbox_files"] == [str(root / "ram.v")]
-    assert report["blackbox_vlibs"] == report["vlibs"]
-    assert report["vlibs"] == [str(root / "lib"), str(root / "vendor.v")]
-
-
-def test_blackbox_report_retains_all_selected_models(tmp_path: Path) -> None:
-    root = tmp_path / "project"
-    write_files(root, {"a.v": "invalid", "unused.v": "invalid", "cells/m.v": "invalid"})
-    result = _invoke(
-        tmp_path,
-        "module top; ram_A a(); endmodule\n",
-        filesets={
-            "rtl": {"add": ["top.sv"]},
-            "used": {"add": ["a.v"], "blackbox": True, "modules": ["ram_*"]},
-            "unused": {
-                "add": ["a.v", "unused.v"],
-                "vlibs": ["cells"],
-                "blackbox": True,
-                "modules": ["other"],
-            },
-        },
-    )
-    assert result.exit_code == 0, result.stderr
-    report = yaml.safe_load((tmp_path / "reports/slang.yaml").read_text())
-    assert report["blackbox_files"] == [str(root / "a.v"), str(root / "unused.v")]
-    assert report["blackbox_vlibs"] == [str(root / "cells")]
-
-
-def test_slang_reports_each_syntax_error_and_continues_elaboration(tmp_path: Path) -> None:
-    declarations = "".join(f"wire w{i} = ;\n" for i in range(60))
-    result = _invoke(tmp_path, f"module top;\n{declarations}missing u();\nendmodule\n")
-    assert result.exit_code == 1
-    report = yaml.safe_load((tmp_path / "reports/slang.yaml").read_text())
-    issues = report["diagnostics"]
-    assert {issue["line"] for issue in issues} == set(range(2, 63))
-    assert any(issue["code"] == "UnknownModule" for issue in issues)
-    assert report["summary"]["errors"] == len(issues) == 61
+    errors = capfd.readouterr().err
+    assert "unknown module 'rom'" in errors
+    assert "invalid model" not in errors
+    assert "config.svh:" not in errors

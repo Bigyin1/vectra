@@ -85,18 +85,6 @@ def git_commit(
     return revision.decode()
 
 
-def git_root(directory: Path) -> Path:
-    from dulwich.repo import Repo
-
-    with Repo.discover(directory) as repo:
-        return Path(repo.path)
-
-
-def commit_lockfile(lockfile: Path) -> None:
-    checkout = git_root(lockfile.parent)
-    git_commit(checkout, {str(lockfile.relative_to(checkout)): lockfile.read_bytes()}, push=True)
-
-
 def git_upstream(checkout: Path, directory: Path) -> Path:
     """Create a bare origin for an existing checkout, including tracking refs.
 

@@ -13,16 +13,16 @@ from typing import cast
 
 import pytest
 import yaml  # type: ignore[import-untyped]
-from vectra_rtl import SourceList, sort_packages, source_list
-from vectra_rtl._internal.slang.pipeline import check_sources
-from vectra_rtl.recipes import RtlRecipe
 
 from tests.fixture_git import git_repository, git_upstream
-from tests.helpers import locked_recipe, write_rtl_recipe
-from tests.rtl_helpers import set_options
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Ref
+from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
+from vectra._internal.config import RtlOptions
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.rtl.inputs import SourceList, sort_packages, source_list
+from vectra._internal.rtl.slang import run_slang
+from vectra.api.recipes import RtlRecipe
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -64,7 +64,7 @@ def _publish(catalog: Catalog, recipe: Path, upstream: Path) -> None:
     copy2(_FIXTURES / f"{upstream.name}.yaml", project / "sources.yaml")
     git_repository(project)
     git_upstream(project, project.with_suffix(".git"))
-    catalog.prepare(locked_recipe(catalog, recipe, commit=True)).publish()
+    catalog.publish(locked_recipe(catalog, recipe, commit=True))
 
 
 def _publish_corpus(catalog: Catalog, corpus: Path, directory: Path) -> None:
@@ -120,7 +120,7 @@ def test_pulp_axi_rtl_corpus(
     # Without the bench, implicit AXI roots lack their concrete parameter types.
     design = source_list(reader, recipe, target="synth")
     with pytest.raises(InvalidPackage, match="requires a top"):
-        check_sources(design)
+        run_slang(design)
     files = tuple(file.name for file in design.files)
     assert len(files) == 139
     assert files.index("cf_math_pkg.sv") < files.index("fifo_v3.sv") < files.index("axi_pkg.sv")
@@ -163,13 +163,12 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
     (project / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, write_rtl_recipe(project, Ref("chipsalliance.veer-eh1/1.8")))
-    inputs = source_list(catalog, recipe, target="sim")
+    inputs = source_list(catalog, recipe, target="sim", config=MANUAL_ORDER)
 
     assert inputs.files[0] == config / "common_defines.vh"
     assert project / "design/include/veer_types.sv" in inputs.package_files
-    for enabled in (False, True):
-        set_options(project, sort_packages=enabled)
-        assert source_list(catalog, recipe, target="sim") == inputs
+    for settings in (MANUAL_ORDER, RtlOptions()):
+        assert source_list(catalog, recipe, target="sim", config=settings) == inputs
 
     ordered = sort_packages(inputs)
     assert spare in inputs.files
@@ -238,7 +237,7 @@ def _publish_benchmark_dependencies(
         (directory / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
         git_repository(directory)
         git_upstream(directory, project.parent / f"{project.name}-{name}.git")
-        catalog.prepare(locked_recipe(catalog, recipe, commit=True)).publish()
+        catalog.publish(locked_recipe(catalog, recipe, commit=True))
 
 
 def _write_benchmark_manifest(project: Path, inputs: BenchmarkInputs, top: str) -> None:
@@ -248,7 +247,7 @@ def _write_benchmark_manifest(project: Path, inputs: BenchmarkInputs, top: str) 
     }
     filesets = {"rtl": fileset}
     if top == "cva6":
-        # Keep upstream order for qualified references such as config_pkg::cva6_cfg_t.
+        # Keep upstream order for scoped type references such as config_pkg::cva6_cfg_t.
         filesets["tracing"] = {"add": ["main/common/local/util/instr_tracer.sv"]}
     manifest = {
         "filesets": filesets,
@@ -325,15 +324,21 @@ def test_cheshire_rtl_corpus(
     verilator: str,
     conan_server: LocalServer,
     tmp_path: Path,
+    *,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     reader, recipe = _prepare_cheshire(rtl_corpus, conan_server, tmp_path)
-    assert len(recipe._resolve(reader).records) == 24
+    graph = reader.resolve(recipe)
+    assert len(tuple(graph.root.conanfile.dependencies.host.values())) == 24
 
     # Slang rejects a forward reference in dmi_jtag. The target tool accepts it.
     inputs = source_list(reader, recipe, target="synth")
-    diagnostics = "\n".join(check_sources(inputs).diagnostics)
+    assert not run_slang(inputs, args=["--error-limit", "0"])
+    diagnostics = capfd.readouterr().err
     assert "dtmcs_q" in diagnostics
-    assert "unknown module 'instr_tracer'" not in diagnostics
+    # The tracing File Set is absent from synth. Its declarations cannot hide a diagnostic.
+    assert "instr_tracer.sv" not in {path.name for path in inputs.files}
+    assert "unknown module 'instr_tracer'" in diagnostics
     files = tuple(path.name for path in inputs.files)
     assert len(files) == 434
     assert files.count("cf_math_pkg.sv") == files.count("axi_pkg.sv") == 1

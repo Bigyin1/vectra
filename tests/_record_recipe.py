@@ -2,11 +2,11 @@
 
 from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 
-from vectra._internal.publication.binary import BinaryRecipe
-from vectra.api.records import Ref
+from vectra._internal.packages.records import Ref
+from vectra.api.recipes import PackageRecipe
 
 
-class FixtureRecipe(BinaryRecipe):
+class FixtureRecipe(PackageRecipe):
     def init(self) -> None:
         reference = (self.conan_data or {}).get("ref")
         if isinstance(reference, str):
@@ -15,6 +15,12 @@ class FixtureRecipe(BinaryRecipe):
             self.version = ref.version
         else:
             super().init()
+
+    def requirements(self) -> None:
+        refs = (self.conan_data or {}).get("requires")
+        if isinstance(refs, list):
+            for ref in refs:
+                self.requires(ref)
 
     def export(self) -> None:
         super().export()

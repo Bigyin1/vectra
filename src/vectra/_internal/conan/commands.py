@@ -3,29 +3,32 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import ExitStack
 from itertools import pairwise
 from pathlib import Path
-from typing import Literal, cast
+from typing import cast
 
 from conan.api.conan_api import ConanAPI  # type: ignore[import-untyped]
 from conan.api.output import LEVEL_STATUS, ConanOutput  # type: ignore[import-untyped]
+from conan.api.subapi.workspace import _load_workspace  # type: ignore[import-untyped]
 from conan.cli.cli import Cli  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
-
-from ...api.errors import CatalogError, Conflict, InvalidPackage, NotFound
-from ..log_sections import error_detail
-from .compat import (
-    MISSING_REFERENCE,
+from conan.internal.errors import (  # type: ignore[import-untyped]
+    ConanReferenceDoesNotExistInDB,
+    NotFoundException,
+)
+from conan.internal.graph.graph_error import (  # type: ignore[import-untyped]
     GraphConflictError,
     GraphLoopError,
     GraphMissingError,
-    cache_workspace,
-    configure_api,
 )
+
+from ..errors import CatalogError, Conflict, InvalidPackage, NotFound
+from ..log_sections import error_detail
 from .lockfile import check_lock_editables
 from .output import conan_output
 from .types import NativeAPI, NativeGraph, NativePackage, NativeProfiles
+
+_MISSING_REFERENCE = (ConanReferenceDoesNotExistInDB, NotFoundException)
 
 
 class ConanCommands:
@@ -62,7 +65,7 @@ class ConanCommands:
     def source_args(self) -> tuple[str, ...]:
         return ("--remote", self.remote) if self.remote else ("--no-remote",)
 
-    def run(self, *arguments: str, workspace: Path | Literal[False] | None = None) -> object:
+    def run(self, *arguments: str, workspace: Path | None = None) -> object:
         """Run a command without spawning Conan or changing environment/cwd."""
         try:
             return self._execute(arguments, workspace=workspace)
@@ -78,9 +81,9 @@ class ConanCommands:
 
     def _command_error(self, arguments: tuple[str, ...], error: Exception) -> CatalogError:
         message = error_detail(error)
-        native_missing = isinstance(error, MISSING_REFERENCE) or (
+        native_missing = isinstance(error, _MISSING_REFERENCE) or (
             isinstance(error, GraphMissingError)
-            and isinstance(error.__cause__ or error.__context__, MISSING_REFERENCE)
+            and isinstance(error.__cause__ or error.__context__, _MISSING_REFERENCE)
         )
         download_missing = (
             arguments[0] == "download"
@@ -114,21 +117,20 @@ class ConanCommands:
     def _core_config(self) -> tuple[str, str]:
         return "core:non_interactive=True", f"core.net.http:timeout={self.timeout}"
 
-    def api(
-        self, workspace: Path | Literal[False] | None = None, *, configure: bool = False
-    ) -> NativeAPI:
+    def api(self, workspace: Path | None = None, *, configure: bool = False) -> NativeAPI:
         conan = ConanAPI(cache_folder=str(self.home))
-        configure_api(conan, workspace, self._core_config if configure else ())
+        if configure:
+            conan._api_helpers.set_core_confs(self._core_config)
+        if workspace is not None:
+            # Conan 2.35 discovers workspaces only from cwd; bind an explicit path here.
+            conan.workspace._folder = str(workspace)
+            conan.workspace._ws = _load_workspace(str(workspace), conan)
         return cast(NativeAPI, conan)
 
-    def _execute(
-        self, arguments: tuple[str, ...], *, workspace: Path | Literal[False] | None = None
-    ) -> object:
-        with conan_output() as verbosity, ExitStack() as cleanup:
+    def _execute(self, arguments: tuple[str, ...], *, workspace: Path | None = None) -> object:
+        with conan_output() as verbosity:
             conan = self.api(workspace)
-            cleanup.enter_context(
-                cache_workspace(conan, enabled=arguments[:2] == ("graph", "info"))
-            )
+            graph_info = arguments[:2] == ("graph", "info")
             if arguments[:2] == ("lock", "create"):
                 check_lock_editables(conan)
             _log_default_profiles(conan.profiles, arguments)
@@ -142,17 +144,20 @@ class ConanCommands:
                     "-cc",
                     self._core_config[1],
                 ],
-                raise_on_errors=False,
+                raise_on_errors=not graph_info,
             )
-        if isinstance(result, Mapping):
-            _check_command_result(result)
+        # graph info stringifies errors. Recover the native conflict / cycle exception.
+        if graph_info:
+            graph = cast(Mapping[str, NativeGraph], result)["graph"]
+            graph.report_graph_error()
         return result
 
     def inspect_recipe(self, path: Path) -> NativePackage:
         """Load a Conan recipe without resolving its dependencies."""
         try:
             with conan_output():
-                return self.api().local.inspect(str(path), remotes=[], lockfile=None)
+                api = ConanAPI(cache_folder=str(self.home))
+                return cast(NativePackage, api.local.inspect(str(path), remotes=[], lockfile=None))
         except (ConanException, OSError) as exc:
             raise CatalogError(
                 f"Could not inspect Conan recipe {path}: {error_detail(exc)}"
@@ -184,7 +189,9 @@ def _command_detail(arguments: tuple[str, ...], message: str) -> str:
     match arguments:
         case ("download" | "upload", ref, *_) | ("cache", "path", ref, *_):
             return message if ref in message else f"{message}\nPackage: {ref}"
-        case ("export-pkg", path, *_) | ("lock", "create", path, *_):
+        case ("export-pkg" | "install", path, *_) | ("lock", "create", path, *_) if (
+            not path.startswith("-")
+        ):
             return message if path in message else f"{message}\nRecipe: {path}"
         case ("workspace", _, path, *_):
             return message if path in message else f"{message}\nWorkspace input: {path}"
@@ -193,23 +200,6 @@ def _command_detail(arguments: tuple[str, ...], message: str) -> str:
             if refs and not any(ref in message for ref in refs):
                 return f"{message}\nRequested packages: {', '.join(refs)}"
     return message
-
-
-def command_graph(output: object) -> NativeGraph:
-    """Decode Conan's common graph, install and export-pkg response."""
-    if not isinstance(output, Mapping) or output.get("graph") is None:
-        raise CatalogError("Conan did not return a dependency graph")
-    return cast(NativeGraph, output["graph"])
-
-
-def _check_command_result(result: Mapping[str, object]) -> None:
-    if "graph" in result:
-        command_graph(result).report_graph_error()
-    error = result.get("conan_error")
-    if isinstance(error, Exception):
-        raise error
-    if error:
-        raise ConanException(str(error))
 
 
 def _log_default_profiles(profiles: NativeProfiles, arguments: tuple[str, ...]) -> None:

@@ -6,28 +6,21 @@ Conan itself currently ships without typing metadata.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Literal, Protocol, TypedDict
+from collections.abc import Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 if TYPE_CHECKING:
-    from conan.api.model import ListPattern, PkgReference  # type: ignore[import-untyped]
-
-    from ...api.recipes import PackageRecipe
+    from conan.api.model import ListPattern, PkgReference, RecipeReference  # type: ignore[import-untyped]
 
 
 class NativeReference(Protocol):
-    @property
-    def name(self) -> str: ...
+    name: str
 
     def repr_notime(self) -> str: ...
 
 
 class NativeBinaryReference(Protocol):
-    @property
-    def revision(self) -> str | None: ...
-
-    @property
-    def package_id(self) -> str: ...
+    package_id: str
 
     def repr_notime(self) -> str: ...
 
@@ -40,99 +33,57 @@ class NativeOptions(NativeConfiguration, Protocol):
     def serialize(self) -> Mapping[str, str | None]: ...
 
 
+class NativeRequirement(Protocol):
+    visible: bool
+    test: bool
+    build: bool
+
+
 class NativeDependencies(Protocol):
-    @property
-    def host(self) -> NativeDependencies: ...
+    host: NativeDependencies
+    direct_host: NativeDependencies
+    direct_build: NativeDependencies
+    topological_sort: NativeDependencies
 
-    @property
-    def direct_host(self) -> NativeDependencies: ...
-
-    @property
-    def build(self) -> NativeDependencies: ...
-
-    @property
-    def topological_sort(self) -> NativeDependencies: ...
-
+    def filter(self, require_filter: dict[str, bool]) -> NativeDependencies: ...
+    def items(self) -> Iterable[tuple[NativeRequirement, NativePackage]]: ...
     def values(self) -> Iterable[NativePackage]: ...
-
-    def __getitem__(self, name: str) -> NativePackage: ...
 
 
 class NativeFolders(Protocol):
-    @property
-    def source(self) -> str | None: ...
-
-    @property
-    def source_folder(self) -> str | None: ...
-
-
-class _Conf(Protocol):
-    def define(self, name: str, value: bool) -> None: ...
+    source: str | None
+    source_folder: str | None
 
 
 class NativePackage(Protocol):
-    @property
-    def conf(self) -> _Conf: ...
+    conan_data: Mapping[str, object] | None
+    ref: NativeReference
+    pref: NativeBinaryReference
+    recipe_folder: str | None
+    package_folder: str | None
+    folders: NativeFolders
+    dependencies: NativeDependencies
+    context: str
+    settings: NativeConfiguration
+    options: NativeOptions
 
-    @property
-    def conan_data(self) -> Mapping[str, object] | None: ...
 
-    @property
-    def ref(self) -> NativeReference: ...
-
-    @property
-    def pref(self) -> NativeBinaryReference: ...
-
-    @property
-    def recipe_folder(self) -> str | None: ...
-
-    @property
-    def package_folder(self) -> str | None: ...
-
-    @property
-    def folders(self) -> NativeFolders: ...
-
-    @property
-    def dependencies(self) -> NativeDependencies: ...
-
-    @property
-    def context(self) -> str: ...
-
-    @property
-    def settings(self) -> NativeConfiguration: ...
-
-    @property
-    def options(self) -> NativeOptions: ...
+class NativeDependency(Protocol):
+    node: NativeNode
 
 
 class NativeNode(Protocol):
-    @property
-    def pref(self) -> NativeBinaryReference: ...
-
-    @property
-    def recipe(self) -> str: ...
-
-    @property
-    def binary(self) -> str | None: ...
-
-    @property
-    def ref(self) -> NativeReference | None: ...
-
-    @property
-    def conanfile(self) -> NativePackage: ...
+    transitive_deps: Mapping[NativeRequirement, NativeDependency]
+    pref: NativeBinaryReference
+    recipe: str
+    ref: NativeReference | None
+    conanfile: NativePackage
 
 
 class NativeGraph(Protocol):
-    @property
-    def root(self) -> NativeNode: ...
-
-    @property
-    def nodes(self) -> Sequence[NativeNode]: ...
-
-    @property
-    def options_conflicts(self) -> Mapping[str, Mapping[str, object]]: ...
-
-    def ordered_iterate(self) -> Iterable[NativeNode]: ...
+    root: NativeNode
+    nodes: Sequence[NativeNode]
+    options_conflicts: Mapping[str, Mapping[str, object]]
 
     def report_graph_error(self) -> None: ...
 
@@ -151,12 +102,10 @@ class _Remotes(Protocol):
 
 class WorkspaceEntry(TypedDict):
     path: str
-    conanfile: NativePackage
 
 
 class _Workspace(Protocol):
-    _folder: str | None
-    packages: Callable[[], dict[NativeReference, WorkspaceEntry] | None]
+    def packages(self) -> dict[NativeReference, WorkspaceEntry] | None: ...
 
     def enable(self, value: bool) -> None: ...
 
@@ -164,8 +113,6 @@ class _Workspace(Protocol):
 
 
 class _Local(Protocol):
-    def inspect(self, path: str, *, remotes: list[_Remote], lockfile: None) -> NativePackage: ...
-
     def editable_list(self) -> Mapping[NativeReference, object]: ...
 
 
@@ -178,10 +125,6 @@ class _PackageList(Protocol):
 
 
 class _List(Protocol):
-    def package_revisions(
-        self, pref: PkgReference, *, remote: _Remote | None
-    ) -> Iterable[NativeBinaryReference]: ...
-
     def select(self, pattern: ListPattern, *, remote: _Remote | None) -> _PackageList: ...
 
 
@@ -191,21 +134,14 @@ class NativeProfiles(Protocol):
     def get_default_build(self) -> str: ...
 
 
-class _Installer(Protocol):
-    def install_sources(self, graph: NativeGraph, remotes: list[_Remote]) -> None: ...
-
-
-class _Downloader(Protocol):
-    def package(self, pref: NativeBinaryReference, remote: _Remote) -> bool: ...
-
-
 class _Cache(Protocol):
-    def package_path(self, pref: NativeBinaryReference) -> str: ...
+    def export_path(self, ref: RecipeReference) -> str: ...
+    def source_path(self, ref: RecipeReference) -> str: ...
+
+    def package_path(self, pref: PkgReference) -> str: ...
 
 
 class NativeAPI(Protocol):
-    install: _Installer
-    download: _Downloader
     cache: _Cache
     command: _Commands
     remotes: _Remotes
@@ -215,42 +151,18 @@ class NativeAPI(Protocol):
     list: _List
     profiles: NativeProfiles
 
-    @property
-    def home_folder(self) -> str: ...
-
-
-InputScope = Literal["runtime", "build", "dev"]
-
-
-def project_recipe(package: NativePackage) -> PackageRecipe | None:
-    """Only authored Vectra recipes own local input declarations and hooks."""
-    from ...api.recipes import PackageRecipe
-
-    return package if isinstance(package, PackageRecipe) else None
-
-
-def is_editable(node: NativeNode) -> bool:
-    return node.recipe == "Editable"
-
-
-def missing_binary(node: NativeNode) -> bool:
-    return node.binary == "Missing"
+    home_folder: str
 
 
 def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:
-    project = project_recipe(recipe)
-    if project and project._inputs:
-        return tuple(
-            item.ref for item in project._inputs.values() if item._active(root=True, dev=False)
-        )
-    data = recipe.conan_data
-    if data and "vectra" in data and "requires" in data:
-        from ..publication.binary import requirement_refs
-
-        return requirement_refs(data)
     # Conan replaces instance.requires during resolution. The class retains the declaration.
-    value = getattr(type(recipe), "requires", None)
-    return (value,) if isinstance(value, str) else tuple(value or ())
+    declared: str | tuple[str, ...] | None = getattr(type(recipe), "requires", None)
+    if isinstance(declared, str):
+        return (declared,)
+    if declared is not None:
+        return tuple(declared)
+    # Vectra recipes declare their requirements via conan_data.
+    return tuple(cast(Iterable[str], (recipe.conan_data or {}).get("requires", ())))
 
 
 def resolved_options(package: NativePackage) -> dict[str, str]:

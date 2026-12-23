@@ -13,10 +13,10 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from vectra._internal.conan.types import NativeGraph
+from vectra._internal.errors import Conflict, InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import JSON, Record, Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import Conflict, InvalidPackage
-from vectra.api.records import JSON, Record, Ref
 from vectra.testing import LocalServer
 
 
@@ -29,7 +29,7 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref.from_fields("soc.cpu.be.lib-lef", "1.0"),
+            Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"),
             files={"cpu.lib": artifact},
         ),
     )
@@ -37,7 +37,7 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref.from_fields("soc.parent.rtl.default", "1.0"),
+            Ref.from_fields("soc", "parent", "rtl", None, "1.0"),
         ),
         dependencies=(leaf.ref,),
     )
@@ -51,17 +51,16 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         assert Graph(reader, Ref.from_fields(**parent.ref.to_dict())).dependencies() == (metadata,)
         graph = Graph(
             reader,
-            PackageInput(Ref.from_fields("soc.top.rtl.default", "1.0")),
+            PackageInput(Ref.from_fields("soc", "top", "rtl", None, "1.0")),
             dependencies=(parent.ref,),
         )
         assert metadata in graph.records
         assert not any(path.is_dir() for path in reader._client.home.rglob("artifacts"))
         assert not any(call.args[0] == "install" for call in commands.call_args_list)
-        ready = graph.get((ref,))[0]
+        ready = reader.get(ref)
         assert ready.binary_ref == leaf.binary_ref
         assert ready.files["cpu.lib"].read_bytes() == artifact.read_bytes()
-        assert graph.get((ref,))[0] is ready
-        assert not any(call.args[0] == "install" for call in commands.call_args_list)
+        assert sum(call.args[0] == "install" for call in commands.call_args_list) == 1
         assert type(next(item for item in graph.records if item.ref == ref)) is Record
 
 
@@ -75,9 +74,9 @@ def test_native_binary_identity_and_immutable_recipe_revision(
 ) -> None:
     artifact = tmp_path / "artifact.bin"
     artifact.write_bytes(contents)
-    ref = Ref.from_fields("soc.cpu.be.lib-lef", "1.0")
+    ref = Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0")
     first = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, files={"result.bin": artifact}))
-    folder = catalog._stored_recipe(first.ref).directory
+    folder = catalog._package(first.ref).recipe().directory
     metadata = yaml.safe_load((folder / "conandata.yml").read_text())["vectra"]
     assert metadata == {"files": ["result.bin"], "payload": None}
     assert not (folder / "record.json").exists()
@@ -119,20 +118,20 @@ def test_source_presence_and_source_readiness_are_distinct(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref.from_fields("soc.cpu.rtl.default", "1.0"),
+            Ref.from_fields("soc", "cpu", "rtl", None, "1.0"),
             source=checkout,
         ),
     )
     metadata = catalog.info(record.ref)
     assert type(metadata) is Record and metadata.has_source
     assert record.has_source and record.source is None
-    fetched = catalog.get(record.ref, with_sources=True)
+    fetched = catalog.get_with_sources(record.ref)
     assert fetched.has_source and fetched.source is not None
     assert (fetched.source / "cpu.sv").is_file()
     empty = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc.empty.be.lib-lef", "1.0")),
+        PackageInput(Ref.from_fields("soc", "empty", "be", "lib-lef", "1.0")),
     )
     assert not empty.has_source and empty.source is None
     output = json.loads(json.dumps(fetched.to_dict()))
@@ -148,7 +147,7 @@ def test_missing_package_file_is_not_reported_as_installed(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref.from_fields("soc.cpu.be.lib-lef", "1.0"),
+            Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"),
             files={"file": artifact},
         ),
     )
@@ -164,7 +163,7 @@ def test_missing_package_file_is_not_reported_as_installed(
     "attribute", ["ref", "payload", "file_names", "has_source", "files", "source"]
 )
 def test_metadata_and_installed_fields_are_read_only(attribute: str) -> None:
-    metadata = Record(Ref.from_fields("soc.cpu.rtl.default", "1.0"), {"value": [1]})
+    metadata = Record(Ref.from_fields("soc", "cpu", "rtl", None, "1.0"), {"value": [1]})
     ready = metadata._with_contents()
     if attribute in ("ref", "payload", "file_names", "has_source"):
         with pytest.raises(AttributeError):
@@ -175,7 +174,7 @@ def test_metadata_and_installed_fields_are_read_only(attribute: str) -> None:
 
 
 def test_installed_record_requires_the_declared_contents() -> None:
-    ref = Ref.from_fields("soc.cpu.be.lib-lef", "1.0")
+    ref = Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0")
     with pytest.raises(ValueError, match="declared file names"):
         Record(ref, file_names=("missing",))._with_contents()
     with pytest.raises(ValueError, match="no SCM source"):
@@ -184,7 +183,7 @@ def test_installed_record_requires_the_declared_contents() -> None:
 
 def test_installation_reuses_the_immutable_payload() -> None:
     payload: JSON = {"nested": [1, 2]}
-    metadata = Record(Ref.from_fields("soc.cpu.rtl.default", "1.0"), payload)
+    metadata = Record(Ref.from_fields("soc", "cpu", "rtl", None, "1.0"), payload)
     ready = metadata._with_contents()
     assert ready.payload is metadata.payload
 
@@ -197,10 +196,7 @@ def test_incomplete_package_is_rejected_before_upload(
     export = catalog._client.export_package
 
     def incomplete(
-        path: Path,
-        *,
-        lockfile: Path | None = None,
-        output: Path | None = None,
+        path: Path, *, lockfile: Path | None = None, output: Path | None = None
     ) -> NativeGraph:
         native = export(path, lockfile=lockfile, output=output)
         folder = native.root.conanfile.package_folder
@@ -215,7 +211,7 @@ def test_incomplete_package_is_rejected_before_upload(
                 catalog,
                 FIXTURE_RECIPE,
                 PackageInput(
-                    Ref.from_fields("soc.cpu.be.lib-lef", "1.0"),
+                    Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"),
                     files={"result": artifact},
                 ),
             )

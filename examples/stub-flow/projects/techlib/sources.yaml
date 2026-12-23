@@ -1,6 +1,0 @@
-filesets:
-  rtl:
-    add: [rtl]
-
-targets:
-  default: {filesets: [rtl]}

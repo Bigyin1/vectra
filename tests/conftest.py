@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.fixture_git import git_repository, git_upstream
-from vectra.api.catalog import Catalog
+from vectra._internal.packages.catalog import Catalog
 from vectra.testing import LocalServer, local_server
 
 

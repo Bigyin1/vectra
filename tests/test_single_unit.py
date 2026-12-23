@@ -3,18 +3,12 @@
 from dataclasses import replace
 from pathlib import Path
 from sys import modules
-from unittest.mock import patch
 
 import pytest
-from vectra_rtl import SourceList, sort_packages
-from vectra_rtl._internal.model import OmittedFileset, SourceLayout
-from vectra_rtl._internal.slang.diagnostics import SlangReport
-from vectra_rtl._internal.slang.driver import compile_sources
-from vectra_rtl._internal.slang.options import SlangOptions
-from vectra_rtl._internal.slang.pipeline import check_sources
 
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Ref
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.rtl.inputs import SourceList, sort_packages
+from vectra._internal.rtl.slang import run_slang
 
 
 @pytest.fixture(autouse=True)
@@ -30,8 +24,8 @@ def _write(root: Path, name: str, text: str) -> Path:
 
 
 @pytest.mark.parametrize("single_unit", [True, False])
-def test_check_returns_diagnostics_without_writing_cli_report(
-    tmp_path: Path, single_unit: bool
+def test_slang_api_prints_diagnostics_without_writing_cli_report(
+    tmp_path: Path, single_unit: bool, capfd: pytest.CaptureFixture[str]
 ) -> None:
     report_path = tmp_path / "reports" / "slang.yaml"
     top = _write(tmp_path, "top.sv", "module top; import words::*; missing_cell u(); endmodule")
@@ -44,13 +38,14 @@ def test_check_returns_diagnostics_without_writing_cli_report(
     )
     ordered = sort_packages(sources)
     assert ordered.files == (package, top)
-    report = check_sources(ordered)
-    assert report.failed
-    assert any(issue.code == "UnknownModule" for issue in report.issues)
+    assert not run_slang(ordered)
+    assert "unknown module 'missing_cell'" in capfd.readouterr().err
     assert not report_path.parent.exists()
 
 
-def test_encrypted_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_path: Path) -> None:
+def test_blackbox_libraries_skip_both_driver_flags_and_keep_unknown_errors(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     top = _write(tmp_path, "top.sv", "module top; secret a(); hidden b(); typo c(); endmodule")
     package = _write(tmp_path, "pkg.sv", "package pkg; endpackage")
     model = _write(tmp_path, "secret.v", "module secret; int a = ; endmodule")
@@ -67,67 +62,15 @@ def test_encrypted_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_
     ordered = sort_packages(sources)
     assert ordered.files == (package, top)
     assert ordered.vlibs == libraries
-    assert compile_sources(ordered, SlangOptions()).missing == {"secret", "hidden", "typo"}
-    errors = check_sources(ordered).diagnostics
-    assert len(errors) == 1 and "typo" in errors[0]
-    complete = replace(ordered, blackboxes=(*ordered.blackboxes, "typo"))
-    assert not check_sources(complete).diagnostics
+    assert not run_slang(ordered)
+    diagnostics = capfd.readouterr().err
+    for name in ("secret", "hidden", "typo"):
+        assert f"unknown module '{name}'" in diagnostics
+    assert "secret.v:" not in diagnostics and "hidden.v:" not in diagnostics
+    assert run_slang(ordered, args=["--ignore-unknown-modules"])
 
 
-def test_blackbox_glob_avoids_omission_scan_and_preserves_headers(tmp_path: Path) -> None:
-    from pyslang.syntax import SyntaxTree
-
-    top = _write(tmp_path, "top.sv", "module top; ram_A a(); endmodule")
-    ram = _write(tmp_path, "ram.v", "invalid model body")
-    spare = _write(tmp_path, "spare.v", "module spare; endmodule")
-    header = _write(tmp_path, "inc/params.vh", "")
-    sources = SourceList(
-        (top, ram),
-        "default",
-        tops=("top",),
-        blackbox_files=(ram,),
-        blackboxes=("ram_*",),
-        incdirs=(header.parent,),
-        _layout=SourceLayout(
-            omitted_filesets=(OmittedFileset(Ref("ip.top/1.0"), "models", (spare,)),)
-        ),
-    )
-    with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as reader:
-        assert check_sources(sources) == SlangReport()
-        reader.assert_not_called()
-    with pytest.raises(InvalidPackage, match="top outside blackbox"):
-        check_sources(replace(sources, files=(ram,), tops=("ram_A",)))
-
-
-def test_encrypted_tree_is_skipped_during_library_and_omission_lookups(tmp_path: Path) -> None:
-    from pyslang.syntax import SyntaxTree
-
-    top = _write(tmp_path, "top.sv", "module top; secret a(); hidden b(); omitted c(); endmodule")
-    library = tmp_path / "encrypted"
-    model = _write(library, "bundle/secret.v", "module secret; endmodule")
-    cell = _write(library, "cells/hidden.v", "module hidden; endmodule")
-    excluded = _write(library, "excluded.v", "module omitted; endmodule")
-    ordinary = _write(tmp_path, "other.v", "module omitted; endmodule")
-    sources = SourceList(
-        (top,),
-        "sim",
-        tops=("top",),
-        vlibs=(library, model, cell.parent),
-        blackbox_vlibs=(library,),
-        excluded_files=(excluded,),
-        _layout=SourceLayout(
-            omitted_filesets=(OmittedFileset(Ref("ip.top/1.0"), "models", (ordinary, model, cell)),)
-        ),
-    )
-    with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as reader:
-        result = check_sources(sources)
-    assert [call.args[0] for call in reader.call_args_list] == [str(ordinary)]
-    assert [item.code for item in result.issues] == ["UnknownModule", "UnknownModule"]
-    with pytest.raises(InvalidPackage, match="also selected by ordinary add"):
-        replace(sources, files=(top, model))
-
-
-def test_encrypted_model_cannot_also_be_an_ordinary_input(tmp_path: Path) -> None:
+def test_blackbox_model_cannot_also_be_an_ordinary_input(tmp_path: Path) -> None:
     model = _write(tmp_path, "vendor/model.v", "")
     with pytest.raises(InvalidPackage, match="missing from files"):
         SourceList((), "sim", blackbox_files=(model,))
@@ -140,21 +83,18 @@ def test_encrypted_model_cannot_also_be_an_ordinary_input(tmp_path: Path) -> Non
     with pytest.raises(InvalidPackage, match="visible via library directory"):
         SourceList((model,), "sim", vlibs=(model.parent,), blackbox_files=(model,))
     with pytest.raises(InvalidPackage, match="outside blackbox"):
-        check_sources(SourceList((model,), "sim", tops=("model",), blackbox_files=(model,)))
+        run_slang(SourceList((model,), "sim", tops=("model",), blackbox_files=(model,)))
 
 
 def test_default_timescale_preserves_explicit_scales_and_errors(tmp_path: Path) -> None:
     pkg = _write(tmp_path, "types.sv", "package types; endpackage")
     top = _write(tmp_path, "top.sv", "`timescale 10ns/1ns\nmodule top; endmodule")
     sources = SourceList((pkg, top), "sim", tops=("top",))
-    assert not check_sources(sources).diagnostics
-    model = compile_sources(sources, SlangOptions()).model
-    assert str(model.getPackage("types").timeScale) == "1ns / 1ps"
-    assert str(model.getDefinitions()[0].timeScale) == "10ns / 1ns"
+    assert not run_slang(sources)
+    assert run_slang(sources, args=["--timescale", "1ns/1ps"])
 
     invalid = _write(tmp_path, "invalid.sv", "`timescale 1ps/1ns\nmodule top; endmodule")
-    report = check_sources(replace(sources, files=(invalid,)))
-    assert any("time precision" in error for error in report.diagnostics)
+    assert not run_slang(replace(sources, files=(invalid,)), args=["--timescale", "1ns/1ps"])
 
 
 def test_single_unit_uses_cross_file_macros_packages_and_includes(tmp_path: Path) -> None:
@@ -172,82 +112,8 @@ def test_single_unit_uses_cross_file_macros_packages_and_includes(tmp_path: Path
         defines=("BUILD_WIDTH=4",),
         tops=("top",),
     )
-    assert check_sources(sources) == SlangReport()
-
-
-def test_single_unit_reports_macro_used_before_definition(tmp_path: Path) -> None:
-    macro = _write(tmp_path, "macros.svh", "`define WIDTH 4")
-    top = _write(tmp_path, "top.sv", "module top; logic [`WIDTH-1:0] value; endmodule")
-    unused = _write(tmp_path, "unused.sv", "module unused; endmodule")
-    result = check_sources(SourceList((top, macro, unused), "default", tops=("top",)))
-
-    assert any("top.sv:1:" in error and "unknown macro" in error for error in result.diagnostics)
-
-
-@pytest.mark.parametrize("typo", [False, True])
-def test_single_unit_ignores_only_known_intentionally_omitted_module_names(
-    tmp_path: Path, *, typo: bool
-) -> None:
-    definition = _write(tmp_path, "include/selection.svh", "`define SELECTED")
-    excluded = _write(
-        tmp_path,
-        "not_the_module_name.sv",
-        '`include "selection.svh"\n`ifdef SELECTED\nmodule omitted; endmodule\n`endif',
-    )
-    decoy = _write(tmp_path, "misspelled.sv", "// module misspelled; endmodule")
-    unknown = "misspelled c();" if typo else ""
-    top = _write(
-        tmp_path,
-        "top.sv",
-        f"module top; omitted a(); abstract_macro b(); {unknown} endmodule",
-    )
-
-    result = check_sources(
-        SourceList(
-            (top,),
-            "default",
-            incdirs=(definition.parent,),
-            tops=("top",),
-            blackboxes=("abstract_macro",),
-            _layout=SourceLayout(
-                omitted_filesets=(OmittedFileset(Ref("ip.top/1.0"), "models", (excluded, decoy)),)
-            ),
-        )
-    )
-    if typo:
-        (error,) = result.diagnostics
-        assert "unknown module 'misspelled'" in error
-    else:
-        assert result == SlangReport()
-
-
-@pytest.mark.parametrize("active_library", [False, True], ids=("explicit-exclude", "library"))
-def test_single_unit_unselected_fileset_cannot_hide_active_input_errors(
-    tmp_path: Path, *, active_library: bool
-) -> None:
-    omitted = _write(tmp_path, "models/not_the_module_name.v", "module memory_model; endmodule")
-    explicitly_excluded = _write(tmp_path, "alt.v", "module memory_model; endmodule")
-    top = _write(tmp_path, "top.sv", "module top; memory_model mem(); endmodule")
-    sources = SourceList(
-        (top,),
-        "synth",
-        tops=("top",),
-        vlibs=(omitted.parent,) if active_library else (),
-        excluded_files=() if active_library else (explicitly_excluded,),
-        _layout=SourceLayout(
-            omitted_filesets=(OmittedFileset(Ref("ip.top/1.0"), "models", (omitted,)),)
-        ),
-    )
-
-    (error,) = check_sources(sources).diagnostics
-
-    assert "unknown module 'memory_model'" in error
-
-
-def test_single_unit_still_reports_errors_other_than_unknown_modules(tmp_path: Path) -> None:
-    top = _write(tmp_path, "top.sv", "module top; omitted a(); int invalid = ; endmodule")
-    result = check_sources(SourceList((top,), "default", tops=("top",), blackboxes=("omitted",)))
-    assert any("expected expression" in error for error in result.diagnostics)
+    assert run_slang(sources)
+    assert not run_slang(replace(sources, single_unit=False))
 
 
 def test_single_unit_preserves_all_files_without_a_selected_top(tmp_path: Path) -> None:
@@ -255,22 +121,22 @@ def test_single_unit_preserves_all_files_without_a_selected_top(tmp_path: Path) 
     unused = _write(tmp_path, "unused.sv", "module unused; endmodule")
     sources = SourceList((top, unused), "default")
     with pytest.raises(InvalidPackage, match="requires a top"):
-        check_sources(sources)
+        run_slang(sources)
     assert sort_packages(sources) == sources
     top.write_text("module top; missing x(); endmodule")
-    assert check_sources(replace(sources, tops=("top",))).diagnostics
-    assert check_sources(replace(sources, tops=("typo",))).issues[0].code == "MissingTop"
+    assert not run_slang(replace(sources, tops=("top",)))
+    assert not run_slang(replace(sources, tops=("typo",)))
 
 
 def test_single_unit_does_not_expand_a_literal_wildcard(tmp_path: Path) -> None:
     path = tmp_path / "top*.sv"
     with pytest.raises(InvalidPackage, match="cannot pass this path literally"):
-        check_sources(SourceList((path,), "default", tops=("top",)))
+        run_slang(SourceList((path,), "default", tops=("top",)))
 
 
 def test_single_unit_requires_sources() -> None:
-    with pytest.raises(InvalidPackage, match="outside blackbox"):
-        check_sources(SourceList((), "default", tops=("top",)))
+    with pytest.raises(InvalidPackage, match="requires RTL files"):
+        run_slang(SourceList((), "default", tops=("top",)))
 
 
 def test_single_unit_explains_binding_import_error(
@@ -278,5 +144,14 @@ def test_single_unit_explains_binding_import_error(
 ) -> None:
     top = _write(tmp_path, "top.sv", "module top; endmodule")
     monkeypatch.setitem(modules, "pyslang.driver", None)
-    with pytest.raises(InvalidPackage, match=r"requires PySlang.*import failed"):
-        check_sources(SourceList((top,), "default", tops=("top",)))
+    with pytest.raises(InvalidPackage, match=r"Install vectra\[slang\]"):
+        run_slang(SourceList((top,), "default", tops=("top",)))
+
+
+def test_native_error_limit(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    top = _write(tmp_path, "top.sv", "module top; missing1 a(); missing2 b(); endmodule")
+    inputs = SourceList((top,), "sim", tops=("top",))
+    assert not run_slang(inputs, args=["--error-limit", "1"])
+    errors = capfd.readouterr().err
+    assert errors.count("unknown module") == 1
+    assert "--error-limit" in errors

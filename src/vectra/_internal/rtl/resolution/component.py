@@ -1,0 +1,205 @@
+"""Load one checkout or release and prepare its selected File Sets."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
+from functools import cached_property
+from pathlib import Path
+from subprocess import SubprocessError
+from typing import TYPE_CHECKING
+
+from ....api import RtlRecipe
+from ... import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
+from ...errors import InvalidPackage
+from ...log_sections import error_detail, section, source_location
+from ...packages.graph import Graph
+from ...packages.records import Record, Ref
+from ..metadata import is_rtl_model_package
+from ..model import (
+    BuildContext,
+    SourceLayout,
+    SourceList,
+    SourceOrderBlock,
+    TargetOverride,
+)
+from ..sources.fileset import FileInputs, FileSet, resolve_fileset
+from ..sources.manifest import SelectedTarget, SourcesManifest
+from ..sources.paths import HDL_SUFFIXES, SourcePaths
+
+if TYPE_CHECKING:
+    from ....api import PackageRecipe
+
+log = logging.getLogger(__name__)
+
+
+def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSources:
+    models: tuple[Path, ...]
+    if recipe.track_sources:
+        root = Path(recipe.recipe_folder).resolve()
+        manifest, models = SourcesManifest.load(root), ()
+    else:
+        local = recipe._publication_input()
+        root, manifest, models = _packaged_sources(local.ref, local.files)
+    return ComponentSources(
+        root,
+        manifest,
+        target,
+        models,
+        recipe if isinstance(recipe, RtlRecipe) else None,
+    )
+
+
+def declared_sources(
+    graph: Graph, record: Record, target: str | None, *, is_root: bool = False
+) -> ComponentSources:
+    native_recipe = graph.loaded_recipe(record.ref)
+    recipe = native_recipe if isinstance(native_recipe, RtlRecipe) else None
+    from_checkout = record.has_source
+    if record.is_editable:
+        from_checkout = (
+            recipe.track_sources if recipe is not None else not is_rtl_model_package(record)
+        )
+    if not from_checkout:
+        root, manifest, models = _packaged_sources(record.ref, record.files, dependency=not is_root)
+    else:
+        root = graph.dependency(record.ref).recipe_source_directory()
+        manifest, models = SourcesManifest.load(root, dependency=not is_root), ()
+    return ComponentSources(
+        root,
+        manifest,
+        target,
+        models,
+        recipe,
+        auto_incdirs=(
+            manifest.auto_incdirs
+            if not is_root and "auto_incdirs" in manifest.model_fields_set
+            else None
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class ComponentSources:
+    root: Path
+    manifest: SourcesManifest
+    target: str | None
+    models: tuple[Path, ...]
+    recipe: RtlRecipe | None
+    fixed_top: str | None = None
+    overrides: tuple[TargetOverride, ...] = ()
+    auto_incdirs: bool | None = None
+
+    @cached_property
+    def configuration(self) -> SelectedTarget:
+        try:
+            return self.manifest.select(self.target)
+        except InvalidPackage as error:
+            raise InvalidPackage(
+                f"{source_location(self.root / SOURCES_MANIFEST)}: {error}"
+            ) from error
+
+    def _source_variables(self) -> Mapping[str, str]:
+        if self.recipe is None:
+            return {}
+        try:
+            values = self.recipe.source_variables_hook(self.root)
+        except (OSError, ValueError, SubprocessError) as error:
+            raise InvalidPackage(
+                f"Could not prepare source variables for {self.recipe._package_ref} "
+                f"in {self.root}: {error_detail(error)}"
+            ) from error
+        if not isinstance(values, Mapping) or any(
+            not isinstance(key, str) or not isinstance(value, str) for key, value in values.items()
+        ):
+            raise InvalidPackage(f"Source variables for {self.root} must be a mapping of strings")
+        return values
+
+    @cached_property
+    def paths(self) -> SourcePaths:
+        return SourcePaths(self.root, self._source_variables())
+
+    def resolve(
+        self,
+        ref: Ref,
+        options: Mapping[str, str],
+        context: BuildContext,
+    ) -> SourceList:
+        if log.isEnabledFor(logging.DEBUG) and self.manifest.filesets:
+            log.debug("Source manifest: %s", source_location(self.root / SOURCES_MANIFEST))
+        log.debug("Preparing source variables for %s", ref)
+        paths = self.paths
+        inputs = self._inputs(paths, ref, options, context)
+        leaf = [item for item in inputs.values() if item.blackbox]
+        files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
+        return SourceList(
+            files=files,
+            target=self.configuration.name,
+            context=context,
+            incdirs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.incdirs)),
+            defines=tuple(self.configuration.definition.defines),
+            tops=(self.fixed_top,)
+            if self.fixed_top is not None
+            else tuple(self.configuration.definition.tops or ()),
+            vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
+            blackbox_incdirs=tuple(dict.fromkeys(p for item in leaf for p in item.incdirs)),
+            blackbox_files=tuple(dict.fromkeys(p for item in leaf for p in item.files)),
+            blackbox_vlibs=tuple(dict.fromkeys(p for item in leaf for p in item.vlibs)),
+            blackboxes=tuple(dict.fromkeys(n for item in inputs.values() for n in item.modules)),
+            excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
+            _layout=SourceLayout(
+                groups=tuple(
+                    SourceOrderBlock(item.files, ref, self.configuration.name, name, item.add)
+                    for name, item in inputs.items()
+                    if item.files
+                ),
+            ),
+        )
+
+    def _inputs(
+        self,
+        paths: SourcePaths,
+        ref: Ref,
+        options: Mapping[str, str],
+        context: BuildContext,
+    ) -> dict[str, FileInputs]:
+        if self.models:
+            models = FileSet(add=list(map(str, self.models)))
+            return {"rtl": resolve_fileset(paths, models, ())}
+        result = {}
+        for name in self.configuration.filesets:
+            with section(log, "Resolving File Set %r in %s", name, ref):
+                definition = self.manifest.filesets[name]
+                selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
+                item = resolve_fileset(paths, definition, selectors, name=name)
+                result[name] = item
+                log.debug(
+                    "Files=%d exclusions=%d incdirs=%d vlibs=%d",
+                    len(item.files),
+                    len(item.excluded_files),
+                    len(item.incdirs),
+                    len(item.vlibs),
+                )
+        return result
+
+
+def _packaged_sources(
+    ref: Ref,
+    files: Mapping[str, Path],
+    *,
+    dependency: bool = False,
+) -> tuple[Path, SourcesManifest, tuple[Path, ...]]:
+    if manifest := files.get(PACKAGED_SOURCES_MANIFEST):
+        root = manifest.parent.resolve()
+        return root, SourcesManifest.load(root, manifest_path=manifest, dependency=dependency), ()
+    models = tuple(
+        path.resolve()
+        for name, path in files.items()
+        if name.startswith("rtl/") and path.suffix.lower() in HDL_SUFFIXES
+    )
+    if not models:
+        raise InvalidPackage(f"RTL component {ref} has no models under rtl/")
+    if missing := next((path for path in models if not path.is_file()), None):
+        raise InvalidPackage(f"Missing RTL model {missing} for {ref}")
+    return models[0].parent, SourcesManifest(), models

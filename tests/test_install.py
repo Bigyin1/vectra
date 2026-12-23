@@ -1,0 +1,445 @@
+"""End-to-end installation, publication and RTL command examples."""
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+import yaml  # type: ignore[import-untyped]
+from typer.testing import CliRunner
+
+from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.operation_trace import trace_operations
+from tests.sandbox import Sandbox
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.install import install
+from vectra._internal.packages.records import Ref
+from vectra._internal.rtl.inputs import source_list
+from vectra.testing import LocalServer
+from vectra.tools.main import app
+
+
+def _cli(catalog: Catalog, project: Path, *args: str) -> str:
+    result = CliRunner().invoke(
+        app,
+        [
+            "--conan-home",
+            str(catalog._client.home),
+            *args,
+            "--recipe",
+            str(project / "conanfile.py"),
+        ],
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    return result.stdout.strip()
+
+
+def _check_dft_output(entry: dict[str, object]) -> None:
+    artifacts = entry["artifacts"]
+    assert isinstance(artifacts, dict) and set(artifacts) == {"dft_rtl"}
+    (directory,) = artifacts["dft_rtl"]
+    rtl = Path(directory)
+    assert rtl.is_dir() and not (rtl / "sources.yaml").exists()
+    listing = (rtl / "sources.f").read_text().splitlines()
+    assert listing == ["lib/scan_pkg.sv", "dft.sv"]
+    assert all((rtl / name).is_file() for name in listing)
+    if compiler := shutil.which("iverilog"):
+        subprocess.run(  # noqa: S603
+            [compiler, "-g2012", "-t", "null", "-s", "soc", "-f", "sources.f"],
+            cwd=rtl,
+            check=True,
+        )
+
+
+def _publish_demo(env: Sandbox) -> Path:
+    git = ("stdlib/rtl", "irq-router/rtl", "cpu/rtl", "soc/rtl")
+    projects = env.load_projects(Path("examples/projects"), repositories=git)
+    stages = ("rtl", "dft/dft-rtl", "backend/synth", "dft/scan-tcl", "backend/route", "dft/dft-sim")
+    for name in (
+        "stdlib/rtl",
+        "irq-router/rtl",
+        "techlib",
+        "sram-256x32",
+        "sram-512x64",
+        "backend-scripts",
+        *(f"{block}/{stage}" for block in ("cpu", "soc") for stage in stages),
+    ):
+        directory = projects / name
+        recipe = locked_recipe(env.catalog, directory / "conanfile.py", commit=name in git)
+        if name == "cpu/backend/route":
+            assert "demo.cpu.be.result" in _cli(env.catalog, directory, "publish")
+        else:
+            env.catalog.publish(recipe)
+    return projects / "soc"
+
+
+def _check_rtl_manifest(client: Catalog, project: Path) -> None:
+    with (
+        trace_operations() as trace,
+        patch(
+            "vectra._internal.rtl.sources.manifest.SourcesManifest.load", side_effect=AssertionError
+        ),
+    ):
+        manifest = Path(_cli(client, project, "install", "--dev"))
+    assert [cmd[0] for cmd in trace.commands] == ["install"]
+    assert manifest == project / ".vectra/inputs.yaml"
+    groups = yaml.safe_load(manifest.read_text())["inputs"]
+    (backend,) = groups.pop("be.result")
+    assert backend["scope"] == "dev"
+    assert backend["namespace"] == "demo" and backend["component"] == "cpu"
+    assert backend["team"] == "be" and backend["type"] == "result"
+    assert backend["version"] == "3.0"
+    assert backend["ref"] == f"demo.cpu.be.result/3.0#{backend['revision']}"
+    assert Path(backend["artifacts"]["gds"][0]).is_file()
+
+    assert set(groups) == {"rtl", "mem.result", "tech.library"}
+    assert [entry["component"] for entry in groups["rtl"]] == ["cpu", "irq-router", "stdlib"]
+    cpu = groups["rtl"][0]
+    assert cpu["scope"] == "runtime" and cpu["artifacts"] == {}
+    assert (Path(cpu["source"]) / "cpu.sv").is_file()
+    assert len(groups["mem.result"]) == 2
+    for group in ("mem.result", "tech.library"):
+        for entry in groups[group]:
+            assert entry["scope"] == "runtime"
+            assert set(entry["artifacts"]) == {"rtl", "gds", "liberty", "lef"}
+            assert all(
+                Path(path).is_file() for paths in entry["artifacts"].values() for path in paths
+            )
+
+    assert Path(_cli(client, project, "install")) == manifest
+    assert yaml.safe_load(manifest.read_text())["inputs"] == groups
+
+
+@pytest.mark.conan_remote
+def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    soc = _publish_demo(env)
+    client = env.new_catalog()
+    with patch("pyslang.driver.Driver", side_effect=AssertionError("unexpected analysis")):
+        _check_rtl_manifest(client, soc / "rtl")
+        assert "demo.cpu.be.result" not in _cli(client, soc / "rtl", "tree")
+        assert "demo.cpu.be.result/3.0 [dev]" in _cli(client, soc / "rtl", "tree", "--dev")
+        manifest = Path(_cli(client, soc / "backend/synth", "install"))
+        groups = yaml.safe_load(manifest.read_text())["inputs"]
+        assert set(groups) == {"be.result", "dft.output", "mem.result", "tech.library", "packages"}
+        assert len(groups["mem.result"]) == 2
+        assert all(item["scope"] == "build" for group in groups.values() for item in group)
+        assert groups["be.result"][0]["ref"].startswith("demo.cpu.be.result/3.0#")
+        (output,) = groups.pop("dft.output")
+        _check_dft_output(output)
+        assert all(
+            Path(path).is_file()
+            for entries in groups.values()
+            for entry in entries
+            for files in entry["artifacts"].values()
+            for path in files
+        )
+        dft = soc / "dft/dft-rtl"
+        manifest = Path(_cli(client, dft, "install"))
+        rtl = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
+        assert len(rtl) == 1 and (Path(rtl[0]["source"]) / "soc.sv").is_file()
+        assert rtl[0]["namespace"] == "demo" and rtl[0]["component"] == "soc"
+        assert "team" not in rtl[0] and "type" not in rtl[0]
+        with trace_operations() as trace:
+            result = yaml.safe_load(
+                _cli(client, dft, "sources", "--input", "demo.soc", "--format", "yaml")
+            )
+        assert [cmd[0] for cmd in trace.commands] == ["install"]
+        with pytest.raises(InvalidPackage, match=r"direct RTL input named demo\.cpu"):
+            source_list(client, client.read_recipe(dft / "conanfile.py"), input_name="demo.cpu")
+        assert result["tops"] == ["soc"]
+        assert "cpu.sv" in {Path(p).name for p in result["files"]}
+        assert Path(result["files"][-1]).name == "soc.sv"
+        if shutil.which("iverilog") and shutil.which("vvp"):
+            _cli(client, soc / "rtl", "icarus", "run")
+            for top in ("soc_tb", "soc_trace_tb"):
+                assert (soc / "rtl/.vectra/icarus" / top / "edam.json").is_file()
+
+
+@pytest.mark.conan_remote
+def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
+    path = write_rtl_recipe(tmp_path, Ref("ip.test.rtl/1.0"))
+    locked_recipe(catalog, path)
+    installed = Path(_cli(catalog, tmp_path, "install"))
+    assert yaml.safe_load(installed.read_text()) == {"inputs": {}}
+    (tmp_path / "tb_auto.sv").write_text("module bench; initial $finish; endmodule\n")
+    manifest = tmp_path / "sources.yaml"
+    manifest.write_text("filesets: {rtl: {add: [tb_auto.sv]}}\ntargets: {sim: {filesets: [rtl]}}\n")
+    data = yaml.safe_load(_cli(catalog, tmp_path, "sources", "-t", "sim", "--format", "yaml"))
+    assert not data["tops"]
+    assert _cli(catalog, tmp_path, "sources", "-t", "sim") == data["files"][0]
+    args = ("sim", "bench", "--generate-only")
+    folder = Path(_cli(catalog, tmp_path, "xcelium", *args))
+    assert "-top\nbench\n" in (folder / "xrun.f").read_text()
+    assert data["files"][0] in (folder / "Makefile").read_text()
+    manifest.write_text(
+        manifest.read_text().replace("filesets: [rtl]", "filesets: [rtl], tops: [bench]")
+    )
+    options = [] if shutil.which("iverilog") and shutil.which("vvp") else ["--generate-only"]
+    _cli(catalog, tmp_path, "icarus", "run", *options)
+    edam = tmp_path / ".vectra/icarus/bench/edam.json"
+    assert json.loads(edam.read_text())["toplevel"] == "bench"
+
+
+def _publish_layout(catalog: Catalog, directory: Path, shared: Path, *, inline: bool) -> None:
+    directory.mkdir()
+    path = directory / "conanfile.py"
+    outputs = {
+        "layout": {"path": str(shared), "external": True},
+        "liberty": "*.lib",
+        "models": {"directory": "generated/models"},
+        "reports": {"path": "*.rpt", "required": False},
+    }
+    declaration = outputs if inline else "release.yaml"
+    path.write_text(
+        "from vectra.api import PackageRecipe\n"
+        'class Layout(PackageRecipe):\n    name = "demo.foo.be.result"\n'
+        f'    version = "2.0"\n    outputs = {declaration!r}\n'
+    )
+    recipe = locked_recipe(catalog, path)
+    install(catalog, recipe)
+    if not inline:
+        (directory / "release.yaml").write_text(yaml.safe_dump({"artifacts": outputs}))
+    models = directory / "generated/models/cells"
+    models.mkdir(parents=True)
+    (models / "cell.v").write_text("module cell_model; endmodule")
+    for library in ("slow.lib", "fast.lib"):
+        (directory / library).write_text(library)
+    with pytest.raises(InvalidPackage, match="Missing required artifact"):
+        catalog.publish(recipe)
+    shared.write_text("GDS")
+    catalog.publish(recipe)
+
+
+@pytest.mark.conan_remote
+@pytest.mark.parametrize("inline", [False, True], ids=["manifest", "inline"])
+def test_external_and_optional_outputs(
+    conan_server: LocalServer, tmp_path: Path, *, inline: bool
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    shared = tmp_path / "shared.gds"
+    _publish_layout(env.catalog, tmp_path / "layout", shared, inline=inline)
+    client = env.new_catalog()
+    consumer = tmp_path / "conanfile.py"
+    consumer.write_text(
+        "from vectra.api.recipes import PackageRecipe\n"
+        'class Top(PackageRecipe):\n    name = "demo.top.be"\n'
+        '    version = "1.0"\n    requires = "demo.foo.be.result/2.0"\n'
+    )
+    project = locked_recipe(client, consumer)
+    output = install(client, project, output_dir=tmp_path)
+    assert output == tmp_path / "inputs.yaml"
+    (entry,) = yaml.safe_load(output.read_text())["inputs"]["be.result"]
+    artifacts = entry["artifacts"]
+    assert [Path(file).read_text() for file in artifacts.pop("liberty")] == ["fast.lib", "slow.lib"]
+    (models,) = artifacts.pop("models")
+    assert (Path(models) / "cells/cell.v").read_text() == "module cell_model; endmodule"
+    assert not (Path(models) / "sources.f").exists()
+    assert artifacts == {"layout": [str(shared)], "reports": []}
+    shared.unlink()
+    with pytest.raises(InvalidPackage, match="Missing"):
+        install(client, project)
+
+
+@pytest.mark.parametrize("setting", ["timescale: bogus", "unknown: true", "local_only: 'false'"])
+def test_slang_config_only_affects_explicit_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    from vectra.testing.configuration import configured_home
+
+    monkeypatch.chdir(tmp_path)
+    catalog = Catalog(configured_home(tmp_path / "home"))
+    path = write_rtl_recipe(tmp_path, Ref("demo.core.rtl/1.0"))
+    locked_recipe(catalog, path)
+    (tmp_path / "sources.yaml").write_text(
+        f"slang: {{{setting}}}\n"
+        "filesets: {rtl: {add: [a.sv, b.svh, c.svh]}, vendor: {blackbox: true, add: [device.sv]}}\n"
+        "targets: {default: {filesets: [rtl, vendor]}}\n"
+    )
+    (tmp_path / "a.sv").write_text("module a; endmodule")
+    (tmp_path / "b.svh").write_text("package b; import c::*; endpackage")
+    (tmp_path / "c.svh").write_text("package c; endpackage")
+    (tmp_path / "device.sv").write_text("package protected_device; endpackage")
+    lines = _cli(catalog, tmp_path, "sources").splitlines()
+    assert [Path(line).name for line in lines] == ["c.svh", "b.svh", "a.sv", "device.sv"]
+    result = CliRunner().invoke(app, ["--conan-home", str(catalog._client.home), "slang", "a"])
+    assert result.exit_code == 1 and setting.split(":")[0] in result.stderr
+
+
+def test_edam_and_native_arguments_include_libraries(tmp_path: Path) -> None:
+    from vectra._internal.rtl.edam import icarus, to_edam
+    from vectra._internal.rtl.formats import file_list
+    from vectra._internal.rtl.inputs import SourceList
+
+    file = tmp_path / "a.v"
+    lib = tmp_path / "cells.v"
+    inputs = SourceList(
+        (file,),
+        "sim",
+        vlibs=(lib, tmp_path),
+        incdirs=(tmp_path,),
+        defines=("WORD=8", "FAST"),
+        single_unit=False,
+    )
+    edam = to_edam(inputs, top="top", adapter=icarus)
+    assert edam["parameters"]["WORD"]["default"] == "8"
+    assert edam["flow_options"]["iverilog_options"] == [
+        "-g2012",
+        "-u",
+        f"-I{tmp_path}",
+        "-Y",
+        ".sv",
+        "-l",
+        str(lib),
+        "-y",
+        str(tmp_path),
+    ]
+    assert file_list(inputs).splitlines() == [
+        f"+incdir+{tmp_path}",
+        "+define+WORD=8",
+        "+define+FAST",
+        str(file),
+        f"-v {lib}",
+        f"-y {tmp_path}",
+    ]
+    with pytest.raises(InvalidPackage, match="define"):
+        to_edam(SourceList((file,), "sim", defines=("A=2", "A=3")), top="top")
+    with pytest.raises(InvalidPackage, match="Unsupported"):
+        to_edam(SourceList((tmp_path / "a.txt",), "sim"), top="top")
+    with pytest.raises(InvalidPackage, match="newline"):
+        file_list(SourceList((file,), "sim", defines=("A\nB",)))
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "artifacts: {rtl: {directory: .}}",
+        "artifacts: {rtl: {directory: 'generated/*'}}",
+        "artifacts: {rtl: {directory: ../out}}",
+        "artifacts: {rtl: {directory: out, external: true}}",
+        "artifacts: {gds: {path: ../outside.gds}}",
+        "artifacts: {gds: {path: out, destination: ../outside.gds}}",
+        "artifacts: {gds: {path: '*.gds', destination: layout.gds}}",
+        "artifacts: {gds: {path: out, destination: same}, lef: same}",
+        "artifacts: {gds: {path: relative.gds, external: true}}",
+        "artifacts: {gds: {path: out, optional: true}}",
+        "artifacts: {gds: {path: out}, gds: {path: other}}",
+        "artifacts: {'bad/role': {path: f}}",
+    ],
+)
+def test_outputs_reject_bad_selections(tmp_path: Path, spec: str) -> None:
+    from vectra._internal.publication import PackageInput
+    from vectra._internal.publication.outputs import collect_outputs
+
+    for name in ("out", "same"):
+        (tmp_path / name).touch()
+    (tmp_path / "output.yaml").write_text(spec)
+    with pytest.raises(InvalidPackage):
+        collect_outputs(PackageInput(Ref("demo.block.be/1.0")), tmp_path, "output.yaml")
+
+
+def test_directory_must_supply_packaged_files(tmp_path: Path) -> None:
+    from vectra._internal.publication import PackageInput
+    from vectra._internal.publication.outputs import collect_outputs
+
+    record = PackageInput(Ref("demo.block.dft.output/1.0"))
+    outputs = {"dft_rtl": {"directory": "rtl"}}
+    rtl = tmp_path / "rtl"
+    with pytest.raises(InvalidPackage, match=r"Missing required directory.*dft_rtl"):
+        collect_outputs(record, tmp_path, outputs)
+    rtl.mkdir()
+    with pytest.raises(InvalidPackage, match="contains no files"):
+        collect_outputs(record, tmp_path, outputs)
+    (rtl / "top.sv").touch()
+    collect_outputs(record, tmp_path, outputs)
+    assert record._metadata()["roles"] == {"dft_rtl": {"directory": "rtl"}}
+    (rtl / "link").symlink_to(tmp_path)
+    with pytest.raises(InvalidPackage, match="symbolic links"):
+        collect_outputs(record, tmp_path, outputs)
+
+
+@pytest.mark.conan_remote
+def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    recipe = write_rtl_recipe(tmp_path, Ref("demo.sim/1.0"))
+    locked_recipe(catalog, recipe)
+    (tmp_path / "bench.sv").write_text("module first; endmodule\nmodule second; endmodule\n")
+    (tmp_path / "inc").mkdir()
+    (tmp_path / "models").mkdir()
+    (tmp_path / "cells.v").touch()
+    (tmp_path / "sources.yaml").write_text(
+        "filesets: {tb: {add: [bench.sv], incdirs: [inc], vlibs: [cells.v, models]}}\n"
+        "targets: {sim: {filesets: [tb], tops: [first, second], defines: [FAST, WIDTH=8]}}\n"
+    )
+    executable = tmp_path / "xrun"
+    executable.write_text('#!/bin/sh\necho "$@" >> actual-args\n')
+    executable.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    for mode, runs in (("sim", ["-R"]), ("elab", []), ("gui", ["-R -gui"])):
+        args = ("xcelium", mode)
+        folders = _cli(catalog, tmp_path, *args, "--generate-only").splitlines()
+        for top, path in zip(("first", "second"), folders, strict=True):
+            folder = tmp_path / ".vectra/xcelium" / top / mode
+            assert Path(path) == folder
+            _check_xcelium_project(folder, tmp_path, top)
+            assert not (folder / "actual-args").exists()
+        first = Path(_cli(catalog, tmp_path, *args, "first"))
+        assert first == Path(folders[0])
+        elaborate, *simulate = (first / "actual-args").read_text().splitlines()
+        assert elaborate.startswith("-elaborate -f xrun.f ")
+        assert elaborate.endswith(str(tmp_path / "bench.sv"))
+        assert simulate == runs
+        assert not (Path(folders[1]) / "actual-args").exists()
+
+
+def _check_xcelium_project(folder: Path, root: Path, top: str) -> None:
+    edam = json.loads((folder / "edam.json").read_text())
+    assert edam["toplevel"] == top
+    assert edam["flow_options"]["tool"] == "xcelium"
+    assert (folder / "Makefile").is_file()
+    assert not (folder / "run.sh").exists()
+    assert not (folder / "sources.f").exists()
+    assert (folder / "xrun.f").read_text().splitlines() == [
+        "-64bit",
+        "-sv",
+        "-top",
+        top,
+        f"+incdir+{root}/inc",
+        "+define+FAST",
+        "+define+WIDTH=8",
+        "-v",
+        str(root / "cells.v"),
+        "-y",
+        str(root / "models"),
+    ]
+
+
+def test_xcelium_elaboration_failure_stops_simulation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vectra._internal.rtl.model import SourceList
+    from vectra._internal.rtl.simulation import XceliumMode, run_simulation
+
+    rtl = tmp_path / "bench.v"
+    rtl.touch()
+    executable = tmp_path / "xrun"
+    executable.write_text('#!/bin/sh\necho "$1" >> calls\nexit 1\n')
+    executable.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    with pytest.raises(InvalidPackage, match="Xcelium sim failed for bench"):
+        run_simulation(
+            SourceList((rtl,), "sim"), "bench", tmp_path, mode=XceliumMode.SIM, generate_only=False
+        )
+    assert (tmp_path / "calls").read_text().splitlines() == ["-elaborate"]
+    assert "-sv" in (tmp_path / "xrun.f").read_text().splitlines()
+    with pytest.raises(InvalidPackage, match="single_unit: true"):
+        run_simulation(
+            SourceList((rtl,), "sim", single_unit=False),
+            "bench",
+            tmp_path,
+            mode=XceliumMode.SIM,
+            generate_only=True,
+        )

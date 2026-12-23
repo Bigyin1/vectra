@@ -1,8 +1,0 @@
-from vectra_cells.recipes import CompiledMemoryRecipe
-
-
-class Recipe(CompiledMemoryRecipe):
-    name = "sram-512x64"
-    version = "1.0"
-    rtl_models = ("sram_512x64.sv",)
-    requires = ("techlib/1.0",)

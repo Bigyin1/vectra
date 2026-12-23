@@ -1,1 +1,0 @@
-"""Vectra common CLI support."""

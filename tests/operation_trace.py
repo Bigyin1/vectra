@@ -7,7 +7,6 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
-from typing import Literal
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -15,7 +14,6 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 from requests import PreparedRequest, Response, Session
 
 from vectra._internal.conan.client import ConanClient
-from vectra._internal.conan.types import NativeGraph, NativeNode, NativePackage
 from vectra._internal.packages.recipe import StoredRecipe
 
 
@@ -23,7 +21,6 @@ from vectra._internal.packages.recipe import StoredRecipe
 class OperationTrace:
     """Snapshot counters: attempts for commands/reads/clones, successful archive GETs."""
 
-    materializations: int = 0
     _commands: list[tuple[str, ...]] = field(default_factory=list, repr=False)
     _archives: list[str] = field(default_factory=list, repr=False)
     _clones: list[str] = field(default_factory=list, repr=False)
@@ -52,15 +49,6 @@ class OperationTrace:
         return sum(urlsplit(url).path.endswith("/conan_package.tgz") for url in self._archives)
 
     @property
-    def downloaded_packages(self) -> tuple[str, ...]:
-        """Package names from successful binary downloads on the test registry."""
-        return tuple(
-            path.split("/v2/conans/")[1].split("/")[0]
-            for url in self._archives
-            if (path := urlsplit(url).path).endswith("/conan_package.tgz")
-        )
-
-    @property
     def source_clones(self) -> int:
         return len(self._clones)
 
@@ -80,9 +68,7 @@ def trace_operations() -> Iterator[OperationTrace]:
     trace = OperationTrace()
     originals = (ConanClient.run, StoredRecipe.__init__, Session.send, Git.clone)
 
-    def run(
-        client: ConanClient, *arguments: str, workspace: Path | Literal[False] | None = None
-    ) -> object:
+    def run(client: ConanClient, *arguments: str, workspace: Path | None = None) -> object:
         trace._commands.append(arguments)
         return originals[0](client, *arguments, workspace=workspace)
 
@@ -91,10 +77,13 @@ def trace_operations() -> Iterator[OperationTrace]:
         directory: Path,
         *,
         reference: str,
-        node: NativeNode | None = None,
+        conan_data: Mapping[str, object] | None = None,
+        is_editable: bool = False,
     ) -> None:
         trace._recipes.append(reference)
-        originals[1](recipe, directory, reference=reference, node=node)
+        originals[1](
+            recipe, directory, reference=reference, conan_data=conan_data, is_editable=is_editable
+        )
 
     def send(session: Session, request: PreparedRequest, **kwargs: object) -> Response:
         response = originals[2](session, request, **kwargs)
@@ -118,18 +107,4 @@ def trace_operations() -> Iterator[OperationTrace]:
         )
         resources.enter_context(patch.object(Session, "send", autospec=True, side_effect=send))
         resources.enter_context(patch.object(Git, "clone", autospec=True, side_effect=clone))
-        materialize = ConanClient.materialize
-
-        def fetch(
-            client: ConanClient,
-            graph: NativeGraph,
-            archives: Mapping[str, NativeNode],
-            sources: tuple[NativePackage, ...],
-        ) -> dict[str, Path]:
-            trace.materializations += 1
-            return materialize(client, graph, archives, sources)
-
-        resources.enter_context(
-            patch.object(ConanClient, "materialize", autospec=True, side_effect=fetch)
-        )
         yield trace

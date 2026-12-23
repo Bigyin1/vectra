@@ -6,10 +6,10 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
-from vectra._internal.packages.metadata import InterfaceData
+from vectra._internal.packages.records import Record, Ref
+from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
-from vectra.api.records import Record, Ref
-from vectra.api.workspace import Workspace
+from vectra.api import ComponentKind
 from vectra.testing import LocalServer, local_server
 from vectra.testing.sandbox import TestEnvironment
 
@@ -52,15 +52,8 @@ class Sandbox(TestEnvironment):
             source = git_repository(directory / "source", sources)
             git_upstream(source, directory / "upstream.git")
         paths = write_files(directory / "artifacts", files or {})
-        kind = "soft-ip" if sources and "sources.yaml" in sources else None
-        return PackageInput(
-            ref,
-            source=source,
-            files=paths,
-            interfaces={"vectra.rtl": InterfaceData(version="1.0", metadata={"rtl_kind": kind})}
-            if kind
-            else {},
-        )
+        kind = ComponentKind.SOFT_IP if sources and "sources.yaml" in sources else None
+        return PackageInput(ref, source=source, files=paths, component_kind=kind)
 
     def ref(
         self,
@@ -68,10 +61,10 @@ class Sandbox(TestEnvironment):
         version: str = "1.0",
         *,
         team: str = "rtl",
-        type: str = "default",
+        type: str | None = None,
     ) -> Ref:
         """Build fixture coordinates in this sandbox's namespace."""
-        return Ref.from_fields(f"{self.namespace}.{component}.{team}.{type}", version)
+        return Ref.from_fields(self.namespace, component, team, type, version)
 
     def publish(
         self,

@@ -5,38 +5,76 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from ...api.errors import InvalidPackage
+from ..errors import InvalidPackage
 
-TOKEN = re.compile(r"[a-z0-9_][a-z0-9_+.-]{1,100}")
+NAME_PART = re.compile(r"[a-z0-9_-]+")
+VERSION = re.compile(r"[a-z0-9_][a-z0-9_+.-]{1,100}")
 REVISION = re.compile(r"[a-z0-9]+")
+_MAX_NAME_LENGTH = 101
 _MAX_REFERENCE_LENGTH = 200
+
+
+def _validate_package_name(name: str) -> None:
+    fields = name.split(".")
+    if len(fields) not in (2, 3, 4):
+        raise InvalidPackage("Expected two to four package name fields")
+    if name.startswith("-") or not all(NAME_PART.fullmatch(part) for part in fields):
+        raise InvalidPackage("Package name requires lowercase tokens separated by dots")
+    if len(name) > _MAX_NAME_LENGTH:
+        raise InvalidPackage("Reference exceeds Conan name constraints")
+
+
+def validate_reference(reference: str) -> None:
+    logical, separator, revision = reference.partition("#")
+    name, version = logical.split("/")
+    _validate_package_name(name)
+    if len(logical) > _MAX_REFERENCE_LENGTH or not VERSION.fullmatch(version):
+        raise InvalidPackage("Reference exceeds Conan name/version constraints")
+    if separator and (not REVISION.fullmatch(revision) or revision == "latest"):
+        raise InvalidPackage(f"Invalid concrete recipe revision: {revision!r}")
 
 
 @dataclass(frozen=True)
 class Ref:
-    """A Conan package name, an exact version and an optional recipe revision."""
+    """An exact Conan recipe reference with Vectra component and stage coordinates."""
 
     reference: str
 
     def __post_init__(self) -> None:
-        name, _, version = self._logical.partition("/")
-        _, marker, revision = self.reference.partition("#")
-        invalid_revision = marker and (not REVISION.fullmatch(revision) or revision == "latest")
-        if (
-            not TOKEN.fullmatch(name)
-            or not TOKEN.fullmatch(version)
-            or len(self._logical) > _MAX_REFERENCE_LENGTH
-            or invalid_revision
-        ):
-            raise InvalidPackage(f"Expected name/version[#revision], got {self.reference!r}")
+        try:
+            validate_reference(self.reference)
+        except (ValueError, InvalidPackage) as error:
+            raise InvalidPackage(
+                f"Expected namespace.component[.team[.type]]/version[#revision], "
+                f"got {self.reference!r}"
+            ) from error
 
     @property
     def _logical(self) -> str:
+        """Revision-independent key for graph lookups."""
         return self.reference.partition("#")[0]
 
     @property
     def package_name(self) -> str:
         return self.reference.partition("/")[0]
+
+    @property
+    def namespace(self) -> str:
+        return self.package_name.split(".", 1)[0]
+
+    @property
+    def component(self) -> str:
+        return self.package_name.split(".", 2)[1]
+
+    @property
+    def team(self) -> str | None:
+        stage = self.package_name.split(".")[2:]
+        return stage[0] if stage else None
+
+    @property
+    def type(self) -> str | None:
+        stage = self.package_name.split(".")[2:]
+        return stage[1] if len(stage) > 1 else None
 
     @property
     def version(self) -> str:
@@ -47,12 +85,39 @@ class Ref:
         return self.reference.partition("#")[2] or None
 
     @classmethod
-    def from_fields(cls, name: str, version: str, *, revision: str | None = None) -> Ref:
-        """Build a reference without interpreting separators inside the supplied fields."""
-        ref = cls(f"{name}/{version}" + (f"#{revision}" if revision is not None else ""))
-        if (ref.package_name, ref.version, ref.revision) != (name, version, revision):
+    def from_fields(  # noqa: PLR0913, PLR0917 - One argument per coordinate.
+        cls,
+        namespace: str,
+        component: str,
+        team: str | None = None,
+        type: str | None = None,
+        version: str | None = None,
+        *,
+        revision: str | None = None,
+    ) -> Ref:
+        """Construct from separate coordinates using the same canonical text parser."""
+
+        if version is None:
+            raise InvalidPackage("A reference requires a version")
+        name = ".".join(part for part in (namespace, component, team, type) if part is not None)
+        reference = f"{name}/{version}"
+        if revision is not None:
+            reference = f"{reference}#{revision}"
+        ref = cls(reference)
+        if ref._identity != (namespace, component, team, type, version, revision):
             raise InvalidPackage("Reference separators must not occur within coordinate fields")
         return ref
+
+    @property
+    def _identity(self) -> tuple[str, str, str | None, str | None, str, str | None]:
+        return (
+            self.namespace,
+            self.component,
+            self.team,
+            self.type,
+            self.version,
+            self.revision,
+        )
 
     def __repr__(self) -> str:
         return f"Ref({str(self)!r})"
@@ -60,22 +125,31 @@ class Ref:
     def __str__(self) -> str:
         return self.reference
 
+    def _sort_key(self) -> tuple[str, ...]:
+        return tuple(part or "" for part in self._identity)
+
     def __lt__(self, other: Ref) -> bool:
         if not isinstance(other, Ref):
             return NotImplemented
-        return (self.package_name, self.version, self.revision or "") < (
-            other.package_name,
-            other.version,
-            other.revision or "",
-        )
+        return self._sort_key() < other._sort_key()
 
     def to_dict(self) -> dict[str, str]:
-        result = {"name": self.package_name, "version": self.version}
+        """Serialize package coordinates."""
+        coordinates = {
+            "namespace": self.namespace,
+            "component": self.component,
+            "version": self.version,
+        }
+        if self.team is not None:
+            coordinates["team"] = self.team
+        if self.type is not None:
+            coordinates["type"] = self.type
         if self.revision is not None:
-            result["revision"] = self.revision
-        return result
+            coordinates["revision"] = self.revision
+        return coordinates
 
     def without_revision(self) -> Ref:
+        """Return logical coordinates without a recipe revision."""
         return self if self.revision is None else Ref(self._logical)
 
 

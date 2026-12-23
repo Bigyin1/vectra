@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "vectra"
 version = "0.1.0"
-description = "Hardware design flows with Conan packages and typed artifacts"
+description = "Hardware component representations and dependencies on Conan"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -14,16 +14,20 @@ dependencies = [
  "pydantic>=2.14,<3",
  "frozendict>=2.4.7,<3",
  "typing-extensions>=4.12,<5",
+ "rich>=13.8,<16", "typer>=0.24,<1",
+ "networkx>=3.4.2,<4",
+ "pathspec>=1.1,<2",
 ]
 
 [project.optional-dependencies]
-cli = ["rich>=13.8,<16", "typer>=0.24,<1"]
+slang = ["pyslang-py310==12.2.0"]
+edalize = ["edalize==0.6.8"]
 testing = ["conan-server>=2.35,<2.36"]
 
 [dependency-groups]
 dev = [
-    "vectra-rtl[slang]",
-    "vectra-stub-flow",
+    "pyslang-py310==12.2.0",
+    "edalize==0.6.8",
     "jinja2>=3.1,<4",
     "typer>=0.24,<1",
     "pytest>=8.4",
@@ -35,12 +39,8 @@ dev = [
     "pytest-benchmark>=5.3,<6",
 ]
 
-[tool.uv.workspace]
-members = ["extensions/*", "examples/stub-flow", "examples/stub-tools"]
-
-[tool.uv.sources]
-vectra-rtl = { workspace = true }
-vectra-stub-flow = { workspace = true }
+[project.scripts]
+vectra = "vectra.tools.main:app"
 
 [tool.hatch.build.targets.sdist]
 include = ["/src", "/README.md"]
@@ -83,7 +83,7 @@ python_version = "3.10"
 # pytest-benchmark exposes a typed fixture with an untyped pedantic method.
 untyped_calls_exclude = ["pytest_benchmark"]
 strict = true
-files = ["src", "extensions", "examples/stub-flow/src", "examples/stub-tools/src", "tests"]
+files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
 module = ["pyslang", "pyslang.*"]
@@ -94,7 +94,7 @@ follow_imports_for_stubs = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "performance: opt-in public API timing and operation budgets",
+    "performance: opt-in timings for cached installation and package ordering",
     "conan: uses the real Conan command API in isolated caches",
     "conan_remote: uses an owned temporary Conan server",
     "rtl_corpus: opt-in real RTL designs requiring fetched sources and Verilator",

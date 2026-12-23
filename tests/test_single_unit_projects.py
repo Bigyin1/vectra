@@ -4,11 +4,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from vectra_rtl import sort_packages
-from vectra_rtl._internal.model import SourceOrderBlock
-from vectra_rtl._internal.slang.pipeline import check_sources
 
 from tests.rtl_corpus.projects import resolve
+from vectra._internal.rtl.inputs import sort_packages
+from vectra._internal.rtl.model import SourceOrderBlock
+from vectra._internal.rtl.slang import run_slang
 
 
 @pytest.fixture(autouse=True)
@@ -24,24 +24,22 @@ def test_order_preserves_fabric_inputs(tmp_path: Path, target: str) -> None:
     assert tuple(path.name for path in sources.package_files) == ("y_words.sv", "z_config.sv")
 
     ordered = sort_packages(sources)
-    report = check_sources(ordered)
+    passed = run_slang(ordered)
 
     assert tuple(path.name for path in ordered.files[:3]) == (
         "z_config.sv",
         "y_words.sv",
         "a_fabric_top.sv",
     )
-    assert report.diagnostics == ()
+    assert passed
     assert set(ordered.files) == set(sources.files)
 
 
 @pytest.mark.parametrize("target", ["synth", "sim", "filtered"])
-def test_order_preserves_library_priority_and_model_selection(tmp_path: Path, target: str) -> None:
+def test_order_preserves_library_priority_and_model_selection(
+    tmp_path: Path, target: str, capfd: pytest.CaptureFixture[str]
+) -> None:
     inputs = resolve(tmp_path, "library", target)
-    if target == "filtered":
-        ordered = sort_packages(inputs)
-        assert "unknown module 'delay_model'" in check_sources(ordered).diagnostics[0]
-        return
 
     ordered = sort_packages(inputs)
     assert ordered.vlibs == inputs.vlibs
@@ -49,19 +47,21 @@ def test_order_preserves_library_priority_and_model_selection(tmp_path: Path, ta
     assert tuple(path.name for path in ordered.files[:2]) == ("width.sv", "top.sv")
     assert sort_packages(ordered) == ordered
     assert ("delay_model.sv" in {path.name for path in ordered.files}) == (target == "sim")
-    assert not check_sources(ordered).diagnostics
+    assert run_slang(ordered) is (target == "sim")
+    if target != "sim":
+        assert "unknown module 'delay_model'" in capfd.readouterr().err
 
 
 @pytest.mark.parametrize("name", ["scoped-port", "shared-header"])
 def test_explicit_order_compiles(tmp_path: Path, name: str) -> None:
     inputs = resolve(tmp_path, name, "explicit")
     assert sort_packages(inputs) == inputs
-    assert not check_sources(inputs).diagnostics
+    assert run_slang(inputs)
 
 
 def test_shared_guarded_header_has_one_definition(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "shared-header")
-    assert not check_sources(inputs).diagnostics
+    assert run_slang(inputs)
     assert sort_packages(inputs) == inputs
 
 
@@ -80,21 +80,15 @@ def test_package_sort_handles_transitive_imports_and_is_idempotent(tmp_path: Pat
     assert sort_packages(ordered) == ordered
 
 
-def test_package_sort_preserves_libraries_and_omissions(tmp_path: Path) -> None:
-    inputs = resolve(tmp_path, "library")
-    manual = inputs
-    assert len(manual.vlibs) == 2
-    assert sort_packages(manual) == manual
-    selected = sort_packages(replace(manual, _layout=replace(manual._layout, omitted_filesets=())))
-    assert "delay_model" in check_sources(selected).diagnostics[0]
-
-
-def test_sort_returns_the_package_order_despite_a_missing_macro(tmp_path: Path) -> None:
+def test_sort_returns_the_package_order_despite_a_missing_macro(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     inputs = resolve(tmp_path, "unit-import", "called")
     top, imports, package, child = inputs.files
     ordered = sort_packages(inputs)
     assert ordered.files == (top, package, imports, child)
-    assert "SIZE" in check_sources(ordered).diagnostics[0]
+    assert not run_slang(ordered)
+    assert "SIZE" in capfd.readouterr().err
 
 
 def test_package_sort_respects_component_boundaries(tmp_path: Path) -> None:
@@ -127,39 +121,17 @@ def test_selected_testbench_header_supplies_macro(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("target", ["restricted", "synth"])
-def test_unavailable_testbench_header_cannot_supply_macro(tmp_path: Path, target: str) -> None:
+def test_unavailable_testbench_header_cannot_supply_macro(
+    tmp_path: Path, target: str, capfd: pytest.CaptureFixture[str]
+) -> None:
     inputs = resolve(tmp_path, "selection", target)
     ordered = sort_packages(inputs)
-    assert any("BUS_WIDTH" in item for item in check_sources(ordered).diagnostics)
-
-
-@pytest.mark.parametrize("target", ["local", "unit"])
-def test_visible_import_allows_unqualified_port_type(tmp_path: Path, target: str) -> None:
-    inputs = resolve(tmp_path, "scoped-port", target)
-    assert sort_packages(inputs) == inputs
-    assert not check_sources(inputs).diagnostics
-
-
-@pytest.mark.parametrize("target", ["bare", "other"])
-def test_single_unit_does_not_import_package_members_implicitly(
-    tmp_path: Path, target: str
-) -> None:
-    inputs = resolve(tmp_path, "scoped-port", target)
-    ordered = sort_packages(inputs)
-    assert any(
-        "undeclared identifier 'word_t'" in item for item in check_sources(ordered).diagnostics
-    )
-
-
-def test_inactive_package_name_and_class_scope_do_not_constrain_order(tmp_path: Path) -> None:
-    inputs = resolve(tmp_path, "scoped-port", "inactive")
-    ordered = sort_packages(inputs)
-    assert [p.name for p in ordered.files] == ["types_pkg.sv", "inactive.sv"]
-    assert not check_sources(ordered).diagnostics
+    assert not run_slang(ordered)
+    assert "BUS_WIDTH" in capfd.readouterr().err
 
 
 def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path) -> None:
-    from vectra_rtl._internal.model import SourceLayout, SourceOrderBlock
+    from vectra._internal.rtl.model import SourceLayout, SourceOrderBlock
 
     inputs = resolve(tmp_path, "soft-unit", "typed", size=8)
     directory = tmp_path / "links"
@@ -179,30 +151,34 @@ def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path
     assert ordered.files[0] == alias / "reset.svh"
     assert set(ordered.files) == set(links)
     assert ordered.files.index(alias / "word_pkg.sv") < ordered.files.index(alias / "typed_top.sv")
-    assert not check_sources(ordered).diagnostics
+    assert run_slang(ordered)
 
 
 @pytest.mark.parametrize("target", ["conflict", "unused"])
 def test_validation_reports_active_duplicate_definitions_after_sorting(
-    tmp_path: Path, target: str
+    tmp_path: Path, target: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     inputs = resolve(tmp_path, "duplicate-definitions", target)
-    report = check_sources(inputs)
-    assert len(report.diagnostics) == 2
-    for name in ("types_pkg", "leaf"):
-        diagnostic = next(
-            item for item in report.diagnostics if f"duplicate definition of '{name}'" in item
-        )
-        assert "error:" in diagnostic
-        assert "first.sv:" in diagnostic
-        assert "second.sv:" in diagnostic
-    assert check_sources(sort_packages(inputs)).diagnostics == report.diagnostics
+    for design in (inputs, sort_packages(inputs)):
+        assert not run_slang(design)
+        errors = capfd.readouterr().err
+        for name in ("types_pkg", "leaf"):
+            assert f"duplicate definition of '{name}'" in errors
+        assert "first.sv:" in errors and "second.sv:" in errors
 
 
-def test_inactive_duplicates_are_counted_but_the_compiler_ignores_them(tmp_path: Path) -> None:
+def test_cell_bank_preserves_both_libraries(tmp_path: Path) -> None:
+    inputs = resolve(tmp_path, "cell-bank", "synth")
+    ordered = sort_packages(inputs)
+    assert len(ordered.files) == 65
+    assert ordered.files == inputs.files
+    assert run_slang(ordered)
+
+
+def test_inactive_duplicate_definitions_are_ignored(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "duplicate-definitions")
-    assert not check_sources(inputs).diagnostics
+    assert run_slang(inputs)
     ordered = sort_packages(inputs)
     assert ordered.files == inputs.files
     assert ordered.package_files == inputs.files[:2]
-    assert not check_sources(ordered).diagnostics
+    assert run_slang(ordered)

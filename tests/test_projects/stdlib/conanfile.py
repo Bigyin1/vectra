@@ -1,7 +1,7 @@
-from vectra_rtl.recipes import RtlRecipe
+from vectra.api.recipes import RtlRecipe
 
 
 class Recipe(RtlRecipe):
-    name = "demo.stdlib"
+    name = "demo.stdlib.rtl"
     version = "1.0"
     requires = ()

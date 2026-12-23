@@ -1,1 +1,1 @@
-"""Opt-in public API benchmarks against an owned Conan registry."""
+"""Basic timings for cached installation and package ordering."""

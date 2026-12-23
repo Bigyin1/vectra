@@ -1,59 +1,22 @@
-"""Import-based ordering of compiled SystemVerilog packages."""
+"""Optional Slang validation of generated source lists."""
 
 from pathlib import Path
 
 import pytest
-from vectra_rtl import SourceList, sort_packages, source_list
-from vectra_rtl._internal.slang.pipeline import check_sources
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
-from tests.rtl_helpers import set_options
-from vectra.api.catalog import Catalog
-from vectra.api.records import Ref
+from vectra._internal.config import RtlOptions
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.rtl.inputs import SourceList, sort_packages, source_list
+from vectra._internal.rtl.slang import run_slang
 from vectra.testing.configuration import configured_home
 
 
-def test_explicit_validation_of_sorted_list_distinguishes_omissions(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    root = tmp_path / "project"
-    path = write_rtl_recipe(root, Ref("ip.consumer/1.0"))
-    write_files(
-        root,
-        {
-            "sources.yaml": """\
-filesets:
-  rtl: {add: ['*.sv*']}
-  models: {add: [models]}
-  filtered: {add: ['*.sv*', models], exclude: [models]}
-targets:
-  synth: {filesets: [rtl], tops: [top]}
-  sim: {filesets: [rtl, models], tops: [top]}
-  filtered: {filesets: [filtered], tops: [top]}
-""",
-            "top.sv": "module top; import words::*; word_t value; cell_model m(); endmodule\n",
-            "words.svh": "package words; typedef int word_t; endpackage\n",
-            "models/gate.sv": "module cell_model; endmodule\n",
-        },
-    )
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    recipe = locked_recipe(catalog, path)
-    expected = (root / "words.svh", root / "top.sv")
-    assert source_list(catalog, recipe, target="synth").files == expected
-    assert source_list(catalog, recipe, target="sim").files == (*expected, root / "models/gate.sv")
-    assert not caplog.messages
-
-    filtered = source_list(catalog, recipe, target="filtered")
-    assert filtered.files == expected
-    assert "unknown module 'cell_model'" in check_sources(filtered).diagnostics[0]
-    assert not check_sources(source_list(catalog, recipe, target="synth")).diagnostics
-
-
-@pytest.mark.parametrize("enabled", [True, False])
-@pytest.mark.parametrize("single_unit", [False, True])
+@pytest.mark.parametrize(("enabled", "single_unit"), [(True, False), (False, True)])
 def test_missing_module_preserves_all_selected_inputs(
-    tmp_path: Path, enabled: bool, single_unit: bool
+    tmp_path: Path, enabled: bool, single_unit: bool, capfd: pytest.CaptureFixture[str]
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -70,119 +33,69 @@ targets: {default: {filesets: [rtl], tops: [top]}}
             "words.sv": "package words; endpackage\n",
         },
     )
-    set_options(root, single_unit=single_unit, sort_packages=enabled)
-    inputs = source_list(catalog, locked_recipe(catalog, path))
+    config = RtlOptions(single_unit=single_unit, sort_packages=enabled)
+    inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
     assert inputs.single_unit is single_unit
     expected = ["top.sv", "unused.sv", "words.sv"]
     if enabled:
         expected.insert(0, expected.pop())
     assert [path.name for path in inputs.files] == expected
-    report = check_sources(inputs)
-    assert any("missing_cell" in item for item in report.order_errors)
+    assert not run_slang(inputs)
+    assert "unknown module 'missing_cell'" in capfd.readouterr().err
 
 
-def test_package_dependencies_ignore_modules_in_the_same_file(tmp_path: Path) -> None:
-    paths = write_files(
-        tmp_path,
-        {
-            "top.sv": "module top; endmodule\n",
-            "first.sv": "package first; endpackage\nmodule helper; import second::*; endmodule\n",
-            "second.sv": "package second; import first::*; endpackage\n",
-            "unused.sv": "package unused; endpackage\n",
-        },
-    )
-    inputs = SourceList(tuple(paths.values()), "synth", tops=("top",))
-    ordered = sort_packages(inputs)
-    assert [path.name for path in ordered.files] == ["first.sv", "second.sv", "unused.sv", "top.sv"]
-    assert sort_packages(ordered) == ordered
-
-
-def test_imports_inside_guards_and_compiled_headers(tmp_path: Path) -> None:
-    paths = write_files(
-        tmp_path,
-        {
-            "top.sv": 'module top; initial $display("package fake;"); endmodule\n',
-            "consumer.svh": "`ifndef GUARD\npackage consumer;\n"
-            "import a::X,\n b::*;\nendpackage\n`endif\n",
-            "provider.vh": "package automatic b; import a::*; endpackage",
-            "pair.sv": "package first; endpackage\npackage static a; import first::*; endpackage",
-            "last.v": "module last; endmodule",
-        },
-    )
-    ordered = sort_packages(SourceList(tuple(paths.values()), "sim"))
-    assert [p.name for p in ordered.files] == [
-        "pair.sv",
-        "provider.vh",
-        "consumer.svh",
-        "top.sv",
-        "last.v",
-    ]
-    assert ordered.package_files == ordered.files[:3]
-
-
-def test_only_imports_create_edges(tmp_path: Path) -> None:
-    paths = write_files(
-        tmp_path,
-        {
-            "a.sv": "package a; /* import b::*; */ typedef b::t t; endpackage",
-            "b.sv": "package b; typedef int t; endpackage",
-            "unknown.sv": '`include "missing.svh"\nmodule top; endmodule',
-        },
-    )
-    inputs = SourceList(tuple(paths.values()), "sim")
-    ordered = sort_packages(inputs)
-    assert ordered.files == inputs.files
-    assert ordered.package_files == inputs.files[:2]
-
-
-def test_ambiguous_group_does_not_block_independent_group(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_only_driver_diagnostics_are_printed(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    from vectra_rtl._internal.model import SourceLayout, SourceOrderBlock
-
-    paths = write_files(
+    files = write_files(
         tmp_path,
         {
-            "first.sv": "module first; endmodule",
-            "duplicate1.sv": "package x; endpackage",
-            "duplicate2.sv": "package x; endpackage",
-            "ordinary.sv": "module ordinary; endmodule",
-            "valid.sv": "package valid; endpackage",
+            "top.sv": (
+                "module top; import words::*; logic [3:0] a; logic [7:0] b; "
+                "assign a=b; int x=bad; endmodule\n"
+            ),
+            "words.sv": "package words; endpackage\n",
         },
     )
-    files = tuple(paths.values())
-    groups = (SourceOrderBlock(files[:3], fileset="ambiguous"), SourceOrderBlock(files[3:]))
-    result = sort_packages(SourceList(files, "sim", _layout=SourceLayout(groups=groups)))
-    assert result.files == (*files[:3], files[-1], files[-2])
-    assert "Duplicate package x" in caplog.text and "ambiguous" in caplog.text
+    inputs = SourceList(tuple(files.values()), "sim", tops=("top",))
+    assert not run_slang(inputs, args=["-Wwidth-trunc"])
+    errors = capfd.readouterr().err
+    assert "undeclared identifier 'bad'" in errors
+    assert "truncates" in errors
+    assert "before its declaration" not in errors
 
 
-def test_flow_without_optional_slang(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import sys
-
-    import typer
-    from typer.testing import CliRunner
-    from vectra_rtl.cli import add_slang_command
-
-    monkeypatch.setitem(sys.modules, "pyslang", None)
-    root = tmp_path / "ip"
+def test_generated_package_inventory_with_manual_and_automatic_order(tmp_path: Path) -> None:
+    root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {rtl: {add: [.]}}\ntargets: {default: {filesets: [rtl]}}",
-            "top.sv": "module top; missing u(); endmodule",
-            "z.sv": "package z; endpackage",
+            "sources.yaml": "filesets: {prelude: {add: [defs.svh]}, rtl: {add: [lib, top.sv]}}\n"
+            "targets: {default: {filesets: [prelude, rtl], tops: [top]}}\n",
+            "defs.svh": "`define WIDTH 4\n",
+            "lib/words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
+            "lib/spare.sv": "module spare; endmodule\n",
+            "top.sv": "module top; import words::*; word_t value; endmodule\n",
         },
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    inputs = source_list(catalog, locked_recipe(catalog, path), "top")
-    assert inputs.files == (root / "z.sv", root / "top.sv")
+    recipe = locked_recipe(catalog, path)
+    manual = source_list(catalog, recipe, config=RtlOptions(sort_packages=False))
+    inputs = source_list(catalog, recipe)
+    assert inputs.files == sort_packages(manual).files
+    assert inputs.files[:2] == (root / "defs.svh", root / "lib/words.sv")
+    assert inputs.package_files == (root / "lib/words.sv",)
+    assert run_slang(inputs)
 
-    app = typer.Typer()
-    app.callback()(lambda: None)
-    add_slang_command(app, catalog_factory=lambda _: catalog)
-    runner = CliRunner()
-    assert runner.invoke(app, ["slang", "--help"]).exit_code == 0
-    result = runner.invoke(app, ["slang", "--recipe", str(path)])
-    assert result.exit_code == 1 and "vectra-rtl[slang]" in result.stderr
+
+@pytest.mark.parametrize("compat_vcs", [False, True])
+def test_driver_errors_survive_disabled_warnings(
+    tmp_path: Path, compat_vcs: bool, capfd: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "top.sv"
+    path.write_text("module top; initial $nosuchfunction; endmodule\n")
+    inputs = SourceList((path,), "sim", tops=("top",))
+    flags = ["--compat", "vcs"] if compat_vcs else []
+    assert not run_slang(inputs, args=[*flags, "-Wnone"])
+    assert "error: unknown system name" in capfd.readouterr().err

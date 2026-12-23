@@ -6,14 +6,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
 from tests.graph_helpers import Graph
-from tests.helpers import write_rtl_recipe
+from tests.helpers import locked_recipe, write_rtl_recipe
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.install import install
+from vectra._internal.packages.records import Ref
+from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Ref
-from vectra.api.workspace import Workspace
 
 pytestmark = pytest.mark.conan_remote
 
@@ -21,7 +23,7 @@ pytestmark = pytest.mark.conan_remote
 def local_package(directory: Path, name: str = "cpu") -> Ref:
     directory.mkdir(parents=True)
     (directory / f"{name}.sv").write_text(f"module {name}; endmodule\n")
-    ref = Ref(f"soc.{name}/1.0")
+    ref = Ref(f"soc.{name}.rtl/1.0")
     write_rtl_recipe(directory, ref)
     return ref
 
@@ -40,7 +42,7 @@ def test_add_directory_needs_no_git_cache_or_remote(
         assert workspace.members == {ref: directory}
         monkeypatch.chdir(workspace.path.parent)
         graph = Graph(catalog, ref)
-        editable = graph.get(with_sources=True)[0]
+        editable = graph.records[0]
         assert editable.is_editable and editable.source == directory
         assert not (directory / ".git").exists()
         assert not (directory / "record.json").exists()
@@ -69,30 +71,49 @@ def test_native_recipe_reads_project_edits_without_sync(
     with patch("requests.sessions.Session.send", side_effect=AssertionError("Network")):
         graph = Graph(catalog, cpu)
         assert graph.requirements == (util,)
-        assert graph.record.interfaces["vectra.rtl"].metadata == {
-            "changed": True,
-        }
-        assert tuple(r.ref for r in graph.get(with_sources=True)) == (util, cpu)
-    assert old.requirements == () and old.record.interfaces["vectra.rtl"].metadata == {}
+        assert graph.record.payload == {"changed": True}
+        assert graph.consumers_first == (cpu, util)
+    assert old.requirements == () and old.record.payload is None
 
 
+@pytest.mark.parametrize("base", ["PackageRecipe", "RtlRecipe"])
 def test_local_source_and_missing_artifact_paths_come_from_recipe(
-    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str
 ) -> None:
     directory = tmp_path / "cpu"
     ref = local_package(directory)
-    write_rtl_recipe(directory, ref, "    artifacts = {'cpu.lib': 'build/timing/result.lib'}\n")
+    write_rtl_recipe(
+        directory,
+        ref,
+        "    outputs = {'timing': {'path': 'build/timing/result.lib', 'destination': 'cpu.lib'}}\n",
+    )
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, ref)
-    editable = graph.get(with_sources=True)[0]
+    editable = graph.records[0]
     artifact = directory / "build/timing/result.lib"
     assert editable.source == directory and editable.files == {"cpu.lib": artifact}
+    assert graph.dependency(ref).recipe.roles == {"timing": ["cpu.lib"]}
     assert not artifact.exists()
+    path = workspace.path.parent / "conanfile.py"
+    path.write_text(
+        f"from vectra.api import {base}\nclass Consumer({base}):\n"
+        "    name = 'soc.cpu.be'\n    version = '1.0'\n"
+        f"    requires = '{ref}'\n"
+    )
+    project = locked_recipe(catalog, path)
+    with pytest.raises(
+        InvalidPackage, match=r"Missing artifact 'timing'.*build/timing/result\.lib"
+    ):
+        install(catalog, project)
     artifact.parent.mkdir(parents=True)
     artifact.write_text("library")
-    assert graph.get()[0].files["cpu.lib"].read_text() == "library"
+    assert graph.records[0].files["cpu.lib"].read_text() == "library"
+    manifest = install(catalog, project)
+    (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
+    assert entry["team"] == "rtl" and "type" not in entry and "revision" not in entry
+    assert entry["artifacts"]["timing"] == [str(artifact)]
 
 
 def test_native_add_preserves_an_existing_user_recipe(catalog: Catalog, tmp_path: Path) -> None:
@@ -101,13 +122,13 @@ def test_native_add_preserves_an_existing_user_recipe(catalog: Catalog, tmp_path
     recipe = directory / "conanfile.py"
     text = (
         "from conan import ConanFile\nclass Package(ConanFile):\n"
-        '    name = "soc.cpu"\n    version = "1.0"\n'
+        '    name = "soc.cpu.rtl"\n    version = "1.0"\n'
     )
     recipe.write_text(text)
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.add(directory)
     assert recipe.read_text() == text
-    assert workspace.members == {Ref("soc.cpu/1.0"): directory}
+    assert workspace.members == {Ref("soc.cpu.rtl/1.0"): directory}
 
 
 def test_editable_cannot_silently_return_cache_sources(
@@ -148,7 +169,7 @@ def test_workspace_and_its_packages_can_move(
     workspace = Workspace(catalog, moved / "project/conanws.yml")
     monkeypatch.chdir(workspace.path.parent)
     assert workspace.members == {ref: moved / "cpu"}
-    assert catalog.get(ref, with_sources=True).source == moved / "cpu"
+    assert catalog.get_with_sources(ref).source == moved / "cpu"
 
 
 def test_local_consumer_gets_editable_dependencies_automatically(
@@ -159,9 +180,9 @@ def test_local_consumer_gets_editable_dependencies_automatically(
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
-    root = PackageInput(Ref("soc.top/1.0"))
+    root = PackageInput(Ref("soc.top.rtl/1.0"))
     graph = Graph(catalog, root, dependencies=(ref,))
-    assert graph.get(with_sources=True)[0].source == directory
+    assert graph.records[0].source == directory
 
 
 def test_workspace_requires_a_checked_in_recipe(catalog: Catalog, tmp_path: Path) -> None:
@@ -188,7 +209,37 @@ def test_short_name_with_underscore_is_native_editable(
     workspace.add(directory)
     assert workspace.members == {ref: directory}
     monkeypatch.chdir(workspace.path.parent)
-    graph = Graph(catalog, PackageInput(Ref("soc.top/1.0")), dependencies=(ref,))
-    installed = graph.get(with_sources=True)[0]
+    graph = Graph(catalog, PackageInput(Ref("soc.top.rtl/1.0")), dependencies=(ref,))
+    installed = graph.records[0]
     assert installed.ref == ref and installed.source == directory
     assert installed.is_editable
+
+
+def test_installed_directory_tracks_local_dft_output(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "dft"
+    directory.mkdir()
+    (directory / "conanfile.py").write_text(
+        "from vectra.api import PackageRecipe\nclass Dft(PackageRecipe):\n"
+        "    name = 'soc.cpu.dft.output'\n    version = '1.0'\n"
+        "    outputs = {'dft_rtl': {'directory': 'build/rtl'}}\n"
+    )
+    workspace = Workspace(catalog, tmp_path / "synth/conanws.yml")
+    workspace.add(directory)
+    monkeypatch.chdir(workspace.path.parent)
+    path = workspace.path.parent / "conanfile.py"
+    path.write_text(
+        "from vectra.api import PackageRecipe\nclass Synth(PackageRecipe):\n"
+        "    name = 'soc.cpu.be'\n    version = '1.0'\n"
+        "    requires = 'soc.cpu.dft.output/1.0'\n"
+    )
+    project = locked_recipe(catalog, path)
+    with pytest.raises(InvalidPackage, match=r"Missing directory 'dft_rtl'.*build/rtl"):
+        install(catalog, project)
+    rtl = directory / "build/rtl"
+    rtl.mkdir(parents=True)
+    (rtl / "cpu.sv").touch()
+    manifest = install(catalog, project)
+    (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["dft.output"]
+    assert entry["artifacts"] == {"dft_rtl": [str(rtl)]}

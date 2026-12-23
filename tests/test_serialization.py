@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from pathlib import Path
 
 import pytest
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
-from tests.helpers import local_record
-from vectra._internal.packages.metadata import InterfaceData
-from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import JSON, Record, Ref
+from tests.helpers import content, local_record, release, run
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import JSON, Record, Ref
 
 
 def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog: Catalog) -> None:
@@ -24,16 +22,14 @@ def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog
         None,
     )
     a = Record(
-        Ref("source/1.0"),
+        release("source").ref,
         payload={
             "resources": resources,
             "numbers": [1, 1.0, -0.0, False, True, 2**100],
-            "started_at": "any user format",
-            "external": {"lib": "/unmounted/lib"},
             "unicode": "Содержимое 💡",
         },
     )
-    execution = Record(Ref("action/1.0"), resources)
+    execution = Record(run("run").ref, resources)
     original = tuple(
         publish(catalog, FIXTURE_RECIPE, local_record(record)) for record in (a, execution)
     )
@@ -42,24 +38,41 @@ def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog
     assert tuple(json.dumps(record.payload, allow_nan=False) for record in records) == tuple(
         json.dumps(record.payload, allow_nan=False) for record in original
     )
-    payload = records[0].payload
-    assert isinstance(payload, Mapping)
     with pytest.raises(TypeError):
-        payload["new"] = True  # type: ignore[index]
+        content(records[0])["new"] = True  # type: ignore[index]
 
 
-@pytest.mark.parametrize("payload", ["null", "[]", "{}"])
+@pytest.mark.parametrize("payload", ["{", "[]", "{}"])
 def test_invalid_envelopes(payload: str, *, catalog: Catalog) -> None:
-    record = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("broken/1.0")))
+    record = publish(catalog, FIXTURE_RECIPE, local_record(release("broken")))
     directory = catalog._client.cache_path(str(record.ref))
     (directory / "conandata.yml").write_text(f"vectra: {payload}\n")
     with pytest.raises(InvalidPackage):
         catalog.info(record.ref)
 
 
-def test_publication_only_records_the_result_contract() -> None:
-    package = PackageInput(Ref("unit/1.0"), interfaces={"test.unit": InterfaceData(version="1.1")})
-    assert package._metadata() == {
-        "payload": None,
-        "interfaces": {"test.unit": {"version": "1.1"}},
-    }
+def test_minimal_record() -> None:
+    record = Record(Ref.from_fields("demo", "core", "release", None, "1.0"))
+    assert record.payload is None
+    assert json.loads(json.dumps(record.to_dict(), allow_nan=False))["ref"] == record.ref.to_dict()
+    with pytest.raises(AttributeError):
+        record.payload = 1  # type: ignore[misc]
+
+
+def test_installed_paths_and_payload_are_detached_and_read_only(tmp_path: Path) -> None:
+    paths = {"lib": str(tmp_path / "cpu.lib")}
+    record = Record(
+        Ref.from_fields("soc", "cpu", "rtl", None, "1.0"),
+        payload={"external": paths},
+        file_names=("report",),
+        has_source=True,
+    )._with_contents(source=tmp_path / "source", files={"report": tmp_path / "report.txt"})
+    paths.clear()
+    output = json.loads(json.dumps(record.to_dict(), allow_nan=False))
+    assert output["source"] == str(record.source)
+    assert output["files"] == {"report": str(tmp_path / "report.txt")}
+    assert record.payload == {"external": {"lib": str(tmp_path / "cpu.lib")}}
+    assert record.files["report"] == tmp_path / "report.txt"
+    assert record.source == tmp_path / "source"
+    with pytest.raises(TypeError):
+        record.files["other"] = tmp_path  # type: ignore[index]

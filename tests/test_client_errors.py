@@ -9,8 +9,8 @@ import pytest
 from conan.errors import ConanException  # type: ignore[import-untyped]
 from conan.internal.errors import NotFoundException  # type: ignore[import-untyped]
 
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, InvalidPackage, NotFound
+from vectra._internal.errors import CatalogError, InvalidPackage, NotFound
+from vectra._internal.packages.catalog import Catalog
 from vectra.testing.configuration import configured_home
 
 
@@ -84,7 +84,7 @@ def test_credential_in_error_url_does_not_reach_the_display_message(tmp_path: Pa
         (NotFoundException("Unavailable"), "Unavailable"),
     ],
 )
-def test_graph_reports_unattributed_requests_without_guessing(
+def test_install_reports_unattributed_requests_without_guessing(
     tmp_path: Path, failure: Exception, reason: str
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "home"))
@@ -93,7 +93,7 @@ def test_graph_reports_unattributed_requests_without_guessing(
         patch.object(catalog._client, "_execute", side_effect=failure),
         pytest.raises(CatalogError) as caught,
     ):
-        catalog._client.graph(refs)
+        catalog._client.install(requires=refs)
     message = str(caught.value)
     assert reason in message
     assert f"Requested packages: {', '.join(refs)}" in message
@@ -101,7 +101,7 @@ def test_graph_reports_unattributed_requests_without_guessing(
     assert caught.value.__cause__ is failure
 
 
-def test_graph_identifies_a_single_request_and_redacts_credentials(tmp_path: Path) -> None:
+def test_install_identifies_a_single_request_and_redacts_credentials(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "home"))
     failure = ConanException("Cannot connect to https://user:example-secret@example.test/conan")
     ref = "demo.cpu/1.0#abcd"
@@ -109,7 +109,7 @@ def test_graph_identifies_a_single_request_and_redacts_credentials(tmp_path: Pat
         patch.object(catalog._client, "_execute", side_effect=failure),
         pytest.raises(CatalogError) as caught,
     ):
-        catalog._client.graph((ref,))
+        catalog._client.install(requires=(ref,))
     assert f"Requested packages: {ref}" in str(caught.value)
     assert "https://***@example.test/conan" in str(caught.value)
     assert "example-secret" not in str(caught.value)
@@ -123,6 +123,7 @@ def test_graph_identifies_a_single_request_and_redacts_credentials(tmp_path: Pat
         ("upload", "demo.cpu/1.0#abcd"),
         ("cache", "path", "demo.cpu/1.0#abcd"),
         ("export-pkg", "/project/conanfile.py"),
+        ("install", "/project/conanfile.py"),
         ("lock", "create", "/project/conanfile.py"),
         ("workspace", "add", "/project"),
     ],

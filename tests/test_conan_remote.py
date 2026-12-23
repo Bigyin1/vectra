@@ -7,7 +7,6 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from dulwich import porcelain
@@ -19,14 +18,15 @@ from tests.fixture_publication import create_lockfile, export_recipe, publish, r
 from tests.graph_helpers import Graph
 from tests.helpers import graph_json, local_record, resolve_published
 from tests.native_recipes import LocalRecipe
-from vectra._internal.packages.recipe import StoredRecipe
-from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import (
+from vectra._internal.errors import (
     CatalogError,
+    Conflict,
     NotFound,
 )
-from vectra.api.records import Record, Ref
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.recipe import StoredRecipe
+from vectra._internal.packages.records import Record, Ref
+from vectra._internal.publication import PackageInput
 from vectra.testing import local_server
 from vectra.testing.configuration import configured_home
 
@@ -44,28 +44,28 @@ def test_remote_round_trip_external_ci_and_cache_independence(
     remote_catalog: Catalog, tmp_path: Path
 ) -> None:
     rtl = Record(
-        Ref.from_fields("soc.cpu.rtl.default", "1.0"),
+        Ref.from_fields("soc", "cpu", "rtl", None, "1.0"),
         {"source": "cpu.sv"},
     )
     be = Record(
-        Ref.from_fields("soc.cpu.be.lib-lef", "4.0"),
+        Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"),
         {"source": "cpu.lib"},
     )
     rtl = publish(remote_catalog, FIXTURE_RECIPE, local_record(rtl))
     be = publish(remote_catalog, FIXTURE_RECIPE, local_record(be), dependencies=(rtl.ref,))
     assert publish(remote_catalog, FIXTURE_RECIPE, local_record(rtl)) == rtl
     original_graph = resolve_published(remote_catalog, be.ref)
-    native = remote_catalog._client.graph(remote_catalog._stored_recipe(be.ref).directory)
+    native = remote_catalog._client.graph(remote_catalog._package(be.ref).recipe().directory)
     assert tuple(
         str(dep.ref) for dep in native.root.conanfile.dependencies.host.topological_sort.values()
-    ) == ("soc.cpu.rtl.default/1.0",)
+    ) == ("soc.cpu.rtl/1.0",)
     home = tmp_path / "reader"
     home.mkdir()
     shutil.copyfile(remote_catalog._client.home / "remotes.json", home / "remotes.json")
     reader = Catalog(configured_home(home), remote="catalog")
     assert reader.get(Ref.from_fields(**be.ref.to_dict())).payload == {"source": "cpu.lib"}
     assert graph_json(resolve_published(reader, be.ref)) == graph_json(original_graph)
-    new_rtl = Record(Ref.from_fields("soc.cpu.rtl.default", "2.0"))
+    new_rtl = Record(Ref.from_fields("soc", "cpu", "rtl", None, "2.0"))
     external = tmp_path / "ci"
     LocalRecipe(local_record(new_rtl)).write(external)
     create_lockfile(remote_catalog, external)
@@ -84,7 +84,7 @@ def test_cached_package_is_not_published_until_remote_upload_succeeds(
     remote_catalog: Catalog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     record = Record(
-        Ref.from_fields("soc.cpu.rtl.default", "1.0"),
+        Ref.from_fields("soc", "cpu", "rtl", None, "1.0"),
         {"source": "cpu.sv"},
     )
     catalog = remote_catalog
@@ -110,7 +110,7 @@ def test_remote_keeps_artifacts_and_fetches_sources_from_git_on_demand(
 ) -> None:
     # The isolated test server deliberately accepts a local SCM URL.
     (remote_catalog._client.home / "global.conf").write_text("core.scm:local_url=allow\n")
-    dependency = Record(Ref.from_fields("tools.flow.run.default", "1.0"))
+    dependency = Record(Ref.from_fields("tools", "flow", "run", None, "1.0"))
     dependency = publish(remote_catalog, FIXTURE_RECIPE, local_record(dependency))
     artifact = tmp_path / "cpu.lib"
     artifact.write_text("library(cpu) {}")
@@ -119,7 +119,7 @@ def test_remote_keeps_artifacts_and_fetches_sources_from_git_on_demand(
         FIXTURE_RECIPE,
         local_record(
             Record(
-                Ref.from_fields("soc.cpu.be.lib-lef", "1.0"),
+                Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"),
                 {"corner": "tt"},
             ),
             source=checkout,
@@ -145,10 +145,10 @@ def test_remote_keeps_artifacts_and_fetches_sources_from_git_on_demand(
     git_origin.rename(offline)
     try:
         with pytest.raises(CatalogError):
-            reader.get(Ref.from_fields(**published.ref.to_dict()), with_sources=True)
+            reader.get_with_sources(Ref.from_fields(**published.ref.to_dict()))
     finally:
         offline.rename(git_origin)
-    fetched = reader.get(Ref.from_fields(**published.ref.to_dict()), with_sources=True)
+    fetched = reader.get_with_sources(Ref.from_fields(**published.ref.to_dict()))
     assert fetched.files == installed.files
     assert fetched.source is not None
     assert (fetched.source / "cpu.sv").read_text() == "module cpu; endmodule\n"
@@ -158,7 +158,7 @@ def test_remote_keeps_artifacts_and_fetches_sources_from_git_on_demand(
 def test_one_configured_remote_is_used_automatically(
     remote_catalog: Catalog, tmp_path: Path
 ) -> None:
-    record = Record(Ref.from_fields("soc.automatic.rtl.default", "1.0"))
+    record = Record(Ref.from_fields("soc", "automatic", "rtl", None, "1.0"))
     publisher = remote_catalog
     assert remote_catalog._client.remote == "catalog"
     record = publish(publisher, FIXTURE_RECIPE, local_record(record))
@@ -171,14 +171,14 @@ def test_one_configured_remote_is_used_automatically(
 def test_local_revision_does_not_override_remote_dependency(
     remote_catalog: Catalog, tmp_path: Path
 ) -> None:
-    rtl = Record(Ref.from_fields("soc.cpu.rtl.default", "1.0"))
+    rtl = Record(Ref.from_fields("soc", "cpu", "rtl", None, "1.0"))
     rtl = publish(remote_catalog, FIXTURE_RECIPE, local_record(rtl))
     # A conflicting local-only revision must never enter published requirements.
     rogue = tmp_path / "local-only-revision"
     LocalRecipe(local_record(Record(rtl.ref, {"local-only": True}))).write(rogue)
     create_lockfile(remote_catalog, rogue)
     export_recipe(remote_catalog, rogue)
-    another_be = Record(Ref.from_fields("soc.cpu.be.lib-lef", "5.0"))
+    another_be = Record(Ref.from_fields("soc", "cpu", "be", "lib-lef", "5.0"))
     another_be = publish(
         remote_catalog, FIXTURE_RECIPE, local_record(another_be), dependencies=(rtl.ref,)
     )
@@ -197,13 +197,13 @@ def test_warm_operations_do_not_redownload_recipes(
     leaf = publish(
         remote_catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc.leaf.rtl.default", "1.0")),
+        PackageInput(Ref.from_fields("soc", "leaf", "rtl", None, "1.0")),
     )
     root = publish(
         remote_catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref.from_fields("soc.root.rtl.default", "1.0"),
+            Ref.from_fields("soc", "root", "rtl", None, "1.0"),
             files={"report": artifact},
         ),
         dependencies=(leaf.ref,),
@@ -228,78 +228,33 @@ def test_warm_operations_do_not_redownload_recipes(
     downloads = [args[1] for args in calls if args[0] == "download"]
     assert not downloads
     assert sum(args[:2] == ("graph", "info") for args in calls) == (
-        operation in ("resolve", "publish", "get")
+        operation in ("resolve", "publish")
     )
-    assert not any(args[0] == "install" for args in calls)
-
-
-def test_graph_batch_downloads_sources_and_artifacts_into_a_fresh_reader(
-    remote_catalog: Catalog, tmp_path: Path, checkout: Path, git_origin: Path
-) -> None:
-    (remote_catalog._client.home / "global.conf").write_text("core.scm:local_url=allow\n")
-    leaf = publish(
-        remote_catalog,
-        FIXTURE_RECIPE,
-        PackageInput(
-            Ref.from_fields("soc.leaf.rtl.default", "1.0"),
-            source=checkout,
-        ),
-    )
-    artifact = tmp_path / "report.txt"
-    artifact.write_text("server artifact")
-    parent = publish(
-        remote_catalog,
-        FIXTURE_RECIPE,
-        PackageInput(
-            Ref.from_fields("soc.parent.rtl.default", "1.0"),
-            source=checkout,
-            files={"report": artifact},
-        ),
-        dependencies=(leaf.ref,),
-    )
-    artifact.unlink()
-    shutil.rmtree(checkout)
-    home = tmp_path / "batch-reader"
-    home.mkdir()
-    shutil.copyfile(remote_catalog._client.home / "remotes.json", home / "remotes.json")
-    (home / "global.conf").write_text("core.scm:local_url=allow\n")
-    reader = Catalog(configured_home(home), remote="catalog")
-    graph = Graph(
-        reader,
-        PackageInput(Ref.from_fields("soc.top.rtl.default", "1.0")),
-        dependencies=(parent.ref,),
-    )
-    with patch.object(reader._client, "run", wraps=reader._client.run) as command:
-        fetched = graph.get((leaf.ref, parent.ref), with_sources=True)
-        assert all(
-            record.source is not None and (record.source / "cpu.sv").is_file() for record in fetched
-        )
-        assert fetched[1].files["report"].read_text() == "server artifact"
-        assert graph.catalog is reader
-        shutil.rmtree(git_origin)
-        assert graph.get((parent.ref,), with_sources=True)[0] is fetched[1]
-        command.assert_not_called()
+    assert sum(args[0] == "install" for args in calls) == (operation == "get")
 
 
 def test_remote_latest_and_locked_graphs_survive_new_revisions(
     remote_catalog: Catalog, tmp_path: Path
 ) -> None:
-    logical = Ref.from_fields("soc.cpu.rtl.default", "1.0")
+    logical = Ref.from_fields("soc", "cpu", "rtl", None, "1.0")
     first = publish(remote_catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 1}))
     home = configured_home(tmp_path / "revision-reader")
     shutil.copyfile(remote_catalog._client.home / "remotes.json", home / "remotes.json")
     reader = Catalog(home)
     dependency = Ref.from_fields(**logical.to_dict())
-    root = PackageInput(Ref.from_fields("soc.top.rtl.default", "1.0"))
+    root = PackageInput(Ref.from_fields("soc", "top", "rtl", None, "1.0"))
     graph = Graph(reader, root, dependencies=(dependency,))
     lock = graph.create_lockfile(tmp_path / "old.lock")
-    second = publish(remote_catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}))
-    assert reader.get(dependency).ref == second.ref
+    second = publish(
+        remote_catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}), seed=True
+    )
+    with pytest.raises(Conflict, match="Multiple published recipe revisions"):
+        reader.get(dependency)
     assert Graph(reader, root, dependencies=(dependency,)).requirements == (second.ref,)
     assert Graph(reader, root, dependencies=(dependency,), lockfile=lock).requirements == (
         first.ref,
     )
-    assert graph.get((dependency,))[0].ref == first.ref
+    assert graph.info(dependency).ref == first.ref
     assert set(registry_refs(reader)) == {first.ref, second.ref}
     missing = Ref.from_fields(**logical.to_dict(), revision="a" * 32)
     with pytest.raises(CatalogError):
@@ -324,7 +279,7 @@ def test_remote_sources_and_files_belong_to_the_requested_revision(
     remote_catalog: Catalog, tmp_path: Path, checkout: Path, git_origin: Path
 ) -> None:
     (remote_catalog._client.home / "global.conf").write_text("core.scm:local_url=allow\n")
-    ref = Ref.from_fields("soc.cpu.rtl.default", "1.0")
+    ref = Ref.from_fields("soc", "cpu", "rtl", None, "1.0")
     file = tmp_path / "report"
     file.write_text("first")
     first = publish(
@@ -335,14 +290,14 @@ def test_remote_sources_and_files_belong_to_the_requested_revision(
     second = publish(
         remote_catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.cpu.rtl.default/2.0"), source=checkout, files={"report": file}),
+        PackageInput(Ref("soc.cpu.rtl/2.0"), source=checkout, files={"report": file}),
     )
     home = configured_home(tmp_path / "source-reader")
     shutil.copyfile(remote_catalog._client.home / "remotes.json", home / "remotes.json")
     reader = Catalog(home)
     shutil.rmtree(checkout)
     for record, text in ((first, "first"), (second, "second")):
-        fetched = reader.get(Ref.from_fields(**record.ref.to_dict()), with_sources=True)
+        fetched = reader.get_with_sources(Ref.from_fields(**record.ref.to_dict()))
         assert fetched.ref == record.ref
         assert fetched.files["report"].read_text() == text
         assert fetched.source is not None
@@ -355,7 +310,7 @@ def test_deleted_remote_revision_remains_available_by_exact_cached_ref(
     record = publish(
         remote_catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc.deleted.rtl.default", "1.0")),
+        PackageInput(Ref.from_fields("soc", "deleted", "rtl", None, "1.0")),
     )
     remote_catalog._client.run("remove", str(record.ref), "--remote", "catalog", "--confirm")
     assert remote_catalog.get(record.ref) == record

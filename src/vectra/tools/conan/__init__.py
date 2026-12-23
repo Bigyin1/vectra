@@ -1,1 +1,0 @@
-"""Vectra conan CLI support."""

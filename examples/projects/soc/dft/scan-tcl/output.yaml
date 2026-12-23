@@ -1,0 +1,2 @@
+artifacts:
+  scan: {path: scan.tcl}

@@ -1,16 +1,10 @@
-"""Resolve working recipes and publish portable Conan packages."""
+"""Publish and register the same handwritten recipe through Conan."""
 
-import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 import yaml  # type: ignore[import-untyped]
-from vectra_rtl import RtlMetadata, RtlSources, source_list
-from vectra_rtl.recipes import RtlRecipe
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_repository, git_upstream
@@ -18,28 +12,32 @@ from tests.fixture_publication import create_lockfile, publish
 from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.install import install
+from vectra._internal.packages.records import Ref
+from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import Conflict, InvalidPackage
-from vectra.api.records import Ref
-from vectra.api.runtime import Result
-from vectra.api.workspace import Workspace
+from vectra._internal.rtl.inputs import source_list
+from vectra.api import ComponentKind
+from vectra.api.recipes import RtlRecipe
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 _RTL = """\
-from vectra_rtl.recipes import RtlRecipe
+from vectra.api.recipes import RtlRecipe
+from vectra.api.records import ComponentKind
 
 
 class Design(RtlRecipe):
     name = "demo.design"
     version = "1.2"
-    fixed_top = True
+    component_kind = ComponentKind.HARD_MACRO
 """
 
 
 @pytest.mark.conan_remote
-def test_portable_release_keeps_original_recipe_for_editables(
+def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
     catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = git_repository(
@@ -61,24 +59,25 @@ targets:
     assert isinstance(recipe, RtlRecipe)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
         assert source_list(catalog, recipe, target="synth").files == (project / "design.sv",)
-        record = catalog.prepare(recipe).publish()
+        record = catalog.publish(recipe)
     assert [
         call.args[4] for call in commands.call_args_list if call.args[:2] == ("graph", "info")
     ] == [str(project / "conanfile.py")]
-    (staged,) = [Path(c.args[1]) for c in commands.call_args_list if c.args[0] == "export-pkg"]
-    assert not staged.exists() and staged != project / "conanfile.py"
-    assert (project / "conanfile.py").read_text() == _RTL
+    assert [call.args[1] for call in commands.call_args_list if call.args[0] == "install"] == [
+        str(project / "conanfile.py")
+    ]
+    assert [call.args[1] for call in commands.call_args_list if call.args[0] == "export-pkg"] == [
+        str(project / "conanfile.py")
+    ]
     assert record.has_source and record.ref.revision is not None
-    exported = catalog._stored_recipe(record.ref).directory
-    portable = (exported / "conanfile.py").read_text()
-    assert "vectra_rtl" not in portable and str(project) not in portable
-    assert "class BinaryRecipe(ConanFile)" in portable
+    exported = catalog._package(record.ref).recipe().directory
+    assert (exported / "conanfile.py").read_text() == _RTL
     assert set(yaml.safe_load((exported / "conandata.yml").read_text())) == {
         "scm",
         "requires",
         "vectra",
     }
-    assert RtlSources(catalog.info(record.ref)).metadata == RtlMetadata(top="design_top")
+    assert catalog.info(record.ref).component_kind is ComponentKind.HARD_MACRO
     assert not (project / "record.json").exists()
     assert not (project / "conandata.yml").exists()
 
@@ -108,44 +107,27 @@ def test_authored_package_can_declare_local_artifacts(catalog: Catalog, tmp_path
         "class Netlist(PackageRecipe):\n"
         "    name = 'demo.design.be.netlist'\n"
         "    version = '1.2'\n"
-        "    artifacts = {'generated/netlist.v': 'build/netlist.v'}\n"
+        "    outputs = {'netlist': {'path': 'build/netlist.v', "
+        "'destination': 'generated/netlist.v'}}\n"
         "    payload = {'tool': 'example'}\n"
     )
     output = tmp_path / "build" / "netlist.v"
     output.parent.mkdir()
     output.write_text("module design; endmodule\n")
 
-    published = catalog.prepare(locked_recipe(catalog, path)).publish()
+    published = catalog.publish(locked_recipe(catalog, path))
     assert published.payload == {"tool": "example"}
     assert not published.has_source
     packaged = catalog.get(published.ref)
     assert packaged.files["generated/netlist.v"].read_bytes() == output.read_bytes()
 
 
-@pytest.mark.conan_remote
-def test_resource_can_publish_a_prepared_file_set(catalog: Catalog, tmp_path: Path) -> None:
-    path = tmp_path / "conanfile.py"
-    path.write_text("""from vectra.api.recipes import PackageRecipe
-class Resources(PackageRecipe):
-    name = "vectors"
-    version = "1.0"
-    artifacts = {"unused": "missing"}
-    payload = {"seed": 1}
-""")
-    execution = catalog.prepare(locked_recipe(catalog, path))
-    vector = tmp_path / "smoke.hex"
-    vector.write_text("ff")
-    shared = tmp_path / "nfs" / "large.hex"
-    result = Result(
-        {"smoke.hex": vector, "large.hex": shared},
-        {"seed": 42},
-        external_outputs=frozenset({"large.hex"}),
-    )
-    package = catalog.get(execution.publish(result).ref)
-    assert package.payload == {"seed": 42}
-    assert package.files.keys() == {"smoke.hex", "large.hex"}
-    assert package.files["smoke.hex"].read_text() == "ff"
-    assert package.files["large.hex"] == shared
+@pytest.mark.parametrize("field", ["artifacts", "output_schema"])
+def test_replaced_output_fields_cannot_publish_empty_packages(tmp_path: Path, field: str) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    path = write_rtl_recipe(tmp_path, Ref("demo.cpu/1.0"), f"    {field} = 'out.yaml'\n")
+    with pytest.raises(InvalidPackage, match=r"replace .* with outputs"):
+        catalog.publish(catalog.read_recipe(path))
 
 
 def test_authored_recipe_requires_an_explicit_lockfile(tmp_path: Path) -> None:
@@ -185,59 +167,55 @@ class Design(PackageRecipe):
     )
     assert second.ref != first.ref
 
-    with (
-        trace_operations() as trace,
-        patch(
-            "vectra._internal.conan.lockfile.save_lockfile",
-            side_effect=AssertionError("Lock write"),
-        ),
-        patch.object(
-            catalog._client, "export_package", wraps=catalog._client.export_package
-        ) as export,
-    ):
-        execution = catalog.prepare(recipe)
-        installed = execution.context.dependencies[dependency.package_name]
-        release = execution.publish()
-    assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
-    assert catalog.context(release.ref).dependencies["demo.support"].ref == first.ref
-    assert installed.ref == first.ref
-    assert installed.files[artifact.name].read_text() == "original"
+    with patch.object(
+        catalog._client, "export_package", wraps=catalog._client.export_package
+    ) as export:
+        installed = install(catalog, recipe)
+        assert installed is not None
+        entry = yaml.safe_load(installed.read_text())["inputs"]["packages"][0]
+        catalog.publish(recipe)
+    assert entry["ref"] == str(first.ref)
+    assert Path(entry["artifacts"][artifact.name][0]).read_text() == "original"
     assert export.call_args.kwargs["lockfile"] == recipe.lockfile
     assert recipe.lockfile.read_bytes() == lock
 
     create_lockfile(catalog, recipe.lockfile.parent)
-    assert catalog.prepare(recipe).context.dependencies[dependency.package_name].ref == second.ref
+    install(catalog, recipe)
+    assert yaml.safe_load(installed.read_text())["inputs"]["packages"][0]["ref"] == str(second.ref)
 
 
 @pytest.mark.conan_remote
-def test_stage_inputs_fetch_only_direct_artifacts_from_a_cold_cache(
+def test_one_native_install_exposes_only_direct_inputs(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "stage-inputs")
     library = env.publish(env.package(Ref("demo.techlib/1.0"), files={"cells.gds": "layout"}))
-    design = env.package(Ref("demo.soc.be.netlist/1.0"), files={"soc.v": "netlist"})
-
-    netlist = env.publish(design, dependencies=(library.ref,))
+    netlist = env.publish(
+        env.package(Ref("demo.soc.be.netlist/1.0"), files={"soc.v": "netlist"}),
+        dependencies=(library.ref,),
+    )
     scripts = env.publish(env.package(Ref("demo.scripts/1.0"), files={"scan.tcl": "script"}))
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra.api.recipes import PackageRecipe
 
 class Scan(PackageRecipe):
-    name = "demo-scan"
-    version = "1.0"
+    name = "demo.soc.dft.scan"
+    version = "2.0"
     requires = ("demo.soc.be.netlist/1.0", "demo.scripts/1.0")
 """)
     create_lockfile(env.catalog, path.parent)
     reader = env.new_catalog()
     recipe = reader.read_recipe(path)
     with trace_operations() as trace:
-        inputs = dict(reader.prepare(recipe).context.dependencies)
-        assert trace.package_downloads == 0
-        assert inputs[netlist.ref.package_name].files["soc.v"].read_text() == "netlist"
-        assert inputs[scripts.ref.package_name].files["scan.tcl"].read_text() == "script"
-    assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
-    assert trace.package_downloads == 2
-    assert trace.installs == 0
+        manifest = install(reader, recipe)
+    assert manifest is not None
+    groups = yaml.safe_load(manifest.read_text())["inputs"]
+    assert set(groups) == {"be.netlist", "packages"}
+    assert groups["be.netlist"][0]["ref"] == str(netlist.ref)
+    assert [item["ref"] for item in groups["packages"]] == [str(scripts.ref)]
+    assert [cmd[0] for cmd in trace.commands] == ["install"]
+    assert trace.package_downloads == 3
+    assert trace.recipe_reads == 2
 
 
 @pytest.mark.conan_remote
@@ -261,160 +239,3 @@ def test_get_files_uses_only_the_requested_package_metadata(
     assert catalog.get(root.ref).files[output.name].read_text() == "result"
     with pytest.raises(InvalidPackage, match="metadata must be a mapping"):
         catalog.info(leaf.ref)
-
-
-@pytest.mark.conan_remote
-def test_resource_context_rejects_relocked_dependencies(catalog: Catalog, tmp_path: Path) -> None:
-    tools = Ref("tools/1.0")
-    first = publish(catalog, FIXTURE_RECIPE, PackageInput(tools, {"generation": 1}))
-    path = tmp_path / "conanfile.py"
-    path.write_text("""from vectra.api.recipes import PackageRecipe
-
-class Report(PackageRecipe):
-    name = "report"
-    version = "1.0"
-    requires = "tools/1.0"
-""")
-    recipe = locked_recipe(catalog, path)
-    execution = catalog.prepare(recipe)
-    assert execution.context.dependencies["tools"].ref == first.ref
-    second = publish(catalog, FIXTURE_RECIPE, PackageInput(tools, {"generation": 2}))
-    create_lockfile(catalog, tmp_path)
-    with pytest.raises(Conflict, match=r"conan\.lock changed"):
-        execution.publish()
-    release = catalog.prepare(recipe).publish()
-    assert catalog.context(release.ref).dependencies["tools"].ref == second.ref
-
-
-def _native(home: Path, folder: Path, *args: str, standalone: bool = False) -> str:
-    """Run the actual Conan CLI without Vectra's in-process session."""
-    script = """import sys
-from conans.conan import run
-if sys.argv.pop(1) == 'standalone':
-    sys.modules.update(dict.fromkeys(('vectra', 'vectra_rtl', 'publisher_flow')))
-else:
-    sys.path.insert(0, sys.argv[1])
-sys.argv.pop(1)
-sys.exit(run())
-"""
-    result = subprocess.run(  # noqa: S603 - fixed CLI entry point and local test projects
-        [
-            sys.executable,
-            "-I",
-            "-c",
-            script,
-            "standalone" if standalone else "local",
-            str(folder),
-            *args,
-        ],
-        cwd=folder,
-        env={**os.environ, "CONAN_HOME": str(home)},
-        text=True,
-        capture_output=True,
-        timeout=30,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    return result.stdout + result.stderr
-
-
-@pytest.mark.conan_remote
-def test_native_working_commands_and_standalone_consumer(
-    catalog: Catalog, conan_server: LocalServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    lib = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("support/1.0")))
-    netlist = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("netlist/1.0")))
-    project = tmp_path / "producer"
-    project.mkdir()
-    (
-        project / "publisher_flow.py"
-    ).write_text("""from vectra.api.recipes import Input, PackageRecipe
-from vectra.api.runtime import Artifact, Interface, Package
-
-class Layout(Interface):
-    id = "demo.physical"
-    version = "1.0"
-    lef = Artifact()
-
-class Producer(PackageRecipe):
-    result = Layout
-    options = {"tracks": ["7", "9"]}
-    default_options = {"tracks": "9"}
-
-    @classmethod
-    def resolve_inputs(cls):
-        yield Input("support/1.0", Package, "runtime")
-        yield Input("netlist/1.0", Package, "build")
-""")
-    declaration = """from publisher_flow import Producer
-class Cpu(Producer):
-    name = "cpu-layout"
-    version = "1.0"
-    artifacts = {"lef": "cpu.lef"}
-"""
-    path = project / "conanfile.py"
-    path.write_text(declaration)
-    (project / "cpu.lef").write_text("macro")
-    home = catalog._client.home
-    assert "cpu-layout" in _native(home, project, "inspect", ".")
-    assert str(lib.ref) in _native(home, project, "graph", "info", ".", "--no-remote")
-    _native(home, project, "lock", "create", ".", "--no-remote")
-    _native(home, project, "install", ".", "--no-remote", "--envs-generation=false")
-    assert str(lib.ref) in (project / "conan.lock").read_text()
-    with monkeypatch.context() as local:
-        local.syspath_prepend(str(project))
-        published = catalog.prepare(catalog.read_recipe(path)).publish()
-    assert path.read_text() == declaration
-    stored = catalog._stored_recipe(published.ref)
-    assert "publisher_flow" not in (stored.directory / "conanfile.py").read_text()
-    assert stored.data["build"] == [str(netlist.ref)]
-    assert "pins" not in stored.data
-    assert catalog.context(published.ref).built_from(published.ref, netlist.ref)
-
-    _check_standalone_install(
-        conan_server.configure(tmp_path / "cold"),
-        tmp_path,
-        published.ref,
-        lib.ref,
-        build=netlist.ref,
-    )
-
-
-def _check_standalone_install(
-    cache: Path, tmp_path: Path, published: Ref, runtime: Ref, *, build: Ref
-) -> None:
-    args = ("--requires", str(published))
-    output = tmp_path / "consumer.json"
-    _native(
-        cache,
-        tmp_path,
-        "graph",
-        "info",
-        *args,
-        "--format=json",
-        f"--out-file={output}",
-        standalone=True,
-    )
-    nodes = json.loads(output.read_text())["graph"]["nodes"].values()
-    assert {node["ref"] for node in nodes if node["name"]} == {
-        str(runtime),
-        str(published),
-        str(build),
-    }
-    assert next(node["binary"] for node in nodes if node["ref"] == str(build)) == "Skip"
-    _native(cache, tmp_path, "install", *args, "--build=never", standalone=True)
-    assert Catalog(cache).get(published).files["lef"].read_text() == "macro"
-
-
-@pytest.mark.conan_remote
-def test_custom_package_id_cannot_be_silently_discarded(catalog: Catalog, tmp_path: Path) -> None:
-    path = tmp_path / "conanfile.py"
-    path.write_text("""from vectra.api.recipes import PackageRecipe
-class Custom(PackageRecipe):
-    name = "custom"
-    version = "1.0"
-    def package_id(self):
-        self.info.clear()
-""")
-    with pytest.raises(InvalidPackage, match="custom package_id"):
-        catalog.prepare(locked_recipe(catalog, path)).publish()

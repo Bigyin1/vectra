@@ -9,20 +9,29 @@ from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
 from tests.sandbox import Sandbox
+from vectra._internal.errors import Conflict, InvalidPackage
+from vectra._internal.packages.records import Record, Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.errors import Conflict, InvalidPackage
-from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer
 
 
 def test_short_name_has_no_representation_fields() -> None:
-    ref = Ref.from_fields("shared.std_lib", version="2.0", revision="abc123")
-    coordinates = {"name": "shared.std_lib", "version": "2.0", "revision": "abc123"}
+    ref = Ref.from_fields("shared", "std_lib", version="2.0", revision="abc123")
+    coordinates = {
+        "namespace": "shared",
+        "component": "std_lib",
+        "version": "2.0",
+        "revision": "abc123",
+    }
     assert str(ref) == "shared.std_lib/2.0#abc123"
+    assert ref.team is None and ref.type is None
     assert ref.to_dict() == coordinates
     assert Ref.from_fields(**coordinates) == ref
     assert Record(ref).to_dict()["ref"] == coordinates
     assert "ref" not in PackageInput(ref)._metadata()
+    short = Ref.from_fields("shared", "std_lib", team="rtl", version="2.0")
+    assert short.package_name == "shared.std_lib.rtl" and short.type is None
+    assert Ref.from_fields(**short.to_dict()) == short
 
 
 @pytest.mark.conan_remote
@@ -38,7 +47,7 @@ def test_project_resolves_and_publishes_the_declared_exact_version(
     env.publish(PackageInput(Ref("shared.stdlib/2.0")))
     locked = Graph(env.catalog, record, dependencies=(requirement,), lockfile=lock)
     assert locked.requirements == (first.ref,)
-    assert locked.get()[0].files["rtl.sv"].read_text() == "first"
+    assert env.catalog.get(locked.requirements[0]).files["rtl.sv"].read_text() == "first"
     published = env.publish(record, dependencies=(requirement,), lockfile=lock)
     consumer = env.new_catalog()
     assert Graph(consumer, published.ref).requirements == (first.ref,)

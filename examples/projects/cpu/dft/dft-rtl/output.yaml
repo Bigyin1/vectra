@@ -1,0 +1,2 @@
+artifacts:
+  dft_rtl: {directory: rtl}

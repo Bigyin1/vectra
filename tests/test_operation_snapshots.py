@@ -9,10 +9,10 @@ import pytest
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish, registry_refs
 from vectra._internal.conan.types import NativeGraph
+from vectra._internal.errors import CatalogError
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import JSON, Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError
-from vectra.api.records import JSON, Ref
 
 
 def test_publish_snapshots_before_conan_commands(
@@ -22,17 +22,14 @@ def test_publish_snapshots_before_conan_commands(
     artifact.write_text("report")
     payload: dict[str, JSON] = {"original": True}
     local = PackageInput(
-        Ref.from_fields("soc.top.be.default", "1.0"),
+        Ref.from_fields("soc", "top", "be", None, "1.0"),
         payload,
         files={"report": artifact},
     )
     export = catalog._client.export_package
 
     def change_inputs(
-        path: Path,
-        *,
-        lockfile: Path | None = None,
-        output: Path | None = None,
+        path: Path, *, lockfile: Path | None = None, output: Path | None = None
     ) -> NativeGraph:
         local.payload = {"changed": True}
         local.files = {}
@@ -56,10 +53,7 @@ def test_changed_artifact_prevents_publication(
     export = catalog._client.export_package
 
     def change_file(
-        path: Path,
-        *,
-        lockfile: Path | None = None,
-        output: Path | None = None,
+        path: Path, *, lockfile: Path | None = None, output: Path | None = None
     ) -> NativeGraph:
         artifact.write_text("after")
         return export(path, lockfile=lockfile, output=output)
