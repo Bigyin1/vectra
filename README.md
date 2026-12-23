@@ -27,13 +27,15 @@ class Synthesis(PackageRecipe):
     name = "demo.soc.be.netlist"
     version = "2.0"
     requires = ("demo.soc.dft.output/1.3", "demo.cpu.be.result/3.0")
-    output_schema = "output.yaml"
+    outputs = "output.yaml"
 ```
 
 The prefix `demo.soc` helps people identify related packages. It implies no
 dependency or version constraint. The example creates two input groups,
 `dft.output` and `be.result`. A synthesis script reads their paths, invokes
-its tools and writes the outputs declared in `output.yaml`.
+its tools and writes the outputs declared in `output.yaml`. Small recipes
+can list them directly, for example `outputs = {"netlist": "build/top.v"}`.
+Both forms give consumers the same [named artifacts](docs/recipes.md#outputs).
 
 ## Try RTL locally
 

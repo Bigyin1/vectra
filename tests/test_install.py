@@ -125,27 +125,40 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
     assert json.loads(edam.read_text())["toplevel"] == "bench"
 
 
-@pytest.mark.conan_remote
-def test_external_and_optional_outputs(conan_server: LocalServer, tmp_path: Path) -> None:
-    env = Sandbox(conan_server, tmp_path)
-    shared = tmp_path / "shared.gds"
-    directory = tmp_path / "layout"
+def _publish_layout(catalog: Catalog, directory: Path, shared: Path, *, inline: bool) -> None:
     directory.mkdir()
     path = directory / "conanfile.py"
+    outputs = {
+        "layout": {"path": str(shared), "external": True},
+        "liberty": "*.lib",
+        "reports": {"path": "*.rpt", "required": False},
+    }
+    declaration = outputs if inline else "release.yaml"
     path.write_text(
-        "from vectra.api.recipes import PackageRecipe\n"
+        "from vectra.api import PackageRecipe\n"
         'class Layout(PackageRecipe):\n    name = "demo.foo.be.result"\n'
-        '    version = "2.0"\n    output_schema = "release.yaml"\n'
+        f'    version = "2.0"\n    outputs = {declaration!r}\n'
     )
-    recipe = locked_recipe(env.catalog, path)
-    (directory / "release.yaml").write_text(
-        f"artifacts:\n  layout: {{path: {shared}, external: true}}\n"
-        '  reports: {path: "*.rpt", required: false}\n'
-    )
+    recipe = locked_recipe(catalog, path)
+    assert install(catalog, recipe) is not None
+    if not inline:
+        (directory / "release.yaml").write_text(yaml.safe_dump({"artifacts": outputs}))
+    for library in ("slow.lib", "fast.lib"):
+        (directory / library).write_text(library)
     with pytest.raises(InvalidPackage, match="Missing required artifact"):
-        env.catalog.publish(recipe)
+        catalog.publish(recipe)
     shared.write_text("GDS")
-    env.catalog.publish(recipe)
+    catalog.publish(recipe)
+
+
+@pytest.mark.conan_remote
+@pytest.mark.parametrize("inline", [False, True], ids=["manifest", "inline"])
+def test_external_and_optional_outputs(
+    conan_server: LocalServer, tmp_path: Path, *, inline: bool
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    shared = tmp_path / "shared.gds"
+    _publish_layout(env.catalog, tmp_path / "layout", shared, inline=inline)
     client = env.new_catalog()
     consumer = tmp_path / "conanfile.py"
     consumer.write_text(
@@ -157,7 +170,9 @@ def test_external_and_optional_outputs(conan_server: LocalServer, tmp_path: Path
     output = install(client, project, output_dir=tmp_path)
     assert output == tmp_path / "inputs.yaml"
     (entry,) = yaml.safe_load(output.read_text())["inputs"]["be.result"]
-    assert entry["artifacts"] == {"layout": [str(shared)], "reports": []}
+    artifacts = entry["artifacts"]
+    assert [Path(file).read_text() for file in artifacts.pop("liberty")] == ["fast.lib", "slow.lib"]
+    assert artifacts == {"layout": [str(shared)], "reports": []}
     shared.unlink()
     with pytest.raises(InvalidPackage, match="Missing"):
         install(client, project)
@@ -236,16 +251,21 @@ def test_edam_and_native_arguments_include_libraries(tmp_path: Path) -> None:
     "spec",
     [
         "artifacts: {gds: {path: ../outside.gds}}",
+        "artifacts: {gds: {path: out, destination: ../outside.gds}}",
+        "artifacts: {gds: {path: '*.gds', destination: layout.gds}}",
+        "artifacts: {gds: {path: out, destination: same}, lef: same}",
         "artifacts: {gds: {path: relative.gds, external: true}}",
         "artifacts: {gds: {path: out, optional: true}}",
         "artifacts: {gds: {path: out}, gds: {path: other}}",
         "artifacts: {'bad/role': {path: f}}",
     ],
 )
-def test_output_schema_rejects_bad_selections(tmp_path: Path, spec: str) -> None:
+def test_outputs_reject_bad_selections(tmp_path: Path, spec: str) -> None:
     from vectra._internal.publication import PackageInput
     from vectra._internal.publication.outputs import collect_outputs
 
+    for name in ("out", "same"):
+        (tmp_path / name).touch()
     (tmp_path / "output.yaml").write_text(spec)
     with pytest.raises(InvalidPackage):
         collect_outputs(PackageInput(Ref("demo.block.be/1.0")), tmp_path, "output.yaml")

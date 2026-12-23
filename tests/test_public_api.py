@@ -16,6 +16,7 @@ def test_recipe_api_and_lightweight_internal_models(catalog: Catalog, tmp_path: 
     recipe.write_text(
         "from vectra.api import PackageRecipe\nclass Project(PackageRecipe):\n"
         '    name = "public.rtl.rtl"\n    version = "v1"\n'
+        '    payload = {"views": ["rtl", "timing"]}\n'
     )
     create_lockfile(catalog, tmp_path)
     code = dedent("""
@@ -50,15 +51,14 @@ def test_recipe_api_and_lightweight_internal_models(catalog: Catalog, tmp_path: 
 
         from vectra._internal.packages import catalog
 
-        manifest: dict[str, records.JSON] = {"views": ["rtl", "timing"]}
         instance = catalog.Catalog(Path(sys.argv[1]))
         recipe = instance.read_recipe(Path(sys.argv[2]))
         assert isinstance(recipe, PackageRecipe)
-        record = instance.publish(recipe, payload=manifest)
+        record = instance.publish(recipe)
         stored = instance.get(record.ref)
         assert stored.ref == record.ref
         assert stored.payload["views"] == ("rtl", "timing")
-        assert manifest == {"views": ["rtl", "timing"]}
+        assert recipe.payload == {"views": ["rtl", "timing"]}
         try:
             instance.get(records.Ref("public.absent.rtl/v1"))
         except errors.NotFound:

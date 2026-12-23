@@ -25,7 +25,7 @@ def test_publish_and_lockfile_stay_in_original_project_after_chdir(
     path.write_text(
         "from vectra.api.recipes import PackageRecipe\nclass Report(PackageRecipe):\n"
         '    name = "test.cpu.be.report"\n    version = "1.0"\n'
-        '    artifacts = {"result": "result"}\n'
+        '    outputs = {"result": "result"}\n'
     )
     recipe = locked_recipe(catalog, Path("conanfile.py"))
     graph = catalog.resolve(recipe)

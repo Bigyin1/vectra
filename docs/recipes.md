@@ -62,7 +62,7 @@ class Layout(PackageRecipe):
     name = "demo.cpu.be.result"
     version = "3.0"
     requires = ("demo.cpu.be.netlist/2.0", "demo.cpu.dft.scan/1.2")
-    output_schema = "output.yaml"
+    outputs = "output.yaml"
 ```
 
 Run `vectra lock` after editing dependencies, then commit `conan.lock`.
@@ -88,23 +88,43 @@ and other packages under `packages`. Entries can also carry `source` for a
 checkout or editable directory. Treat the absolute paths as local to this
 installation. Refresh the manifest after changing the workspace or cache.
 
-Your script reads those inputs and prepares the output files. For fixed
-paths, declare `artifacts = {"netlist": "build/top.v"}` in the recipe.
-Use `payload` for optional JSON metadata. For patterns or optional files,
-set `output_schema` to the name of a YAML file such as `output.yaml`.
+## Outputs
+
+Your script reads the inputs and prepares the output files. Set `outputs`
+on either recipe base. Each key names a result in the consumer's
+`inputs.yaml`. A path string is shorthand for a selection with just `path`.
+
+```python
+outputs = {
+    "gds": "cpu.gds",
+    "liberty": "*.lib",
+    "report": {"path": "reports/timing.txt", "required": False},
+}
+```
+
+For a separate manifest, set `outputs = "output.yaml"` in the recipe.
+The equivalent file uses the same selections under `artifacts`.
 
 ```yaml
 artifacts:
-  gds: {path: cpu.gds}
-  liberty: {path: "*.lib"}
+  gds: cpu.gds
+  liberty: "*.lib"
   report: {path: reports/timing.txt, required: false}
 ```
 
-Relative patterns select files under the recipe directory. Every required
-pattern must match at least one file. For shared storage use an absolute
-path with `external: true`. For example, `gds: {path: /nfs/cpu.gds, external: true}`
-records a path that must stay accessible to consumers. Other files are copied
-into the Conan package.
+- Paths are relative to the recipe directory. A glob contributes all
+  matching files in sorted order. A required selection must match at least
+  one file at publication. An absent optional result gives an empty list.
+- Files keep their relative paths in the package. To rename a single file,
+  use `netlist: {path: build/top.v, destination: generated/top.v}`.
+  The consumer still looks up `netlist`. A glob cannot set `destination`.
+- For shared storage, use `gds: {path: /nfs/cpu.gds, external: true}`.
+  Vectra stores the absolute path and checks it at installation.
+- Use `payload` for optional JSON metadata.
+
+When migrating a recipe, rename `output_schema` to `outputs`. The YAML file
+can stay as it is. For an old `artifacts` mapping, choose a result name for
+each file and use `destination` if its packaged path differs from its source.
 
 Run `vectra --remote NAME publish` when the files are ready.
 Publication uses the lockfile and rejects editable inputs. It does not run

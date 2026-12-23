@@ -107,7 +107,8 @@ def test_authored_package_can_declare_local_artifacts(catalog: Catalog, tmp_path
         "class Netlist(PackageRecipe):\n"
         "    name = 'demo.design.be.netlist'\n"
         "    version = '1.2'\n"
-        "    artifacts = {'generated/netlist.v': 'build/netlist.v'}\n"
+        "    outputs = {'netlist': {'path': 'build/netlist.v', "
+        "'destination': 'generated/netlist.v'}}\n"
         "    payload = {'tool': 'example'}\n"
     )
     output = tmp_path / "build" / "netlist.v"
@@ -119,6 +120,14 @@ def test_authored_package_can_declare_local_artifacts(catalog: Catalog, tmp_path
     assert not published.has_source
     packaged = catalog.get(published.ref)
     assert packaged.files["generated/netlist.v"].read_bytes() == output.read_bytes()
+
+
+@pytest.mark.parametrize("field", ["artifacts", "output_schema"])
+def test_replaced_output_fields_cannot_publish_empty_packages(tmp_path: Path, field: str) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    path = write_rtl_recipe(tmp_path, Ref("demo.cpu/1.0"), f"    {field} = 'out.yaml'\n")
+    with pytest.raises(InvalidPackage, match=r"replace .* with outputs"):
+        catalog.publish(catalog.read_recipe(path))
 
 
 def test_authored_recipe_requires_an_explicit_lockfile(tmp_path: Path) -> None:

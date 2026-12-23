@@ -13,4 +13,4 @@ class Recipe(PackageRecipe):
         "demo.sram-256x32.mem.result/1.0",
         "demo.sram-512x64.mem.result/1.0",
     )
-    output_schema = "output.yaml"
+    outputs = "output.yaml"

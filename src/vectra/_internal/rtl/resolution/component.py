@@ -42,7 +42,6 @@ def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSourc
         manifest, models = SourcesManifest.load(root), ()
     else:
         local = recipe._publication_input()
-        recipe._collect_outputs(local)
         root, manifest, models = _packaged_sources(local.ref, local.files)
     return ComponentSources(
         root,

@@ -6,4 +6,4 @@ class Recipe(RtlRecipe):
     version = "1.0"
     track_sources = False
     component_kind = ComponentKind.TECHLIB
-    output_schema = "output.yaml"
+    outputs = "output.yaml"

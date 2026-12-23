@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 
 from ...api import PackageRecipe
@@ -13,7 +12,7 @@ from ..conan.types import NativeGraph
 from ..errors import InvalidPackage
 from ..publication.release import publish as publish_recipe
 from .lookup import StoredPackage
-from .records import JSON, Record, Ref
+from .records import Record, Ref
 from .references import binary_recipe
 
 
@@ -61,26 +60,9 @@ class Catalog:
         validate_root(graph, recipe._package_ref)
         return graph
 
-    def publish(
-        self,
-        recipe: PackageRecipe,
-        *,
-        files: Mapping[str, Path] | None = None,
-        payload: JSON = None,
-        external_names: frozenset[str] = frozenset(),
-    ) -> Record:
-        """Publish the declared files or the supplied outputs with their resolved inputs.
-
-        Names in ``external_names`` point to files on shared storage.
-        Packaged RTL retains its declared source manifest with supplied outputs.
-        """
-        record = recipe._publication_input(payload)
-        if recipe.output_schema:
-            if files is not None or external_names:
-                raise InvalidPackage("Choose output_schema or explicit publication files")
-            recipe._collect_outputs(record)
-        else:
-            recipe._set_publication_files(record, files, external_names)
+    def publish(self, recipe: PackageRecipe) -> Record:
+        """Publish the recipe's declared outputs with its resolved inputs."""
+        record = recipe._publication_input()
         validate_release_lockfile(recipe.lockfile)
         path = Path(recipe.recipe_folder) / "conanfile.py"
         graph = self.resolve(recipe)

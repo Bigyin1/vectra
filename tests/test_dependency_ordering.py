@@ -152,15 +152,7 @@ def test_root_controls_published_dependency_ordering(
     catalog: Catalog, conan_server: LocalServer, tmp_path: Path, *, checkout: bool
 ) -> None:
     library = tmp_path / "library"
-    fields = (
-        ""
-        if checkout
-        else (
-            "    track_sources = False\n"
-            '    artifacts = {"rtl/leaf.sv":"rtl/leaf.sv","rtl/width.sv":"rtl/width.sv",'
-            '"rtl/inc/dep.vh":"rtl/inc/dep.vh"}\n'
-        )
-    )
+    fields = "" if checkout else ('    track_sources = False\n    outputs = {"rtl": "rtl/**/*"}\n')
     path = write_rtl_recipe(library, Ref("ip.library/1.0"), fields)
     write_files(library, {"vectra.yaml": "sort_packages: true\nauto_incdirs: true\n"})
     write_files(

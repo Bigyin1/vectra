@@ -27,38 +27,16 @@ class RtlRecipe(PackageRecipe):
         """
         return {}
 
-    def _artifact_paths(self) -> Mapping[str, str]:
+    def _publication_input(self, *, editable: bool = False) -> PackageInput:
+        record = super()._publication_input(editable=editable)
         if self.track_sources:
-            return self.artifacts
-        root = Path(self.recipe_folder)
-        paths = dict(self.artifacts)
+            return record
         for name in (PACKAGED_SOURCES_MANIFEST, CONFIG_FILENAME):
-            if (root / name).is_file():
-                paths.setdefault(name, name)
-        return paths
-
-    def _set_publication_files(
-        self,
-        record: PackageInput,
-        files: Mapping[str, Path] | None,
-        external_names: frozenset[str],
-    ) -> None:
-        declared = record.files
-        super()._set_publication_files(record, files, external_names)
-        if not self.track_sources:
-            for name in (PACKAGED_SOURCES_MANIFEST, CONFIG_FILENAME):
-                self._include_manifest(record, name, declared.get(name))
-
-    @staticmethod
-    def _include_manifest(record: PackageInput, name: str, manifest: Path | None) -> None:
-        supplied = record.files.get(name)
-        if (
-            supplied is not None
-            and supplied != manifest
-            and (manifest is None or supplied.expanduser().resolve() != manifest.resolve())
-        ):
-            raise InvalidPackage(f"Publication must use the declared {name}")
-        if manifest is not None:
+            path = Path(self.recipe_folder) / name
             if name in record.external_names:
                 raise InvalidPackage(f"{name} must be included in the Conan package")
-            record.files[name] = manifest
+            if name in record.files and record.files[name].resolve() != path.resolve():
+                raise InvalidPackage(f"Publication must use the declared {name}")
+            if path.is_file():
+                record.files[name] = path
+        return record

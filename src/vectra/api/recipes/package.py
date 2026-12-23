@@ -21,11 +21,10 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     """Declare one Vectra package in a checked-in ``conanfile.py``.
 
     Each recipe owns its version. Use Conan requires to declare dependencies.
-    A project can describe its output files in a YAML manifest.
+    Set outputs to a mapping of artifact names or the path to a YAML manifest.
     """
 
-    output_schema: ClassVar[str | None] = None
-    artifacts: ClassVar[Mapping[str, str]] = {}
+    outputs: ClassVar[str | Mapping[str, str | Mapping[str, str | bool]] | None] = None
     payload: ClassVar[JSON] = None
     track_sources: ClassVar[bool] = False
     component_kind: ClassVar[ComponentKind | None] = None
@@ -41,70 +40,39 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             raise InvalidPackage("Set a package name and version")
         return Ref(f"{self.name}/{self.version}")
 
-    def _declared_files(self) -> dict[str, Path]:
-        directory = Path(self.recipe_folder)
-        return {name: directory / path for name, path in self._artifact_paths().items()}
-
-    def _publication_input(self, payload: JSON = None) -> PackageInput:
-        return PackageInput(
+    def _publication_input(self, *, editable: bool = False) -> PackageInput:
+        if hasattr(self, "output_schema") or hasattr(self, "artifacts"):
+            raise InvalidPackage(
+                f"{self._package_ref}: replace output_schema or artifacts with outputs"
+            )
+        root = Path(self.recipe_folder)
+        record = PackageInput(
             self._package_ref,
-            self._package_payload(payload),
-            source=Path(self.recipe_folder) if self.track_sources else None,
-            files=self._declared_files(),
+            self.payload,
+            source=root if self.track_sources else None,
             component_kind=self.component_kind,
         )
+        if self.outputs is not None:
+            from ..._internal.publication.outputs import collect_outputs
 
-    def _artifact_paths(self) -> Mapping[str, str]:
-        return self.artifacts
+            collect_outputs(record, root, self.outputs, editable=editable)
+        return record
 
     @property
     def lockfile(self) -> Path:
         """The checked-in Conan lockfile alongside the recipe."""
         return Path(self.recipe_folder) / "conan.lock"
 
-    def _collect_outputs(self, record: PackageInput) -> None:
-        from ..._internal.publication.outputs import collect_outputs
-
-        if self.output_schema:
-            collect_outputs(record, Path(self.recipe_folder), self.output_schema)
-
-    def _set_publication_files(
-        self,
-        record: PackageInput,
-        files: Mapping[str, Path] | None,
-        external_names: frozenset[str],
-    ) -> None:
-        if files is not None:
-            record.files = dict(files)
-        record.external_names = external_names
-
-    def _package_payload(self, payload: JSON = None) -> JSON:
-        return self.payload if payload is None else payload
-
     def init(self) -> None:
-        """Expose metadata and local paths for an editable Conan project."""
-        data = self.conan_data or {}
+        """Supply the resolved requirements during export without reading local outputs."""
         publication = publication_for(Path(self.recipe_folder))
-        if publication is not None:
-            if self.name is None:
-                self.name = publication.record.ref.package_name
-            if self.version is None:
-                self.version = publication.record.ref.version
-            self.conan_data = {**data, "requires": list(publication.requirements)}
+        if publication is None:
             return
-        if "requires" in data:
-            return
-        record = PackageInput(
-            self._package_ref,
-            self.payload,
-            files=self._declared_files(),
-            component_kind=self.component_kind,
-        )
-        self.conan_data = {
-            **data,
-            "vectra": record._metadata(),
-            "files": {name: str(path) for name, path in record.files.items()},
-        }
+        if self.name is None:
+            self.name = publication.record.ref.package_name
+        if self.version is None:
+            self.version = publication.record.ref.version
+        self.conan_data = {**(self.conan_data or {}), "requires": list(publication.requirements)}
 
     def layout(self) -> None:
         """Expose project sources through Conan's editable layout."""

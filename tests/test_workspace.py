@@ -137,27 +137,29 @@ def test_editable_artifact_paths_can_exist_only_after_local_build(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert git_origin.is_dir()
-    artifact = tmp_path / "original.lib"
-    artifact.write_text("published library")
     ref = Ref("soc.cpu.be.lib-lef/1.0")
     path = checkout / "conanfile.py"
-    declaration = "    artifacts = {'timing/cpu.lib': 'artifacts/timing/cpu.lib'}\n"
-    git_commit(checkout, {path.name: rtl_recipe(ref, declaration)}, push=True)
-    record = catalog.publish(
-        locked_recipe(catalog, path, commit=True), files={"timing/cpu.lib": artifact}
+    declaration = "    outputs = {'timing': 'artifacts/timing/cpu.lib'}\n"
+    git_commit(
+        checkout, {path.name: rtl_recipe(ref, declaration), ".gitignore": "artifacts/\n"}, push=True
     )
+    recipe = locked_recipe(catalog, path, commit=True)
+    artifact = checkout / "artifacts/timing/cpu.lib"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text("published library")
+    record = catalog.publish(recipe)
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(record.ref)
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, record.ref)
     editable = graph.records[0]
     path = source / "artifacts/timing/cpu.lib"
-    assert editable.is_editable and editable.files == {"timing/cpu.lib": path}
+    assert editable.is_editable and editable.files == {"artifacts/timing/cpu.lib": path}
     assert not path.exists()
     assert graph.records[0].source == source
     path.parent.mkdir(parents=True)
     path.write_text("locally built library")
-    assert graph.records[0].files["timing/cpu.lib"].read_text() == "locally built library"
+    assert graph.records[0].files["artifacts/timing/cpu.lib"].read_text() == "locally built library"
 
 
 def test_workspace_consumer_can_save_and_reuse_native_lockfile(

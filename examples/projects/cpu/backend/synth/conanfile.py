@@ -9,4 +9,4 @@ class Recipe(PackageRecipe):
         "demo.techlib.tech.library/1.0",
         "demo.backend-scripts/1.0",
     )
-    output_schema = "output.yaml"
+    outputs = "output.yaml"

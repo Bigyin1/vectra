@@ -31,8 +31,10 @@ def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
         _TECH,
         "    track_sources = False\n"
         "    component_kind = ComponentKind.TECHLIB\n"
-        "    artifacts = {\n"
-        "        'rtl/support.sv': 'rtl/support.sv',\n"
+        "    outputs = {\n"
+        "        'support': 'rtl/support.sv',\n"
+        f"        'rtl': {{'path': '{shared / 'stdcells.sv'}', 'external': True}},\n"
+        f"        'gds': {{'path': '{shared / 'stdcells.gds'}', 'external': True}},\n"
         "    }\n",
     )
     rtl = directory / "rtl"
@@ -46,10 +48,7 @@ targets: {{default: {{filesets: [rtl]}}}}
     (rtl / "support.sv").write_text("module support; endmodule\n")
 
     recipe = locked_recipe(catalog, path)
-    external = {"rtl/stdcells.sv": shared / "stdcells.sv", "stdcells.gds": shared / "stdcells.gds"}
-    return catalog.publish(
-        recipe, files={**recipe._declared_files(), **external}, external_names=frozenset(external)
-    ).ref
+    return catalog.publish(recipe).ref
 
 
 @pytest.mark.conan_remote
@@ -81,8 +80,8 @@ def test_external_library_models_participate_in_the_source_list(
     package = reader.get(techlib)
     assert package.component_kind is ComponentKind.TECHLIB
     assert package.source is None
-    assert package.files["rtl/stdcells.sv"] == shared / "stdcells.sv"
-    assert package.files["stdcells.gds"] == shared / "stdcells.gds"
+    assert package.files["rtl/0/stdcells.sv"] == shared / "stdcells.sv"
+    assert package.files["gds/0/stdcells.gds"] == shared / "stdcells.gds"
 
     sources = source_list(reader, project, "top", exclude_macros=True, target="synth")
     assert sources.files == (
@@ -159,11 +158,13 @@ def test_technology_library_models_can_come_from_git(
 ) -> None:
     checkout = tmp_path / "checkout"
     directory = checkout / "technology"
+    gds = write_files(tmp_path / "nfs", {"layout.gds": "layout"})["layout.gds"]
     path = write_rtl_recipe(
         directory,
         _TECH,
         "    component_kind = ComponentKind.TECHLIB\n"
-        "    artifacts = {'timing.lib': 'timing.lib'}\n",
+        "    outputs = {'timing': 'timing.lib', "
+        f"'layout': {{'path': '{gds}', 'external': True}}}}\n",
     )
     model = "module cells; endmodule\n"
     write_files(
@@ -176,21 +177,16 @@ def test_technology_library_models_can_come_from_git(
             "timing.lib": "timing",
         },
     )
-    gds = write_files(tmp_path / "nfs", {"layout.gds": "layout"})["layout.gds"]
     locked_recipe(catalog, path)
     git_upstream(git_repository(checkout), tmp_path / "origin.git")
-    published = catalog.publish(
-        catalog.read_recipe(path),
-        files={"timing.lib": directory / "timing.lib", "layout.gds": gds},
-        external_names=frozenset({"layout.gds"}),
-    )
+    published = catalog.publish(catalog.read_recipe(path))
     git_commit(checkout, {"technology/rtl/cells.sv": "module edited; endmodule\n"}, push=True)
 
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     record = reader.get(published.ref)
     assert record.has_source and record.source is None
     assert record.files["timing.lib"].read_text() == "timing"
-    assert record.files["layout.gds"] == gds
+    assert record.files["layout/0/layout.gds"] == gds
     assert "rtl/cells.sv" not in record.file_names
 
     (source,) = source_list(reader, record.ref, target="synth").files
@@ -222,7 +218,9 @@ def test_technology_library_models_can_come_from_git(
 def test_primary_pins_its_technology_library_from_its_lockfile(
     catalog: Catalog, tmp_path: Path, coordinates: str, fields: str
 ) -> None:
-    original = _publish_techlib(catalog, tmp_path / "old-library", tmp_path / "shared-old")
+    shared = tmp_path / "shared-old"
+    write_files(shared, {"stdcells.sv": "module cells; endmodule", "stdcells.gds": "layout"})
+    original = _publish_techlib(catalog, tmp_path / "old-library", shared)
     path = write_rtl_recipe(
         tmp_path / "project",
         Ref(coordinates),
@@ -266,9 +264,8 @@ def test_external_memory_model_with_a_manifest(
         Ref("demo.memory.mem.result/1.0"),
         "    track_sources = False\n"
         "    component_kind = ComponentKind.COMPILED_MEMORY\n"
-        "    artifacts = {'report.txt': 'report.txt'}\n",
+        '    outputs = "output.yaml"\n',
     )
-    (path.parent / "report.txt").write_text("Optional publication output")
     manifest = path.parent / "rtl/sources.yaml"
     manifest.parent.mkdir()
     manifest.write_text(f"""filesets:
@@ -280,23 +277,22 @@ targets:
     tops: [memory]
 """)
     recipe = locked_recipe(catalog, path)
-    files = {"rtl/memory.sv": model}
-    other_manifest = tmp_path / "other.yaml"
-    other_manifest.write_text("targets: {synth: {tops: [other]}}\n")
+    outputs = path.parent / "output.yaml"
+    (path.parent / "other.yaml").write_text("targets: {synth: {tops: [other]}}\n")
+    outputs.write_text("artifacts: {rtl: {path: other.yaml, destination: rtl/sources.yaml}}")
     with pytest.raises(
         InvalidPackage, match=r"Publication must use the declared rtl/sources\.yaml"
     ):
-        catalog.publish(
-            recipe,
-            files={**files, "rtl/sources.yaml": other_manifest},
-            external_names=frozenset(files),
-        )
+        catalog.publish(recipe)
+    outputs.write_text(
+        f"artifacts: {{rtl: {{path: {model}, external: true, destination: rtl/sources.yaml}}}}"
+    )
     with pytest.raises(InvalidPackage, match=r"rtl/sources\.yaml must be included"):
-        catalog.publish(recipe, files=files, external_names=frozenset({*files, "rtl/sources.yaml"}))
+        catalog.publish(recipe)
 
-    published = catalog.publish(recipe, files=files, external_names=frozenset(files))
-    assert files == {"rtl/memory.sv": model}
-    assert set(published.file_names) == {"rtl/memory.sv", "rtl/sources.yaml"}
+    outputs.write_text(f"artifacts: {{rtl: {{path: {model}, external: true}}}}")
+    published = catalog.publish(recipe)
+    assert set(published.file_names) == {"rtl/0/model.sv", "rtl/sources.yaml"}
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     sources = source_list(reader, published.ref, target="synth")
     assert sources.files == (model,)

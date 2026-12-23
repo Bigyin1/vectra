@@ -8,9 +8,10 @@ from unittest.mock import patch
 import pytest
 
 from tests.graph_helpers import Graph
-from tests.helpers import write_rtl_recipe
+from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.install import install
 from vectra._internal.packages.records import Ref
 from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
@@ -79,7 +80,11 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
 ) -> None:
     directory = tmp_path / "cpu"
     ref = local_package(directory)
-    write_rtl_recipe(directory, ref, "    artifacts = {'cpu.lib': 'build/timing/result.lib'}\n")
+    write_rtl_recipe(
+        directory,
+        ref,
+        "    outputs = {'timing': {'path': 'build/timing/result.lib', 'destination': 'cpu.lib'}}\n",
+    )
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
@@ -87,10 +92,24 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
     editable = graph.records[0]
     artifact = directory / "build/timing/result.lib"
     assert editable.source == directory and editable.files == {"cpu.lib": artifact}
+    assert graph.dependency(ref).roles() == {"timing": ["cpu.lib"]}
     assert not artifact.exists()
+    path = workspace.path.parent / "conanfile.py"
+    path.write_text(
+        "from vectra.api import PackageRecipe\nclass Consumer(PackageRecipe):\n"
+        "    name = 'soc.cpu.be'\n    version = '1.0'\n"
+        f"    requires = '{ref}'\n"
+    )
+    project = locked_recipe(catalog, path)
+    with pytest.raises(
+        InvalidPackage, match=r"Missing artifact 'timing'.*build/timing/result\.lib"
+    ):
+        install(catalog, project)
     artifact.parent.mkdir(parents=True)
     artifact.write_text("library")
     assert graph.records[0].files["cpu.lib"].read_text() == "library"
+    manifest = install(catalog, project)
+    assert manifest is not None and str(artifact) in manifest.read_text()
 
 
 def test_native_add_preserves_an_existing_user_recipe(catalog: Catalog, tmp_path: Path) -> None:

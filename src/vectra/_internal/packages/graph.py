@@ -42,7 +42,7 @@ class Dependency:
         return cls(node.conanfile, recipe, record)
 
     def roles(self) -> dict[str, list[str]]:
-        """Return the producer's mapping without loading its project schema."""
+        """Return the producer's mapping without loading its output manifest."""
         data = self.recipe.data["vectra"]
         if not isinstance(data, dict):
             raise InvalidPackage(f"Invalid metadata for {self.record.ref}")

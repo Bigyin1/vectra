@@ -64,9 +64,8 @@ class StoredRecipe:
             raise InvalidPackage(f"Missing Conan recipe information for {node.ref}")
         data = package.conan_data or {}
         editable = node.recipe == "Editable"
-        if editable and isinstance(package, PackageRecipe) and package.output_schema:
-            outputs = package._publication_input()
-            package._collect_outputs(outputs)
+        if editable and isinstance(package, PackageRecipe):
+            outputs = package._publication_input(editable=True)
             data = {
                 **data,
                 "vectra": outputs._metadata(),

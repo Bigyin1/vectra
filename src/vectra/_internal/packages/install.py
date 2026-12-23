@@ -16,10 +16,11 @@ def _entry(dep: Dependency) -> dict[str, object]:
     record = dep.record
     files = record.files
     roles = dep.roles() or {name: [name] for name in files}
-    for names in roles.values():
+    for role, names in roles.items():
         for name in names:
-            if name not in files or not files[name].is_file():
-                raise InvalidPackage(f"Missing artifact {name} from {record.ref}")
+            path = files.get(name)
+            if path is None or not path.is_file():
+                raise InvalidPackage(f"Missing artifact {role!r} from {record.ref}: {path or name}")
     item: dict[str, object] = {
         "ref": str(record.ref),
         "artifacts": {role: [str(files[n]) for n in names] for role, names in roles.items()},
