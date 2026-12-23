@@ -10,7 +10,7 @@ From the repository root, choose a new output directory for each run.
 
 ```sh
 uv run --frozen python -m tests.rtl_corpus.projects acquisition .build/acquisition
-uv run --frozen python -m tests.rtl_corpus.projects soft-unit .build/soft-unit --size 1024
+uv run --frozen python -m tests.rtl_corpus.projects soft-unit .build/soft-unit --size 8
 ```
 
 The output contains the RTL, the manifest and a local Conan recipe. The tests
@@ -29,9 +29,8 @@ The renderer leaves existing output directories untouched.
 ## Scale one input dimension
 
 The `--size` option changes the `index` axis of a scalable project.
-The performance tests resolve each manifest once. Each timed sample runs
-`sort_packages` on the same input. A separate check verifies that ordering
-never invokes the Slang driver. Validation runs after timing.
+The package sorting benchmark uses a chain of 16 packages.
+You can generate other sizes manually with the same templates.
 
 | Design | Meaning of size | Expected behavior |
 | --- | --- | --- |
@@ -47,8 +46,7 @@ Run `uv run --frozen pytest tests/test_single_unit_projects.py`.
   wildcard import. The `prepared` target lists the macro provider first.
   The `called` target exposes a macro used before its definition.
 - [header-events](header-events) combines a macro-generated include path,
-  nested guards, duplicate includes and an inactive include. Debug logs
-  distinguish entered headers from skipped ones.
+  nested guards, duplicate includes and an inactive include.
 - [duplicate-definitions](duplicate-definitions) declares a module and a
   package twice under `SECOND`. Explicit validation reports both conflicts
   before and after sorting, even if neither definition is used.

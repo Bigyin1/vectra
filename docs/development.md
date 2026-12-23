@@ -29,8 +29,9 @@ requires 95% coverage across the unit and integration suites. To run only the
 tests marked as registry integration tests, run
 `uv run --frozen pytest -m 'conan_remote and not rtl_corpus'`.
 
-The performance suite measures SDK overhead and SystemVerilog package sorting.
-It also checks the number of Conan commands and PySlang compilations.
+Two opt-in benchmarks measure installation of one cached dependency and
+sorting of 16 SystemVerilog packages in reverse import order. Each benchmark
+runs one warm-up round before timing.
 CI uploads its JSON report as the `api-performance` artifact.
 
 ```sh
@@ -62,14 +63,13 @@ The dedicated `rtl-corpus` CI job runs tests marked `rtl_corpus` with Verilator.
   [Upstream VeeR EH1 configuration](https://github.com/chipsalliance/Cores-VeeR-EH1/blob/d04b1c7ae675a63dc4307cacfd10547ec937b928/veer.core)
 
 The [local single-unit corpus](../tests/rtl_corpus/single_unit/README.md)
-contains complete designs, performance workloads and small reproductions of
+contains complete designs and small reproductions of
 ordering problems. Its files live in the repository. You can expand a project
 for inspection without running pytest or fetching any upstream checkouts.
 
 ```sh
 uv run --frozen python -m tests.rtl_corpus.projects packet-router .build/packet-router
 uv run --frozen pytest tests/test_single_unit_projects.py
-uv run --frozen pytest -m performance tests/performance/test_single_unit_order.py
 uv run --frozen pytest -m rtl_corpus tests/rtl_corpus/test_synthetic_single_unit.py
 ```
 
