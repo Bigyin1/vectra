@@ -9,22 +9,22 @@ from typing import Annotated
 import typer
 
 from .._internal.errors import InvalidPackage
+from .._internal.log_sections import file_links
 from .._internal.packages.catalog import Catalog
 from .._internal.packages.install import install
 from .._internal.rtl.formats import as_yaml, file_list
 from .._internal.rtl.inputs import BuildContext, source_list
-from .._internal.rtl.simulation import run_icarus, run_xcelium
+from .._internal.rtl.model import SourceList
+from .._internal.rtl.simulation import XceliumMode, run_icarus, run_xcelium
 from ..api import RtlRecipe
 from ._completion import RtlTarget, RtlTop
 from ._options import (
-    ConfigOption,
     DevOption,
     LogFileOption,
     LogLevelOption,
     RecipeOption,
     catalog_for_context,
     command_errors,
-    vectra_config,
 )
 from .cli import (
     add_init_rtl_project_command,
@@ -44,8 +44,13 @@ def configure(
     remote: str | None = None,
     _log_level: LogLevelOption = None,
     _log_file: LogFileOption = None,
-    _config: ConfigOption = None,
+    links: Annotated[
+        bool | None,
+        typer.Option("--file-links/--no-file-links", help="Use file URLs in diagnostics."),
+    ] = None,
 ) -> None:
+    if links is not None:
+        ctx.with_resource(file_links(enabled=links))
     ctx.obj = partial(Catalog, conan_home, remote=remote)
 
 
@@ -109,7 +114,6 @@ def sources(  # noqa: PLR0913
             input_name=input_name,
             dev=dev,
             exclude_macros=exclude_macros,
-            config=vectra_config(ctx),
         )
         text = as_yaml(data) if fmt == "yaml" else file_list(data)
         if output is None:
@@ -118,10 +122,16 @@ def sources(  # noqa: PLR0913
             output.write_text(text, encoding="utf-8")
 
 
-def _simulator(tool: str) -> typer.Typer:
-    commands = typer.Typer(no_args_is_help=True)
+def _add_simulation(commands: typer.Typer, mode: XceliumMode | None = None) -> None:
+    command = mode.value if mode else "run"
+    help_text = {
+        None: "Run an Icarus simulation.",
+        XceliumMode.SIM: "Compile, elaborate and simulate with Xcelium.",
+        XceliumMode.ELAB: "Compile and elaborate without running simulation.",
+        XceliumMode.GUI: "Start an interactive Xcelium simulation.",
+    }
 
-    @commands.command()
+    @commands.command(command, help=help_text[mode])
     def run(  # noqa: PLR0913 - CLI options.
         ctx: typer.Context,
         top: RtlTop = None,
@@ -137,7 +147,7 @@ def _simulator(tool: str) -> typer.Typer:
             project = catalog.read_recipe(recipe)
             if not isinstance(project, RtlRecipe):
                 raise InvalidPackage("Simulation requires an RTL project")
-            vendor = "cadence" if tool == "xcelium" else "icarus"
+            vendor = "cadence" if mode else "icarus"
             data = source_list(
                 catalog,
                 project,
@@ -145,21 +155,32 @@ def _simulator(tool: str) -> typer.Typer:
                 target=target,
                 context=BuildContext(eda_vendor=vendor),
                 dev=dev,
-                config=vectra_config(ctx),
             )
-            if not data.tops:
-                raise InvalidPackage("Pass TOP or list tops in sources.yaml")
-            for name in dict.fromkeys(data.tops):
-                if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", name):
-                    raise InvalidPackage(f"Expected a simple module name, got {name!r}")
-                folder = recipe.resolve().parent / ".vectra" / tool / name
-                folder.mkdir(parents=True, exist_ok=True)
-                runner = run_icarus if tool == "icarus" else run_xcelium
-                runner(data, name, folder, generate_only=generate_only)
-                typer.echo(folder)
-
-    return commands
+            _run_tops(data, recipe.resolve().parent / ".vectra", mode, generate_only=generate_only)
 
 
-for simulator in ("icarus", "xcelium"):
-    app.add_typer(_simulator(simulator), name=simulator)
+def _run_tops(
+    data: SourceList, root: Path, mode: XceliumMode | None, *, generate_only: bool
+) -> None:
+    if not data.tops:
+        raise InvalidPackage("Pass TOP or list tops in sources.yaml")
+    for name in dict.fromkeys(data.tops):
+        if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", name):
+            raise InvalidPackage(f"Expected a simple module name, got {name!r}")
+        folder = root / "xcelium" / name / mode.value if mode else root / "icarus" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        if mode:
+            run_xcelium(data, name, folder, mode=mode, generate_only=generate_only)
+        else:
+            run_icarus(data, name, folder, generate_only=generate_only)
+        typer.echo(folder)
+
+
+icarus = typer.Typer(no_args_is_help=True)
+_add_simulation(icarus)
+app.add_typer(icarus, name="icarus")
+
+xcelium = typer.Typer(no_args_is_help=True)
+for mode in XceliumMode:
+    _add_simulation(xcelium, mode)
+app.add_typer(xcelium, name="xcelium")

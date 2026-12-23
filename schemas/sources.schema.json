@@ -237,6 +237,11 @@
   "additionalProperties": false,
   "description": "Common compile inputs and the targets available in a repository.",
   "properties": {
+    "auto_incdirs": {
+      "default": false,
+      "title": "Auto Incdirs",
+      "type": "boolean"
+    },
     "filesets": {
       "additionalProperties": {
         "$ref": "#/$defs/FileSet"
@@ -247,6 +252,32 @@
       "title": "Filesets",
       "type": "object"
     },
+    "single_unit": {
+      "default": true,
+      "title": "Single Unit",
+      "type": "boolean"
+    },
+    "slang": {
+      "additionalProperties": false,
+      "description": "Additional driver arguments for the explicit Slang check.",
+      "properties": {
+        "args": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Args",
+          "type": "array"
+        }
+      },
+      "title": "SlangOptions",
+      "type": "object"
+    },
+    "sort_packages": {
+      "default": true,
+      "title": "Sort Packages",
+      "type": "boolean"
+    },
     "targets": {
       "patternProperties": {
         "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$": {
@@ -255,6 +286,19 @@
       },
       "title": "Targets",
       "type": "object"
+    },
+    "tool_cwd": {
+      "anyOf": [
+        {
+          "format": "directory-path",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": ".",
+      "title": "Tool Cwd"
     }
   },
   "title": "Vectra RTL sources",

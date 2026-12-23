@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..._internal import CONFIG_FILENAME, PACKAGED_SOURCES_MANIFEST
+from ..._internal import PACKAGED_SOURCES_MANIFEST
 from ..._internal.errors import InvalidPackage
 from ..._internal.packages.records import ComponentKind
 from ..._internal.publication.inputs import PackageInput
@@ -31,12 +31,12 @@ class RtlRecipe(PackageRecipe):
         record = super()._publication_input(editable=editable)
         if self.track_sources:
             return record
-        for name in (PACKAGED_SOURCES_MANIFEST, CONFIG_FILENAME):
-            path = Path(self.recipe_folder) / name
-            if name in record.external_names:
-                raise InvalidPackage(f"{name} must be included in the Conan package")
-            if name in record.files and record.files[name].resolve() != path.resolve():
-                raise InvalidPackage(f"Publication must use the declared {name}")
-            if path.is_file():
-                record.files[name] = path
+        name = PACKAGED_SOURCES_MANIFEST
+        path = Path(self.recipe_folder) / name
+        if name in record.external_names:
+            raise InvalidPackage(f"{name} must be included in the Conan package")
+        if name in record.files and record.files[name].resolve() != path.resolve():
+            raise InvalidPackage(f"Publication must use the declared {name}")
+        if path.is_file():
+            record.files[name] = path
         return record

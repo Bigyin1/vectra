@@ -10,7 +10,6 @@ import pytest
 
 from tests.helpers import MANUAL_ORDER, locked_recipe
 from tests.rtl_corpus.projects import materialize, resolve
-from vectra._internal.config import VectraConfig
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.rtl.inputs import SourceList, sort_packages, source_list
 from vectra._internal.rtl.slang import run_slang
@@ -78,14 +77,13 @@ def test_acquisition_pipeline_single_unit(
 def test_order_nearly_separable_packet_router(tmp_path: Path) -> None:
     root = tmp_path / "packet-router"
     path = materialize("packet-router", root)
-    config = VectraConfig.load(root / "vectra.yaml")
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
     raw = source_list(catalog, recipe, target="synth", config=MANUAL_ORDER)
     assert len(raw.files) == 204
     assert raw.files[0].name == "reset.svh"
 
-    ordered = source_list(catalog, recipe, target="synth", config=config)
+    ordered = source_list(catalog, recipe, target="synth")
 
     assert ordered.single_unit
     assert set(ordered.files) == set(raw.files)

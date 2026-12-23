@@ -17,12 +17,13 @@ from ...packages.graph import Graph
 from ...packages.records import Ref
 from ..metadata import has_rtl_inputs
 from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock
+from ..ordering import prepare_inputs
 from .component import ComponentSources, declared_sources, working_sources
 from .targets import select_components
 
 if TYPE_CHECKING:
     from ....api import PackageRecipe
-    from ...config import VectraConfig
+    from ...config import RtlOptions
     from ...packages.catalog import Catalog
 
 log = logging.getLogger(__name__)
@@ -36,7 +37,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     *,
     context: BuildContext,
     exclude_macros: bool,
-    config: VectraConfig,
+    config: RtlOptions | None,
     lockfile: Path | None = None,
     input_name: str | None = None,
     dev: bool = False,
@@ -57,6 +58,15 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             catalog, catalog.resolve(project, install=True, dev=dev), local=project._package_ref
         )
     ref, root = _source_root(graph, project, input_name, target)
+    options = root.manifest
+    if config is not None:
+        options = options.model_copy(update=config.model_dump(exclude_unset=True))
+    log.debug(
+        "RTL resolution: single_unit=%s sort_packages=%s auto_incdirs=%s",
+        options.single_unit,
+        options.sort_packages,
+        options.auto_incdirs,
+    )
     if top is not None:
         root = replace(root, fixed_top=top)
     log.debug("RTL build context for %s: %s", ref, dict(context))
@@ -67,7 +77,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             ref,
             blocks,
             macros,
-            config=config,
+            config=options,
             selections=selections,
         )
     log.info(
@@ -79,7 +89,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     )
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
-    return sources
+    return prepare_inputs(sources, sort_packages=options.sort_packages)
 
 
 def _source_root(
@@ -139,7 +149,7 @@ def _merge_sources(
     macros: tuple[Ref, ...],
     *,
     selections: Mapping[Ref, ComponentSources],
-    config: VectraConfig,
+    config: RtlOptions,
 ) -> SourceList:
     blocks = resolved.values()
     discovered = _discover_incdirs(selections, default=config.auto_incdirs)
@@ -183,11 +193,12 @@ def _source_layout(
     root: Ref,
     resolved: Mapping[Ref, SourceList],
     selections: Mapping[Ref, ComponentSources],
-    config: VectraConfig,
+    config: RtlOptions,
 ) -> SourceLayout:
     blocks = resolved.values()
     return SourceLayout(
         groups=_merge_source_order(blocks),
+        slang=selections[root].manifest.slang,
         auto_incdirs_overrides={
             str(ref): selection.auto_incdirs
             for ref, selection in selections.items()

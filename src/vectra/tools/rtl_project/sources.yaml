@@ -1,3 +1,12 @@
+# Settings for the entire RTL design.
+single_unit: true
+sort_packages: true
+# Dependencies inherit header discovery unless they set it explicitly.
+# auto_incdirs: false
+# tool_cwd: "."
+# slang:
+#   args: ["--timescale", "1ns/1ps"]
+
 # Paths are relative to this file. Start with all RTL in the repository.
 filesets:
   rtl:

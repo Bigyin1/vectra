@@ -3,25 +3,18 @@
 from pathlib import Path
 
 import pytest
-import typer
 from rich.text import Text
 from typer.testing import CliRunner
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
-from tests.rtl_corpus.projects import materialize
-from vectra._internal.config import VectraConfig
+from vectra._internal.config import RtlOptions
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
-from vectra._internal.rtl.inputs import BuildContext, source_list
+from vectra._internal.rtl.inputs import source_list
 from vectra._internal.rtl.slang import run_slang
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import (
-    ConfigOption,
-    LogFileOption,
-    add_slang_command,
-    vectra_config,
-)
+from vectra.tools.main import app
 
 
 def test_slang_can_require_explicit_timescales(tmp_path: Path) -> None:
@@ -37,72 +30,14 @@ def test_slang_can_require_explicit_timescales(tmp_path: Path) -> None:
         },
     )
     locked_recipe(catalog, recipe)
-    app = typer.Typer()
-
-    @app.callback()
-    def configure(settings: ConfigOption = None) -> None:
-        pass
-
-    add_slang_command(app, catalog_factory=lambda _: catalog)
-    config = tmp_path / "vectra.yaml"
-    args = [
-        "--config",
-        str(config),
-        "slang",
-        "--recipe",
-        str(recipe),
-    ]
-    config.write_text("slang: {args: [--timescale, 1ns/1ps]}\n")
+    manifest = recipe.parent / "sources.yaml"
+    original = manifest.read_text()
+    args = ["--conan-home", str(catalog._client.home), "slang", "--recipe", str(recipe)]
+    manifest.write_text("slang: {args: [--timescale, 1ns/1ps]}\n" + original)
     assert CliRunner().invoke(app, args).exit_code == 0
-    config.write_text("{}\n")
+    manifest.write_text(original)
     assert CliRunner().invoke(app, args).exit_code == 1
     assert not (tmp_path / ".vectra/reports").exists()
-
-
-@pytest.mark.parametrize("override", [True, False])
-def test_custom_flow_owns_context_and_cli_log_overrides(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, override: bool
-) -> None:
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    path = materialize("scoped-port", tmp_path / "project")
-    recipe = locked_recipe(catalog, path)
-    monkeypatch.chdir(tmp_path)
-    Path("vectra.yaml").write_text("""\
-log_level: debug
-log_file: configured.log
-my_flow: {vendor: custom}
-diagnostics: {file_links: false}
-""")
-    app = typer.Typer()
-
-    @app.callback()
-    def configure(settings: ConfigOption = None, output: LogFileOption = None) -> None:
-        pass
-
-    @app.command()
-    def elaborate(ctx: typer.Context) -> None:
-        config = vectra_config(ctx)
-        assert config.model_extra == {"my_flow": {"vendor": "custom"}}
-        inputs = source_list(
-            catalog,
-            recipe,
-            target="explicit",
-            context=BuildContext(eda_vendor=config.model_extra["my_flow"]["vendor"]),
-            config=config,
-        )
-        assert inputs.context == {"eda_vendor": "custom"}
-        typer.echo("ok")
-
-    args = ["--config", "vectra.yaml", "--log-file", "explicit.log"] if override else []
-    result = CliRunner().invoke(app, [*args, "elaborate"])
-    assert result.exit_code == 0, (result.exception, result.output)
-    assert result.stdout == "ok\n"
-    assert "file://" not in result.stderr
-    assert result.stderr.count("RTL resolution:") == 1
-    assert Path("configured.log").exists() is not override
-    saved = Path("explicit.log" if override else "configured.log").read_text()
-    assert saved == Text.from_ansi(result.stderr).plain
-    assert not Path(".vectra/reports").exists()
 
 
 def test_compilation_mode_survives_package_moves(tmp_path: Path) -> None:
@@ -125,15 +60,15 @@ def test_compilation_mode_survives_package_moves(tmp_path: Path) -> None:
     shared = source_list(catalog, recipe)
     assert shared.single_unit
     assert not run_slang(shared)
-    settings = tmp_path / "vectra.yaml"
-    settings.write_text("single_unit: false\nsort_packages: true\n")
-    separate = source_list(catalog, recipe, config=VectraConfig.load(settings))
+    manifest = root / "sources.yaml"
+    manifest.write_text("single_unit: false\nsort_packages: true\n" + manifest.read_text())
+    separate = source_list(catalog, recipe)
     assert not separate.single_unit
     assert [file.name for file in separate.files] == ["words.sv", "defs.sv", "top.sv", "unused.sv"]
     assert run_slang(separate)
 
 
-def _width_check(tmp_path: Path) -> tuple[typer.Typer, list[str]]:
+def _width_check(tmp_path: Path) -> list[str]:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     path = write_rtl_recipe(tmp_path / "project", Ref("demo.widths/1.0"))
     write_files(
@@ -146,33 +81,20 @@ def _width_check(tmp_path: Path) -> tuple[typer.Typer, list[str]]:
         },
     )
     locked_recipe(catalog, path)
-    app = typer.Typer()
-
-    @app.callback()
-    def configure(settings: ConfigOption = None) -> None:
-        pass
-
-    add_slang_command(app, catalog_factory=lambda _: catalog)
-    cfg = tmp_path / "vectra.yaml"
-    return app, [
-        "--config",
-        str(cfg),
-        "slang",
-        "--recipe",
-        str(path),
-    ]
+    return ["--conan-home", str(catalog._client.home), "slang", "--recipe", str(path)]
 
 
 @pytest.mark.parametrize("level", ["warning", "debug"])
 def test_slang_flags_control_diagnostics_independently_of_vectra_logging(
     tmp_path: Path, level: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    app, args = _width_check(tmp_path)
-    cfg = tmp_path / "vectra.yaml"
-    cfg.write_text(f"log_level: {level}\nslang: {{args: ['-Werror=width-trunc']}}\n")
+    args = ["--log-level", level, *_width_check(tmp_path)]
+    cfg = tmp_path / "project/sources.yaml"
+    original = cfg.read_text()
+    cfg.write_text("slang: {args: ['-Werror=width-trunc']}\n" + original)
     assert CliRunner().invoke(app, args).exit_code == 1
     assert "truncates" in capfd.readouterr().err
-    cfg.write_text(f"log_level: {level}\nslang: {{args: ['-Wnone']}}\n")
+    cfg.write_text("slang: {args: ['-Wnone']}\n" + original)
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 0
     assert result.stdout == "Slang check passed\n"
@@ -199,7 +121,7 @@ def test_vcs_compatibility_applies_to_top_selection_and_check(
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    manual = VectraConfig(tool_cwd=None, sort_packages=sort_packages)
+    manual = RtlOptions(tool_cwd=None, sort_packages=sort_packages)
     inputs = source_list(catalog, recipe, target="sim", config=manual)
     assert inputs.tops == ("tb_fifo",)
     assert not run_slang(inputs)
@@ -209,22 +131,56 @@ def test_vcs_compatibility_applies_to_top_selection_and_check(
     )
 
 
-def test_source_list_log_is_separate_from_driver_diagnostics(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+def test_cli_source_log_and_recipe_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     path = write_rtl_recipe(tmp_path / "ip", Ref("demo.log/1.0"))
     manifest = path.parent / "sources.yaml"
     manifest.write_text(
-        "filesets: {rtl: {add: [top.sv]}}\ntargets: {default: {filesets: [rtl], tops: [top]}}\n"
+        "single_unit: false\nfilesets: {rtl: {add: [top.sv]}}\n"
+        "targets: {default: {filesets: [rtl], tops: [top]}}\n"
     )
-    (path.parent / "top.sv").write_text("module top; absent a(); endmodule\n")
-    recipe = locked_recipe(catalog, path)
+    (path.parent / "top.sv").write_text("module top; endmodule\n")
+    locked_recipe(catalog, path)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "sources.yaml").write_text("invalid: true\n")
     log = tmp_path / "vectra.log"
-    settings = VectraConfig.model_validate({"log_level": "debug", "log_file": log})
-    inputs = source_list(catalog, recipe, config=settings)
-    before = log.read_text()
-    assert manifest.as_uri() in before
-    assert not run_slang(inputs)
-    assert "unknown module 'absent'" in capfd.readouterr().err
-    assert log.read_text() == before
+    result = CliRunner().invoke(
+        app,
+        [
+            "--conan-home",
+            str(catalog._client.home),
+            "--log-level",
+            "debug",
+            "--log-file",
+            str(log),
+            "sources",
+            "--recipe",
+            str(path),
+            "--format",
+            "yaml",
+        ],
+    )
+    assert result.exit_code == 0, (result.exception, result.stderr)
+    assert "single_unit: false" in result.stdout
+    assert log.read_text() == Text.from_ansi(result.stderr).plain
+    assert manifest.as_uri() in log.read_text()
+    assert result.stderr.count("RTL resolution:") == 1
+    plain = CliRunner().invoke(
+        app,
+        [
+            "--conan-home",
+            str(catalog._client.home),
+            "--no-file-links",
+            "--log-level",
+            "debug",
+            "--log-file",
+            str(tmp_path / "plain.log"),
+            "sources",
+            "--recipe",
+            str(path),
+        ],
+    )
+    assert plain.exit_code == 0 and manifest.as_uri() not in plain.stderr
+    assert str(manifest) in plain.stderr

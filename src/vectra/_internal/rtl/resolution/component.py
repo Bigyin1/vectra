@@ -11,8 +11,7 @@ from subprocess import SubprocessError
 from typing import TYPE_CHECKING
 
 from ....api import RtlRecipe
-from ... import CONFIG_FILENAME, PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
-from ...config import _dependency_auto_incdirs
+from ... import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from ...errors import InvalidPackage
 from ...log_sections import error_detail, section, source_location
 from ...packages.graph import Graph
@@ -63,19 +62,21 @@ def declared_sources(
             recipe.track_sources if recipe is not None else not is_rtl_model_package(record)
         )
     if not from_checkout:
-        root, manifest, models = _packaged_sources(record.ref, record.files)
-        config_path = record.files.get(CONFIG_FILENAME)
+        root, manifest, models = _packaged_sources(record.ref, record.files, dependency=not is_root)
     else:
         root = graph.dependency(record.ref).recipe_source_directory()
-        manifest, models = SourcesManifest.load(root), ()
-        config_path = root / CONFIG_FILENAME
+        manifest, models = SourcesManifest.load(root, dependency=not is_root), ()
     return ComponentSources(
         root,
         manifest,
         target,
         models,
         recipe,
-        auto_incdirs=None if is_root else _dependency_auto_incdirs(config_path),
+        auto_incdirs=(
+            manifest.auto_incdirs
+            if not is_root and "auto_incdirs" in manifest.model_fields_set
+            else None
+        ),
     )
 
 
@@ -186,10 +187,12 @@ class ComponentSources:
 def _packaged_sources(
     ref: Ref,
     files: Mapping[str, Path],
+    *,
+    dependency: bool = False,
 ) -> tuple[Path, SourcesManifest, tuple[Path, ...]]:
     if manifest := files.get(PACKAGED_SOURCES_MANIFEST):
         root = manifest.parent.resolve()
-        return root, SourcesManifest.load(root, manifest_path=manifest), ()
+        return root, SourcesManifest.load(root, manifest_path=manifest, dependency=dependency), ()
     models = tuple(
         path.resolve()
         for name, path in files.items()

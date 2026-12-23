@@ -17,7 +17,6 @@ from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
-    ConfigOption,
     LogFileOption,
     LogLevelOption,
     add_slang_command,
@@ -28,7 +27,6 @@ def _invoke(
     root: Path,
     rtl: str,
     *,
-    settings: str = "",
     filesets: dict[str, object] | None = None,
 ) -> Result:
     catalog = Catalog(configured_home(root / "conan"))
@@ -47,16 +45,14 @@ def _invoke(
         },
     )
     locked_recipe(catalog, recipe)
-    cfg = root / "vectra.yaml"
-    cfg.write_text(settings)
     app = typer.Typer()
 
     @app.callback()
-    def configure(config: ConfigOption = None) -> None:
+    def configure() -> None:
         pass
 
     add_slang_command(app, catalog_factory=lambda _: catalog)
-    return CliRunner().invoke(app, ["--config", str(cfg), "slang", "--recipe", str(recipe)])
+    return CliRunner().invoke(app, ["slang", "--recipe", str(recipe)])
 
 
 def test_slang_uses_native_errors_and_writes_no_report(

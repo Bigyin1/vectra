@@ -32,7 +32,8 @@ def test_init_rtl_project_keeps_existing_files(app: Typer, tmp_path: Path) -> No
     assert ignore.read_text().count("conanws.yml") == 1
     assert ".vectra/" in ignore.read_text()
     assert "conan.lock" not in ignore.read_text()
-    for name in ("conanfile.py", "sources.yaml", "vectra.yaml"):
+    assert not (root / "vectra.yaml").exists()
+    for name in ("conanfile.py", "sources.yaml"):
         (root / name).write_text("# custom\n")
     before = {path: path.read_bytes() for path in root.iterdir()}
     again = runner.invoke(app, [*args, "demo.other"])
@@ -66,10 +67,10 @@ def test_flow_customizes_new_files_and_preserves_edits(tmp_path: Path) -> None:
         root = project.project_dir
         assert "conanws.yml" in (root / ".gitignore").read_text()
         (root / "scripts").mkdir(exist_ok=True)
-        config = root / "vectra.yaml"
+        config = root / "conanfile.py"
         if config in project.created_files:
             with config.open("a") as stream:
-                stream.write("flow: demo\n")
+                stream.write("# flow: demo\n")
 
     cli = Typer()
     add_init_rtl_project_command(cli, name="new-ip", post_init=customize)
@@ -80,18 +81,16 @@ def test_flow_customizes_new_files_and_preserves_edits(tmp_path: Path) -> None:
     result = runner.invoke(cli, [*args, "demo.ip", "--version", "1.2.0"])
     assert result.exit_code == 0, result.output
     assert (root / "scripts").is_dir()
-    config = root / "vectra.yaml"
-    assert config.read_text().endswith("flow: demo\n")
-    files = frozenset(
-        root / name for name in ("conanfile.py", "sources.yaml", "vectra.yaml", ".gitignore")
-    )
+    config = root / "conanfile.py"
+    assert config.read_text().endswith("# flow: demo\n")
+    files = frozenset(root / name for name in ("conanfile.py", "sources.yaml", ".gitignore"))
     assert calls == [RtlInitContext(root, "demo.ip", "1.2.0", files)]
 
-    config.write_text("flow: custom\n")
+    config.write_text("# flow: custom\n")
     (root / "sources.yaml").unlink()
     again = runner.invoke(cli, args)
     assert again.exit_code == 0, again.output
-    assert config.read_text() == "flow: custom\n"
+    assert config.read_text() == "# flow: custom\n"
     assert len(calls) == 2
     assert calls[1] == RtlInitContext(
         root, "local.my_ip", "0.1.0", frozenset({root / "sources.yaml"})

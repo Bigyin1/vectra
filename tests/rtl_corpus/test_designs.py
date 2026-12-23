@@ -16,7 +16,7 @@ import yaml  # type: ignore[import-untyped]
 
 from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
-from vectra._internal.config import VectraConfig
+from vectra._internal.config import RtlOptions
 from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
@@ -167,7 +167,7 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
 
     assert inputs.files[0] == config / "common_defines.vh"
     assert project / "design/include/veer_types.sv" in inputs.package_files
-    for settings in (MANUAL_ORDER, VectraConfig()):
+    for settings in (MANUAL_ORDER, RtlOptions()):
         assert source_list(catalog, recipe, target="sim", config=settings) == inputs
 
     ordered = sort_packages(inputs)

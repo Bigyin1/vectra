@@ -17,13 +17,13 @@ from tests.fixture_git import git_commit, write_files
 from tests.fixture_publication import export_recipe, publish
 from tests.helpers import local_record, locked_recipe, release, rtl_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
-from vectra._internal.errors import CatalogError
+from vectra._internal.errors import CatalogError, InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Record, Ref
 from vectra._internal.packages.workspace import Workspace
+from vectra._internal.rtl.sources.manifest import SourcesManifest
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
-    ConfigOption,
     LogFileOption,
     LogLevelOption,
     RecipeOption,
@@ -70,35 +70,16 @@ def test_cli_applies_log_settings_to_child_loggers(tmp_path: Path, level: str) -
     [
         ("single_unit: {sort_packages: true}\n", "single_unit"),
         ("sort_packages: packages\n", "sort_packages"),
-        ("narrow: true\n", "narrow"),
-        ("diagnostics: {max_errors: 0}\n", "max_errors"),
-        ("diagnostics: {max_items: false}\n", "max_items"),
-        ("log_level: debug\nlog_level: status\n", "duplicate key"),
-        ("diagnostics: {unknown: true}\n", "unknown"),
+        ("log_level: debug\n", "log_level"),
+        ("auto_incdirs: true\nauto_incdirs: false\n", "duplicate key"),
     ],
 )
-def test_flow_reports_invalid_vectra_configuration(
-    tmp_path: Path, contents: str, message: str
-) -> None:
-    # Rich can wrap a long temporary path in the middle of the filename.
-    app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
-
-    @app.callback()
-    def configure(_config: ConfigOption = None) -> None:
-        pass
-
-    @app.command()
-    def lint() -> None:
-        pytest.fail("The command ran with an invalid configuration")
-
-    config = tmp_path / "settings.yaml"
-    config.write_text(contents, encoding="utf-8")
-
-    result = runner.invoke(app, ["--config", str(config), "lint"])
-
-    assert result.exit_code == 2, result.output
-    assert str(config) in result.stderr
-    assert message in result.stderr
+def test_invalid_manifest_settings(tmp_path: Path, contents: str, message: str) -> None:
+    manifest = tmp_path / "sources.yaml"
+    manifest.write_text(contents)
+    with pytest.raises(InvalidPackage, match=message) as error:
+        SourcesManifest.load(tmp_path)
+    assert str(manifest) in str(error.value)
 
 
 def unavailable_catalog() -> Catalog:
@@ -215,20 +196,18 @@ targets:
         },
     )
     locked_recipe(catalog, recipe)
-    config = project / "vectra.yaml"
-    config.write_text(f"sort_packages: {enabled}\n")
+    manifest = project / "sources.yaml"
+    manifest.write_text(f"sort_packages: {enabled}\n" + manifest.read_text())
     app = typer.Typer()
 
     @app.callback()
-    def configure(settings: ConfigOption = None) -> None:
+    def configure() -> None:
         pass
 
     add_slang_command(app, catalog_factory=lambda _: catalog)
 
     def invoke(command: str, *args: str) -> Result:
-        return runner.invoke(
-            app, ["--config", str(config), command, "--recipe", str(recipe), *args]
-        )
+        return runner.invoke(app, [command, "--recipe", str(recipe), *args])
 
     no_top = invoke("slang")
     assert no_top.exit_code == 1

@@ -9,25 +9,20 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from subprocess import CalledProcessError, TimeoutExpired
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from .config import DiagnosticsOptions
 
 _URL_USERINFO = re.compile(r"(?<=://)[^/\s@]+@")
 _ANSI_COLOR = re.compile(r"\x1b\[[0-9;:]*m")
 _indent = ContextVar("vectra_debug_indent", default="")
-_settings: ContextVar[DiagnosticsOptions | None] = ContextVar("diagnostics", default=None)
-_log_path: ContextVar[Path | None] = ContextVar("log_path", default=None)
+_file_links = ContextVar("file_links", default=False)
 
 
 @contextmanager
-def diagnostic_settings(options: DiagnosticsOptions) -> Iterator[None]:
-    token = _settings.set(options)
+def file_links(*, enabled: bool = True) -> Iterator[None]:
+    token = _file_links.set(enabled)
     try:
         yield
     finally:
-        _settings.reset(token)
+        _file_links.reset(token)
 
 
 def redact_url_credentials(text: str) -> str:
@@ -55,51 +50,9 @@ def strip_ansi_colors(text: str) -> str:
     return _ANSI_COLOR.sub("", text)
 
 
-class _LogFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord) -> str:
-        return strip_ansi_colors(cli_message(super().format(record)))
-
-
-@contextmanager
-def log_to_file(path: Path, *, cli: bool = False) -> Iterator[None]:
-    """The CLI already mirrors stderr, so a nested API call needs no second sink."""
-    if _log_path.get() == path:
-        yield
-        return
-    token = _log_path.set(path)
-    try:
-        if cli:
-            yield
-            return
-        logger = logging.getLogger("vectra")
-        handler = logging.FileHandler(
-            path.expanduser(), encoding="utf-8", errors="backslashreplace"
-        )
-        handler.setFormatter(_LogFormatter())
-        # A file handler disables Python's fallback stderr output in a bare flow.
-        console = None if logger.hasHandlers() else logging.StreamHandler()
-        if console:
-            console.setLevel(logging.WARNING)
-            logger.addHandler(console)
-        logger.addHandler(handler)
-        try:
-            yield
-        finally:
-            if console:
-                logger.removeHandler(console)
-            logger.removeHandler(handler)
-            handler.close()
-    finally:
-        _log_path.reset(token)
-
-
 def source_location(path: Path) -> str:
     """Format a known source location without guessing paths in third-party messages."""
-    options = _settings.get()
-    links = options.file_links if options else None
-    if links is None:
-        links = _log_path.get() is not None
-    return path.absolute().as_uri() if links else str(path)
+    return path.absolute().as_uri() if _file_links.get() else str(path)
 
 
 @contextmanager

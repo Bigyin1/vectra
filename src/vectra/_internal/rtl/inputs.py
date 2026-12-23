@@ -6,7 +6,6 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
@@ -20,7 +19,7 @@ _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
     from ...api import PackageRecipe, RtlRecipe
-    from ..config import VectraConfig
+    from ..config import RtlOptions
     from ..packages.catalog import Catalog
 
 
@@ -32,7 +31,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     target: str | None = None,
     context: BuildContext = _DEFAULT_CONTEXT,
     exclude_macros: bool = False,
-    config: VectraConfig | None = None,
+    config: RtlOptions | None = None,
     lockfile: Path | None = None,
     input_name: str | None = None,
     dev: bool = False,
@@ -50,25 +49,23 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     Tops come only from an explicit argument or the selected target.
     By default, sort packages within each File Set.
     Set ``sort_packages`` to ``false`` in the root config to keep the declared order.
-    Pass ``config`` to apply the flow's logging and RTL options.
+    Explicit ``config`` fields override the root source manifest.
     """
-    from .ordering import prepare_inputs
     from .resolution.resolver import resolve_sources
 
-    with _source_options(config) as settings:
-        sources = resolve_sources(
+    with _source_timing():
+        return resolve_sources(
             catalog,
             project,
             top,
             target,
             context=context,
             exclude_macros=exclude_macros,
-            config=settings,
+            config=config,
             lockfile=lockfile,
             input_name=input_name,
             dev=dev,
         )
-        return prepare_inputs(sources, sort_packages=settings.sort_packages)
 
 
 def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
@@ -78,7 +75,7 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     *,
     target: str = RtlTarget.SIM,
     context: BuildContext = _DEFAULT_CONTEXT,
-    config: VectraConfig | None = None,
+    config: RtlOptions | None = None,
 ) -> dict[str, SourceList]:
     """Prepare one invocation per local testbench, using the sim target by default.
 
@@ -96,27 +93,15 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
 
 
 @contextmanager
-def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
-    from ..config import VectraConfig
-
-    settings = config or VectraConfig()
-    with settings._logging():
-        log = logging.getLogger(__name__)
-        if log.isEnabledFor(logging.DEBUG):
-            log.debug(
-                "RTL resolution: %s single_unit=%s sort_packages=%s auto_incdirs=%s",
-                datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-                settings.single_unit,
-                settings.sort_packages,
-                settings.auto_incdirs,
-            )
-        start = perf_counter()
-        try:
-            yield settings
-        except Exception:
-            log.info("RTL resolution stopped after %.1f ms", (perf_counter() - start) * 1000)
-            raise
-        log.info("RTL inputs prepared in %.1f ms", (perf_counter() - start) * 1000)
+def _source_timing() -> Iterator[None]:
+    log = logging.getLogger(__name__)
+    start = perf_counter()
+    try:
+        yield
+    except Exception:
+        log.info("RTL resolution stopped after %.1f ms", (perf_counter() - start) * 1000)
+        raise
+    log.info("RTL inputs prepared in %.1f ms", (perf_counter() - start) * 1000)
 
 
 __all__ = [

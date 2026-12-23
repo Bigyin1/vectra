@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from pydantic import BaseModel, ConfigDict
 from rich.console import Console
 
 from .._internal.conan.lockfile import create_lockfile
@@ -16,14 +15,12 @@ from ..api import RtlRecipe
 from ._completion import RtlTarget, RtlTop, _empty_build_context
 from ._init import RtlInitContext, initialize_project
 from ._options import (
-    ConfigOption,
     DevOption,
     LogFileOption,
     LogLevelOption,
     RecipeOption,
     catalog_for_context,
     command_errors,
-    vectra_config,
 )
 from ._tree import dependency_tree
 from ._workspace import create_workspace_app
@@ -58,7 +55,7 @@ def add_init_rtl_project_command(
             Path, typer.Option(file_okay=False, help="RTL project directory.")
         ] = Path("."),
     ) -> None:
-        """Create an RTL recipe, source manifest and project settings."""
+        """Create an RTL recipe, source manifest and ignore rules."""
         with command_errors():
             project = initialize_project(project_dir.resolve(), package, version)
             if post_init is not None:
@@ -93,11 +90,6 @@ def _rtl_recipe(catalog: Catalog, path: Path) -> RtlRecipe:
     return recipe
 
 
-class _SlangOptions(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    args: tuple[str, ...] = ()
-
-
 def add_slang_command(
     app: typer.Typer,
     *,
@@ -119,9 +111,8 @@ def add_slang_command(
         """Run slang on the selected RTL without blackbox models."""
         with command_errors():
             from .._internal.rtl.slang import run_slang
+            from .._internal.rtl.sources.manifest import SlangOptions
 
-            config = vectra_config(ctx)
-            options = _SlangOptions.model_validate((config.model_extra or {}).get("slang", {}))
             catalog = catalog_factory(ctx)
             inputs = source_list(
                 catalog,
@@ -131,8 +122,8 @@ def add_slang_command(
                 context=context_factory(ctx),
                 exclude_macros=exclude_macros,
                 dev=dev,
-                config=config,
             )
+            options = SlangOptions.model_validate(inputs._layout.slang)
             if not run_slang(inputs, args=options.args):
                 raise typer.Exit(1)
             typer.echo("Slang check passed")
@@ -155,7 +146,6 @@ def add_tree_command(
 
 
 __all__ = [
-    "ConfigOption",
     "LogFileOption",
     "LogLevelOption",
     "RecipeOption",
@@ -167,5 +157,4 @@ __all__ = [
     "add_slang_command",
     "add_tree_command",
     "create_workspace_app",
-    "vectra_config",
 ]

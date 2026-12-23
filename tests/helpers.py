@@ -10,13 +10,13 @@ from pathlib import Path
 from tests.fixture_git import git_commit
 from tests.fixture_publication import create_lockfile
 from tests.graph_helpers import Graph
-from vectra._internal.config import VectraConfig
+from vectra._internal.config import RtlOptions
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import JSON, Record, Ref
 from vectra._internal.publication import PackageInput
 from vectra.api.recipes import PackageRecipe
 
-MANUAL_ORDER = VectraConfig(sort_packages=False)
+MANUAL_ORDER = RtlOptions(sort_packages=False)
 
 
 class ProjectTypeId(str, Enum):

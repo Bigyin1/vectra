@@ -8,7 +8,7 @@ from string import Template
 
 import typer
 
-from .._internal import CONFIG_FILENAME, SOURCES_MANIFEST
+from .._internal import SOURCES_MANIFEST
 from .._internal.packages.records import Ref
 
 _TEMPLATES = Path(__file__).with_name("rtl_project")
@@ -59,7 +59,7 @@ def _recipe(package: str, version: str) -> str:
 
 def _create_templates(root: Path, package: str, version: str) -> set[Path]:
     created: set[Path] = set()
-    for filename in ("conanfile.py", SOURCES_MANIFEST, CONFIG_FILENAME):
+    for filename in ("conanfile.py", SOURCES_MANIFEST):
         path = root / filename
         if path.exists():
             typer.echo(f"Kept {path}")

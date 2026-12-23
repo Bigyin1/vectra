@@ -6,7 +6,7 @@ import pytest
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
-from vectra._internal.config import VectraConfig
+from vectra._internal.config import RtlOptions
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
 from vectra._internal.rtl.inputs import SourceList, sort_packages, source_list
@@ -33,7 +33,7 @@ targets: {default: {filesets: [rtl], tops: [top]}}
             "words.sv": "package words; endpackage\n",
         },
     )
-    config = VectraConfig(single_unit=single_unit, sort_packages=enabled)
+    config = RtlOptions(single_unit=single_unit, sort_packages=enabled)
     inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
     assert inputs.single_unit is single_unit
     expected = ["top.sv", "unused.sv", "words.sv"]
@@ -81,7 +81,7 @@ def test_generated_package_inventory_with_manual_and_automatic_order(tmp_path: P
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    manual = source_list(catalog, recipe, config=VectraConfig(sort_packages=False))
+    manual = source_list(catalog, recipe, config=RtlOptions(sort_packages=False))
     inputs = source_list(catalog, recipe)
     assert inputs.files == sort_packages(manual).files
     assert inputs.files[:2] == (root / "defs.svh", root / "lib/words.sv")

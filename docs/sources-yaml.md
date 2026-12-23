@@ -29,6 +29,33 @@ targets:
 - Each target is complete. A target with no `filesets` adds no local files.
   Use separate File Sets to [control compilation order](single-unit.md).
 
+## RTL settings
+
+Place these keys alongside `filesets` and `targets` in `sources.yaml`.
+The example shows the defaults.
+
+```yaml
+single_unit: true
+sort_packages: true
+auto_incdirs: false
+tool_cwd: "."
+slang:
+  args: []
+```
+
+- `single_unit` selects shared compilation. Xcelium requires `true`.
+- `sort_packages` controls [package ordering](single-unit.md) for all File Sets.
+- `auto_incdirs` enables header directory discovery. Each dependency inherits
+  the root setting unless its own manifest explicitly enables or disables it.
+- `tool_cwd` is the first directory searched for includes by Slang. Relative
+  paths use the invocation directory. Set `null` for source-relative lookup.
+- `slang.args` supplies additional arguments to [`vectra slang`](cli.md#slang).
+
+The selected RTL root controls all settings except local header discovery.
+With `vectra sources --input NAME`, the selected input is the RTL root.
+Packaged models use `rtl/sources.yaml`. Keep logging options on the
+[command line](cli.md).
+
 ## Dependency targets
 
 | Current target | Target requested from RTL dependencies |

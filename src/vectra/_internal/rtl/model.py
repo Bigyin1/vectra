@@ -85,6 +85,7 @@ class SourceLayout:
     root: Ref | None = None
     library_owners: tuple[tuple[Path, Ref], ...] = ()
     target_overrides: tuple[TargetOverride, ...] = ()
+    slang: Mapping[str, object] = field(default_factory=frozendict, compare=False)
     auto_incdirs_overrides: Mapping[str, bool] = field(default_factory=frozendict)
 
 

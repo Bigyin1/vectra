@@ -1,8 +1,10 @@
 # Vectra commands
 
-Run commands next to `conanfile.py`. Vectra reads `vectra.yaml` from the
-working directory. Put global options such as `--config`, `--conan-home`,
-`--remote`, `--log-level` and `--log-file` before the command.
+Run commands next to `conanfile.py` or select a recipe with `--recipe`.
+Put global options before the command. For example,
+`vectra --log-level debug --log-file vectra.log xcelium elab soc_tb`
+logs the preparation and elaboration steps. Use `--file-links` or
+`--no-file-links` to override automatic file URLs when logging to a file.
 
 | Command | Result |
 | --- | --- |
@@ -21,7 +23,7 @@ Only the working recipe contributes [`test_requires`](recipes.md#dependency-scop
 | Commands | Development inputs |
 | --- | --- |
 | `install`, `sources`, `tree`, `slang` | Off by default. Add `--dev`. |
-| `icarus run`, `xcelium run` | On by default. Add `--no-dev` to skip. |
+| `icarus run`, `xcelium sim`, `xcelium elab`, `xcelium gui` | On by default. Add `--no-dev` to skip. |
 | `lock` | Included. Conan checks version conflicts. |
 | `publish` | Excluded from resolution and `conandata.yml` requirements. |
 
@@ -42,20 +44,35 @@ without active editables.
 
 ## Simulation
 
-Both simulators default to `sim` and run each declared top unless you pass
-one explicitly. `--generate-only` writes files to `.vectra/<tool>/<top>/`
-and skips execution.
+Both simulators select the `sim` target by default. Pass `-t NAME` to change
+the target. A positional top selects one testbench. Omit it to run each
+declared top in order. Add `--generate-only` to prepare the files and skip
+tool execution.
 
-- `vectra icarus run soc_tb` writes `edam.json`. Install `vectra[edalize]`,
-  Make, `iverilog` and `vvp`.
-- `vectra xcelium run soc_tb` writes `sources.f` and `run.sh`. It requires
-  `xrun` for execution and `single_unit: true`.
+| Command | Action |
+| --- | --- |
+| `vectra xcelium sim soc_tb` | Compile, elaborate and simulate. |
+| `vectra xcelium elab soc_tb` | Compile and elaborate with `xrun -elaborate`. |
+| `vectra xcelium gui soc_tb` | Start an interactive simulation with `xrun -gui`. |
+| `vectra icarus run soc_tb` | Generate EDAM and run Icarus through Edalize. |
+
+Xcelium requires `single_unit: true` and uses `xrun` directly. Each mode
+prepares its own `sources.f` and `run.sh` in `.vectra/xcelium/<top>/<mode>/`.
+For example, inspect the GUI command before running it.
+
+```sh
+vectra xcelium gui soc_tb --generate-only
+sh .vectra/xcelium/soc_tb/gui/run.sh
+```
+
+Icarus writes `.vectra/icarus/<top>/edam.json`. Install `vectra[edalize]`,
+Make, `iverilog` and `vvp` to run it.
 
 ## Slang
 
 Install `vectra[slang]` and run `vectra slang soc -t synth 2>slang.log`.
 PySlang skips blackbox inputs, writes diagnostics to stderr and exits
-nonzero on errors. Pass extra arguments in `vectra.yaml`.
+nonzero on errors. Pass extra arguments in [`sources.yaml`](sources-yaml.md#rtl-settings).
 
 ```yaml
 slang:

@@ -11,7 +11,7 @@ consumers. Vectra keeps the first occurrence of each file.
    includes, conditional branches or `pkg::type_t` references. Put required
    definitions in an earlier File Set.
 
-In `vectra.yaml`, `sort_packages: false` preserves manual order.
+In `sources.yaml`, `sort_packages: false` preserves manual order.
 `single_unit` controls compilation independently and defaults to `true`.
 
 ## Include search
@@ -19,7 +19,7 @@ In `vectra.yaml`, `sort_packages: false` preserves manual order.
 Declare `incdirs` in [sources.yaml](sources-yaml.md#source-paths).
 Optional `auto_incdirs: true` scans each selected RTL package for directories
 containing `.h`, `.vh` or `.svh`. A dependency can override this setting
-in its own `vectra.yaml`.
+in its own `sources.yaml`.
 
 [Slang](cli.md#slang) searches `tool_cwd` (default `.`) before include
 directories. Set `tool_cwd: null` for lookup relative to the including file.

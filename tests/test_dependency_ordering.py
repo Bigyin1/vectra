@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
-from vectra._internal.config import VectraConfig
+from vectra._internal.config import RtlOptions
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
 from vectra._internal.packages.workspace import Workspace
@@ -18,7 +18,7 @@ from vectra._internal.rtl.inputs import sort_packages, source_list
 from vectra._internal.rtl.slang import run_slang
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import ConfigOption, add_slang_command
+from vectra.tools.cli import LogLevelOption, add_slang_command
 
 _FILES = "filesets: {rtl: {add: ['*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
 _LIB = '    requires = ("ip.library/1.0",)\n'
@@ -45,8 +45,7 @@ def test_root_controls_package_order_for_all_components(
     write_files(
         library,
         {
-            "sources.yaml": _FILES,
-            "vectra.yaml": "sort_packages: true\n",
+            "sources.yaml": "sort_packages: true\n" + _FILES,
             "leaf.sv": _LEAF,
             "width.sv": _WIDTHS,
         },
@@ -56,7 +55,7 @@ def test_root_controls_package_order_for_all_components(
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig(sort_packages=enabled)
+    config = RtlOptions(sort_packages=enabled)
     sorted_files = (library / "width.sv", library / "leaf.sv", root / "top.sv")
     expected = (
         sorted_files if enabled else (library / "leaf.sv", library / "width.sv", root / "top.sv")
@@ -79,8 +78,7 @@ def test_root_packages_ignores_dependency_configuration(
     write_files(
         library,
         {
-            "sources.yaml": _FILES,
-            "vectra.yaml": f"sort_packages: {local_mode}\n",
+            "sources.yaml": f"sort_packages: {local_mode}\n" + _FILES,
             "leaf.sv": "module leaf; import words::*; word_t value; endmodule\n",
             "words.sv": "package words; typedef logic word_t; endpackage\n",
         },
@@ -90,7 +88,7 @@ def test_root_packages_ignores_dependency_configuration(
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig()
+    config = RtlOptions()
     leaf, words, top = library / "leaf.sv", library / "words.sv", root / "top.sv"
     assert source_list(catalog, recipe, "top", config=config).files == (words, leaf, top)
 
@@ -108,7 +106,6 @@ def test_manual_root_preserves_every_transitive_group(
             "sources.yaml": _FILES,
             "leaf.sv": _LEAF,
             "width.sv": _WIDTHS,
-            "vectra.yaml": "log_file: ignored.log\n",
         },
     )
     middle = tmp_path / "middle"
@@ -116,8 +113,7 @@ def test_manual_root_preserves_every_transitive_group(
     write_files(
         middle,
         {
-            "sources.yaml": _FILES,
-            "vectra.yaml": "sort_packages: true\n",
+            "sources.yaml": "sort_packages: true\n" + _FILES,
             "middle.sv": "module middle; import words::*; leaf dut();\n"
             "`ifdef FEATURE\nlogic flag;\n`endif\nendmodule\n",
             "option.sv": "`define FEATURE\n",
@@ -131,7 +127,7 @@ def test_manual_root_preserves_every_transitive_group(
     root = tmp_path / "root"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.middle/1.0",)\n')
     write_files(root, {"sources.yaml": _FILES, "top.sv": "module top; middle u(); endmodule\n"})
-    config = VectraConfig(sort_packages=False)
+    config = RtlOptions(sort_packages=False)
     result = source_list(catalog, locked_recipe(catalog, path), "top", config=config)
     assert result.files == (
         library / "leaf.sv",
@@ -142,7 +138,6 @@ def test_manual_root_preserves_every_transitive_group(
         root / "top.sv",
     )
     assert not result.incdirs
-    assert not Path("ignored.log").exists()
     assert not Path(".vectra/reports").exists()
 
 
@@ -154,10 +149,14 @@ def test_root_controls_published_dependency_ordering(
     library = tmp_path / "library"
     fields = "" if checkout else ('    track_sources = False\n    outputs = {"rtl": "rtl/**/*"}\n')
     path = write_rtl_recipe(library, Ref("ip.library/1.0"), fields)
-    write_files(library, {"vectra.yaml": "sort_packages: true\nauto_incdirs: true\n"})
     write_files(
         library if checkout else library / "rtl",
-        {"sources.yaml": _FILES, "leaf.sv": _LEAF, "width.sv": _WIDTHS, "inc/dep.vh": ""},
+        {
+            "sources.yaml": "sort_packages: true\nauto_incdirs: true\n" + _FILES,
+            "leaf.sv": _LEAF,
+            "width.sv": _WIDTHS,
+            "inc/dep.vh": "",
+        },
     )
     if checkout:
         git_repository(library)
@@ -167,7 +166,7 @@ def test_root_controls_published_dependency_ordering(
     root = tmp_path / "root"
     consumer = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
-    config = VectraConfig(sort_packages=False)
+    config = RtlOptions(sort_packages=False)
     result = source_list(reader, locked_recipe(reader, consumer), "top", config=config)
     assert result.incdirs == (result.files[0].parent / "inc",)
     assert [item.name for item in result.files] == ["leaf.sv", "width.sv", "top.sv"]
@@ -178,7 +177,7 @@ def _cli(catalog: Catalog) -> typer.Typer:
     app = typer.Typer()
 
     @app.callback()
-    def configure(config: ConfigOption = None) -> None:
+    def configure(level: LogLevelOption = None) -> None:
         pass
 
     add_slang_command(app, catalog_factory=lambda _: catalog)
@@ -192,8 +191,7 @@ def test_check_uses_the_generated_dependency_order(
     write_files(
         tmp_path / "library",
         {
-            "sources.yaml": _FILES,
-            "vectra.yaml": "sort_packages: true\n",
+            "sources.yaml": "sort_packages: true\n" + _FILES,
             "leaf.sv": _LEAF,
             "width.sv": _WIDTHS,
         },
@@ -202,15 +200,10 @@ def test_check_uses_the_generated_dependency_order(
     root = tmp_path / "root"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
-    cfg = tmp_path / "vectra.yaml"
-    cfg.write_text(f"sort_packages: {enabled}\n")
-    inputs = source_list(
-        catalog, locked_recipe(catalog, path), "top", config=VectraConfig.load(cfg)
-    )
+    (root / "sources.yaml").write_text(f"sort_packages: {enabled}\n" + _FILES)
+    inputs = source_list(catalog, locked_recipe(catalog, path), "top")
     with patch("vectra._internal.rtl.slang.run_slang", wraps=run_slang) as driver:
-        result = CliRunner().invoke(
-            _cli(catalog), ["--config", str(cfg), "slang", "top", "--recipe", str(path)]
-        )
+        result = CliRunner().invoke(_cli(catalog), ["slang", "top", "--recipe", str(path)])
     driver.assert_called_once_with(inputs, args=())
     assert result.exit_code == int(not run_slang(inputs))
 
@@ -238,11 +231,7 @@ def test_check_prints_local_and_inherited_errors(
         },
     )
     locked_recipe(catalog, path)
-    cfg = tmp_path / "vectra.yaml"
-    cfg.write_text("{}\n")
-    result = CliRunner().invoke(
-        _cli(catalog), ["--config", str(cfg), "slang", "top", "--recipe", str(path)]
-    )
+    result = CliRunner().invoke(_cli(catalog), ["slang", "top", "--recipe", str(path)])
     assert result.exit_code == 1 and not result.stdout
     errors = capfd.readouterr().err
     assert errors.count("unknown module 'absent'") == 3
@@ -262,14 +251,14 @@ def test_progress_does_not_resolve_workspace_twice(
     path = write_rtl_recipe(tmp_path / "root", Ref("ip.top/1.0"), _LIB)
     write_files(path.parent, {"sources.yaml": _FILES, "top.sv": _TOP})
     locked_recipe(catalog, path)
-    cfg = tmp_path / "vectra.yaml"
-    args = ["--config", str(cfg), "slang", "top", "--recipe", str(path)]
+    args = ["slang", "top", "--recipe", str(path)]
     app = _cli(catalog)
     outputs = set()
     for level in ("warning", "status", "debug"):
-        cfg.write_text(f"log_level: {level}\n")
         with trace_operations() as trace:
-            result = CliRunner().invoke(app, args, env={"CONAN_LOG_LEVEL": "quiet"})
+            result = CliRunner().invoke(
+                app, ["--log-level", level, *args], env={"CONAN_LOG_LEVEL": "quiet"}
+            )
         assert result.exit_code == 0, result.stderr
         assert [command[:2] for command in trace.commands] == [("install", str(path))]
         assert trace.recipe_reads == 1

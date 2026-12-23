@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from typing_extensions import Self
 
 from ... import SOURCES_MANIFEST
-from ...config import _read_yaml
+from ...config import RtlOptions, _read_yaml
 from ...errors import InvalidPackage
 from ...log_sections import source_location
 from ..model import RtlTarget
@@ -47,7 +47,14 @@ class SelectedTarget:
         return tuple(self.definition.filesets)
 
 
-class SourcesManifest(BaseModel):
+class SlangOptions(BaseModel):
+    """Additional driver arguments for the explicit Slang check."""
+
+    model_config = ConfigDict(extra="forbid")
+    args: tuple[str, ...] = ()
+
+
+class SourcesManifest(RtlOptions):
     """Common compile inputs and the targets available in a repository."""
 
     model_config = ConfigDict(
@@ -57,6 +64,10 @@ class SourcesManifest(BaseModel):
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
+    # Validate tool-specific options only for the command that consumes them.
+    slang: dict[str, object] = Field(
+        default_factory=dict, json_schema_extra=SlangOptions.model_json_schema()
+    )
     filesets: dict[Name, FileSet] = Field(default_factory=dict)
     targets: dict[TargetName, Target] = Field(default_factory=dict)
 
@@ -69,14 +80,21 @@ class SourcesManifest(BaseModel):
         return self
 
     @classmethod
-    def load(cls, root: Path, *, manifest_path: Path | None = None) -> Self:
+    def load(
+        cls, root: Path, *, manifest_path: Path | None = None, dependency: bool = False
+    ) -> Self:
         path = root / SOURCES_MANIFEST if manifest_path is None else manifest_path
         if manifest_path is None and not path.exists():
             return cls()
         if not path.resolve().is_relative_to(root):
             raise InvalidPackage(f"Source manifest escapes the source tree: {path}")
         try:
-            return cls.model_validate(_read_yaml(path))
+            data = _read_yaml(path)
+            if dependency:
+                # Only header discovery can be overridden by a dependency.
+                for field in ("single_unit", "sort_packages", "tool_cwd", "slang"):
+                    data.pop(field, None)
+            return cls.model_validate(data)
         except (OSError, ValueError) as error:
             raise InvalidPackage(
                 f"Invalid source manifest {source_location(path)}: {error}"

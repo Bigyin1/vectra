@@ -1,6 +1,8 @@
 """End-to-end installation, publication and RTL command examples."""
 
 import json
+import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -171,7 +173,7 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
     data = yaml.safe_load(_cli(catalog, tmp_path, "sources", "-t", "sim", "--format", "yaml"))
     assert not data["tops"]
     assert _cli(catalog, tmp_path, "sources", "-t", "sim") == data["files"][0]
-    args = ("run", "bench", "--generate-only")
+    args = ("sim", "bench", "--generate-only")
     folder = Path(_cli(catalog, tmp_path, "xcelium", *args))
     assert "-top bench" in (folder / "run.sh").read_text()
     assert (folder / "sources.f").read_text().strip() == data["files"][0]
@@ -254,8 +256,8 @@ def test_slang_config_only_affects_explicit_check(
     catalog = Catalog(configured_home(tmp_path / "home"))
     path = write_rtl_recipe(tmp_path, Ref("demo.core.rtl/1.0"))
     locked_recipe(catalog, path)
-    (tmp_path / "vectra.yaml").write_text(f"slang: {{{setting}}}\n")
     (tmp_path / "sources.yaml").write_text(
+        f"slang: {{{setting}}}\n"
         "filesets: {rtl: {add: [a.sv, b.svh, c.svh]}, vendor: {blackbox: true, add: [device.sv]}}\n"
         "targets: {default: {filesets: [rtl, vendor]}}\n"
     )
@@ -359,3 +361,41 @@ def test_directory_must_supply_packaged_files(tmp_path: Path) -> None:
     (rtl / "link").symlink_to(tmp_path)
     with pytest.raises(InvalidPackage, match="symbolic links"):
         collect_outputs(record, tmp_path, outputs)
+
+
+@pytest.mark.conan_remote
+def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    recipe = write_rtl_recipe(tmp_path, Ref("demo.sim/1.0"))
+    locked_recipe(catalog, recipe)
+    (tmp_path / "bench.sv").write_text("module first; endmodule\nmodule second; endmodule\n")
+    manifest = tmp_path / "sources.yaml"
+    manifest.write_text(
+        "filesets: {tb: {add: [bench.sv]}}\n"
+        "targets: {sim: {filesets: [tb], tops: [first, second]}}\n"
+    )
+    executable = tmp_path / "xrun"
+    executable.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > actual-args\n")
+    executable.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    for mode, flags in (("sim", []), ("elab", ["-elaborate"]), ("gui", ["-gui"])):
+        args = ("xcelium", mode)
+        folders = _cli(catalog, tmp_path, *args, "--generate-only").splitlines()
+        assert len(folders) == 2
+        for top, path in zip(("first", "second"), folders, strict=True):
+            folder = tmp_path / ".vectra/xcelium" / top / mode
+            assert Path(path) == folder
+            expected = ["xrun", "-sv", "-top", top, "-f", "sources.f", *flags]
+            command = (folder / "run.sh").read_text().splitlines()[-1]
+            assert shlex.split(command) == ["exec", *expected]
+            assert not (folder / "actual-args").exists()
+        first = Path(_cli(catalog, tmp_path, *args, "first"))
+        assert first == Path(folders[0])
+        assert (first / "actual-args").read_text().splitlines() == [
+            "-sv",
+            "-top",
+            "first",
+            "-f",
+            "sources.f",
+            *flags,
+        ]
+        assert not (Path(folders[1]) / "actual-args").exists()

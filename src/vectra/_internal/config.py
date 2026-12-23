@@ -1,18 +1,15 @@
-"""Configuration supplied by a flow for one Vectra invocation."""
+"""Shared YAML parsing, RTL settings and command verbosity."""
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, DirectoryPath, Field, model_validator
-from typing_extensions import Self
-
-from .errors import InvalidPackage
+from pydantic import BaseModel, ConfigDict, DirectoryPath, Field
 
 
 class LogLevel(str, Enum):
@@ -30,14 +27,6 @@ _LOG_LEVELS = {
     LogLevel.STATUS: logging.INFO,
     LogLevel.DEBUG: logging.DEBUG,
 }
-
-
-class DiagnosticsOptions(BaseModel):
-    """Configure diagnostic display limits."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    file_links: bool | None = None
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
@@ -75,62 +64,14 @@ def _read_yaml(path: Path) -> dict[str, object]:
     return data
 
 
-def _dependency_auto_incdirs(path: Path | None) -> bool | None:
-    """Read only the package-local switch. Other settings belong to its own flow."""
-    if path is None:
-        return None
-    try:
-        data = _read_yaml(path)
-        if "auto_incdirs" not in data:
-            return None
-        return VectraConfig.model_validate({"auto_incdirs": data["auto_incdirs"]}).auto_incdirs
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError) as error:
-        raise InvalidPackage(f"Invalid Vectra configuration {path}: {error}") from error
+class RtlOptions(BaseModel):
+    """RTL defaults for a root manifest and explicit source list overrides."""
 
-
-class VectraConfig(BaseModel):
-    """Vectra settings with flow-specific top-level fields available in model_extra."""
-
-    model_config = ConfigDict(extra="allow", frozen=True)
-
+    model_config = ConfigDict(extra="forbid", strict=True)
     auto_incdirs: bool = False
-    tool_cwd: DirectoryPath | None = Path(".")
-    log_level: LogLevel | None = None
-    log_file: Path | None = None
-    diagnostics: DiagnosticsOptions = Field(default_factory=DiagnosticsOptions)
-    single_unit: bool = Field(default=True, strict=True)
-    sort_packages: bool = Field(default=True, strict=True)
-
-    @model_validator(mode="after")
-    def _validate_flow_fields(self) -> Self:
-        unsupported = {"ordering", "narrow", "timescale", "reports"}.intersection(
-            self.model_extra or {}
-        )
-        if unsupported:
-            raise ValueError(f"Unsupported Vectra settings: {', '.join(sorted(unsupported))}")
-        return self
-
-    @classmethod
-    def load(cls, path: Path) -> Self:
-        """Read a specific configuration file."""
-        try:
-            return cls.model_validate(_read_yaml(path))
-        except (OSError, ValueError) as error:
-            raise InvalidPackage(f"Invalid Vectra configuration {path}: {error}") from error
-
-    @contextmanager
-    def _logging(self) -> Iterator[None]:
-        from .log_sections import diagnostic_settings, log_to_file
-
-        with ExitStack() as stack:
-            if self.log_level is not None:
-                stack.enter_context(_verbosity(self.log_level))
-            if self.log_file is not None:
-                stack.enter_context(log_to_file(self.log_file))
-            stack.enter_context(diagnostic_settings(self.diagnostics))
-            yield
+    tool_cwd: DirectoryPath | None = Field(default=Path("."), strict=False)
+    single_unit: bool = True
+    sort_packages: bool = True
 
 
 @contextmanager
