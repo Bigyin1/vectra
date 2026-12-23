@@ -38,7 +38,7 @@ class Controller(RtlRecipe):
 
 - `RtlRecipe` defaults to `SOFT_IP` and tracks Git sources. Publish from a
   clean checkout with the commit available at the configured origin.
-- `vectra sources --exclude-macros` skips `HARD_MACRO` and `COMPILED_MEMORY`
+- `vectra rtl sources --exclude-macros` skips `HARD_MACRO` and `COMPILED_MEMORY`
   branches after installation. Shared inputs reached elsewhere remain.
 - Set `track_sources = False` to package models and `rtl/sources.yaml`
   alongside physical files. See [memory](../examples/projects/sram-256x32)
@@ -47,7 +47,7 @@ class Controller(RtlRecipe):
 For physical checks, run `vectra install --dev` in the
 [SoC RTL project](../examples/projects/soc/rtl/conanfile.py). The manifest
 lists RTL checkouts, the CPU layout and all artifacts of the SRAMs and
-technology library, including their models. Run `vectra sources` separately
+technology library, including their models. Run `vectra rtl sources` separately
 for the ordered HDL list.
 
 ## Prepared results
@@ -185,7 +185,7 @@ inputs:
         synth_rtl: [/project/.vectra/rtl/demo.soc]
 ```
 
-The list matches `vectra sources --input demo.soc -t synth`. It includes
+The list matches `vectra rtl sources --input demo.soc -t synth`. It includes
 the selected transitive RTL, including nested macros and memories.
 The usual [target fallback](sources-yaml.md#dependency-targets) applies.
 The list uses absolute paths into the current cache, workspace and shared

@@ -54,7 +54,6 @@ def configure(
     ctx.obj = partial(Catalog, conan_home, remote=remote)
 
 
-add_init_rtl_project_command(app)
 add_lock_command(app)
 add_tree_command(app)
 add_slang_command(app)
@@ -85,7 +84,12 @@ def publish(ctx: typer.Context, *, recipe: RecipeOption = Path("conanfile.py")) 
         typer.echo(json.dumps(result.to_dict()))
 
 
-@app.command()
+rtl = typer.Typer(no_args_is_help=True, help="Create RTL projects and export source lists.")
+add_init_rtl_project_command(rtl)
+app.add_typer(rtl, name="rtl")
+
+
+@rtl.command()
 def sources(  # noqa: PLR0913
     ctx: typer.Context,
     top: RtlTop = None,

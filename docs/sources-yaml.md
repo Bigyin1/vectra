@@ -22,7 +22,7 @@ targets:
     tops: [soc_tb]
 ```
 
-- `vectra sources` selects `default`. Use `-t sim` to include the testbench.
+- `vectra rtl sources` selects `default`. Use `-t sim` to include the testbench.
   Add [`--dev`](cli.md#development-dependencies) for verification packages.
 - **List tops explicitly.** Simulation and Slang need a top. A positional
   top overrides `tops` for one run. File list export works without one.
@@ -53,7 +53,7 @@ slang:
 - `slang.args` supplies additional arguments to [`vectra slang`](cli.md#slang).
 
 The selected RTL root controls all settings except local header discovery.
-With `vectra sources --input NAME`, the selected input is the RTL root.
+With `vectra rtl sources --input NAME`, the selected input is the RTL root.
 Packaged models use `rtl/sources.yaml`. Keep logging options on the
 [command line](cli.md).
 

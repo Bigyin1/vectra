@@ -28,10 +28,10 @@ jobs:
           export CONAN_HOME="$PWD/conan-home"
           conan profile detect
           mkdir demo && cd demo
-          vectra init demo.counter
+          vectra rtl init demo.counter
           echo 'module counter; endmodule' > counter.sv
           vectra lock
-          vectra sources | grep -F counter.sv
+          vectra rtl sources | grep -F counter.sv
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -122,7 +122,7 @@ def _check_dft_inputs(client: Catalog, dft: Path) -> None:
     (folder,) = rtl[0]["artifacts"]["synth_rtl"]
     assert Path(folder) == manifest.parent / "rtl/demo.soc"
     listing = (Path(folder) / "sources.f").read_text().strip()
-    assert listing == _cli(client, dft, "sources", "--input", "demo.soc", "-t", "synth")
+    assert listing == _cli(client, dft, "rtl", "sources", "--input", "demo.soc", "-t", "synth")
     assert "+define+SOC_SYN" in listing.splitlines()
     assert "cpu.sv" in listing and "soc_tb.sv" not in listing
     assert not (manifest.parent / "rtl/demo.cpu").exists()
@@ -137,7 +137,7 @@ def _check_dft_inputs(client: Catalog, dft: Path) -> None:
     assert "team" not in rtl[0] and "type" not in rtl[0]
     with trace_operations() as trace:
         result = yaml.safe_load(
-            _cli(client, dft, "sources", "--input", "demo.soc", "--format", "yaml")
+            _cli(client, dft, "rtl", "sources", "--input", "demo.soc", "--format", "yaml")
         )
     assert [cmd[0] for cmd in trace.commands] == ["install"]
     with pytest.raises(InvalidPackage, match=r"direct RTL input named demo\.cpu"):
@@ -187,9 +187,11 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
     (tmp_path / "tb_auto.sv").write_text("module bench; initial $finish; endmodule\n")
     manifest = tmp_path / "sources.yaml"
     manifest.write_text("filesets: {rtl: {add: [tb_auto.sv]}}\ntargets: {sim: {filesets: [rtl]}}\n")
-    data = yaml.safe_load(_cli(catalog, tmp_path, "sources", "-t", "sim", "--format", "yaml"))
+    data = yaml.safe_load(
+        _cli(catalog, tmp_path, "rtl", "sources", "-t", "sim", "--format", "yaml")
+    )
     assert not data["tops"]
-    assert _cli(catalog, tmp_path, "sources", "-t", "sim") == data["files"][0]
+    assert _cli(catalog, tmp_path, "rtl", "sources", "-t", "sim") == data["files"][0]
     args = ("sim", "bench", "--generate-only")
     folder = Path(_cli(catalog, tmp_path, "xcelium", *args))
     assert "-top\nbench\n" in (folder / "xrun.f").read_text()
@@ -282,7 +284,7 @@ def test_slang_config_only_affects_explicit_check(
     (tmp_path / "b.svh").write_text("package b; import c::*; endpackage")
     (tmp_path / "c.svh").write_text("package c; endpackage")
     (tmp_path / "device.sv").write_text("package protected_device; endpackage")
-    lines = _cli(catalog, tmp_path, "sources").splitlines()
+    lines = _cli(catalog, tmp_path, "rtl", "sources").splitlines()
     assert [Path(line).name for line in lines] == ["c.svh", "b.svh", "a.sv", "device.sv"]
     result = CliRunner().invoke(app, ["--conan-home", str(catalog._client.home), "slang", "a"])
     assert result.exit_code == 1 and setting.split(":")[0] in result.stderr
