@@ -9,12 +9,13 @@ import pytest
 from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.sandbox import Sandbox
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.rtl.inputs import source_list
+from vectra._internal.rtl.inputs import testbench_sources as resolve_benches
+from vectra.api import ComponentKind
 from vectra.api.recipes import PackageRecipe, RtlRecipe
-from vectra.api.records import ComponentKind, Ref
-from vectra.api.rtl import source_list
-from vectra.api.rtl import testbench_sources as resolve_benches
 from vectra.testing import LocalServer
 
 
@@ -50,7 +51,7 @@ targets:
     local = source_list(catalog, recipe, target="sim")
     assert local.tops == ("macro_tb",) and local.files == (macro / "tb.sv",)
     assert resolve_benches(catalog, recipe)["macro_tb"].files == (macro / "tb.sv",)
-    published = recipe.publish(catalog)
+    published = catalog.publish(recipe)
     rtl = catalog.info(published.ref)
     assert rtl.ref == published.ref and rtl.source is None
     assert rtl.component_kind is ComponentKind.HARD_MACRO
@@ -125,7 +126,7 @@ targets:
     )
     for project in (macro, soft):
         git_upstream(project, tmp_path / f"{project.name}.git")
-        locked_recipe(catalog, project / "conanfile.py", commit=True).publish(catalog)
+        catalog.publish(locked_recipe(catalog, project / "conanfile.py", commit=True))
 
     consumer = tmp_path / "consumer"
     recipe_path = write_rtl_recipe(

@@ -7,14 +7,14 @@ from pathlib import Path
 import pytest
 
 from tests.rtl_corpus.projects import resolve
-from vectra.api.rtl import sort_packages
-from vectra.api.slang import run_slang
+from vectra._internal.rtl.inputs import sort_packages
+from vectra._internal.rtl.slang import run_slang
 
 
 @pytest.fixture(autouse=True)
 def enable_debug(caplog: pytest.LogCaptureFixture) -> None:
     pytest.importorskip("pyslang")
-    caplog.set_level(logging.DEBUG, logger="vectra.api.slang")
+    caplog.set_level(logging.DEBUG, logger="vectra._internal.rtl.slang")
 
 
 def test_unselected_models_do_not_hide_slang_errors(

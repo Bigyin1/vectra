@@ -1,6 +1,7 @@
 """Embeddable CLI commands use the SDK and native Conan registration."""
 
 import json
+import logging
 from enum import Enum
 from pathlib import Path
 from shlex import join
@@ -16,11 +17,10 @@ from tests.fixture_git import git_commit, write_files
 from tests.fixture_publication import export_recipe, publish
 from tests.helpers import local_record, locked_recipe, release, rtl_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
-from vectra import get_logger
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError
-from vectra.api.records import Record, Ref
-from vectra.api.workspace import Workspace
+from vectra._internal.errors import CatalogError
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Record, Ref
+from vectra._internal.packages.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
     ConfigOption,
@@ -39,10 +39,9 @@ runner = CliRunner()
 
 
 @pytest.mark.parametrize("level", ["quiet", "warning", "status", "debug"])
-def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
+def test_cli_applies_log_settings_to_child_loggers(tmp_path: Path, level: str) -> None:
     app = typer.Typer()
-    flow_logger = get_logger("sample_flow")
-    assert flow_logger is not get_logger("another_flow")
+    flow_logger = logging.getLogger("vectra.sample_flow")
     log = tmp_path / "vectra.log"
 
     @app.callback()
@@ -401,7 +400,7 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
         '    options = {"tracks": [7, 9], "layout": ["compact", "wide"]}\n'
         '    default_options = {"tracks": 7, "layout": "compact"}\n',
     )
-    shared = locked_recipe(catalog, shared_path).publish(catalog)
+    shared = catalog.publish(locked_recipe(catalog, shared_path))
     left, right = (
         publish(catalog, FIXTURE_RECIPE, local_record(release(side)), dependencies=(shared.ref,))
         for side in ("left", "right")
@@ -493,7 +492,7 @@ def test_cli_workspace_lifecycle_preserves_working_copy(
     assert git_origin.is_dir()
     path = checkout / "conanfile.py"
     git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl/1.0"))}, push=True)
-    record = locked_recipe(catalog, path, commit=True).publish(catalog)
+    record = catalog.publish(locked_recipe(catalog, path, commit=True))
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=lambda: catalog), name="workspace")
     project = tmp_path / "project with spaces"
@@ -528,7 +527,7 @@ def _publish_nested_recipes(catalog: Catalog, checkout: Path) -> tuple[Record, R
     route = write_rtl_recipe(checkout / "route", Ref("soc.cpu.be.result/1.0"))
     first, second = locked_recipe(catalog, synth), locked_recipe(catalog, route)
     git_commit(checkout, push=True)
-    return first.publish(catalog), second.publish(catalog)
+    return catalog.publish(first), catalog.publish(second)
 
 
 @pytest.mark.conan_remote

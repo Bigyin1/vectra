@@ -9,9 +9,9 @@ from pytest_benchmark.fixture import BenchmarkFixture
 from tests.helpers import locked_recipe
 from tests.rtl_corpus.projects import resolve
 from tests.sandbox import Sandbox
-from vectra.api.install import install
-from vectra.api.records import Ref
-from vectra.api.rtl import sort_packages
+from vectra._internal.packages.install import install
+from vectra._internal.packages.records import Ref
+from vectra._internal.rtl.inputs import sort_packages
 from vectra.testing import LocalServer
 
 pytestmark = pytest.mark.performance

@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from ...api.errors import InvalidPackage
+from ..errors import InvalidPackage
 
 
 @dataclass(frozen=True)

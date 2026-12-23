@@ -9,10 +9,10 @@ import pytest
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish, registry_refs
 from vectra._internal.conan.types import NativeGraph
+from vectra._internal.errors import CatalogError
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import JSON, Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError
-from vectra.api.records import JSON, Ref
 
 
 def test_publish_snapshots_before_conan_commands(

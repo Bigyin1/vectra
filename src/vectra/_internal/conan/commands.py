@@ -22,7 +22,7 @@ from conan.internal.graph.graph_error import (  # type: ignore[import-untyped]
     GraphMissingError,
 )
 
-from ...api.errors import CatalogError, Conflict, InvalidPackage, NotFound
+from ..errors import CatalogError, Conflict, InvalidPackage, NotFound
 from ..log_sections import error_detail
 from .lockfile import check_lock_editables
 from .output import conan_output

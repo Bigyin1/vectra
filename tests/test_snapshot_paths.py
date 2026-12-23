@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers import locked_recipe
-from vectra.api.catalog import Catalog
+from vectra._internal.packages.catalog import Catalog
 
 pytestmark = pytest.mark.conan_remote
 
@@ -28,11 +28,11 @@ def test_publish_and_lockfile_stay_in_original_project_after_chdir(
         '    artifacts = {"result": "result"}\n'
     )
     recipe = locked_recipe(catalog, Path("conanfile.py"))
-    graph = recipe._resolve(catalog)
+    graph = catalog.resolve(recipe)
     monkeypatch.chdir(second)
     assert str(graph.root.ref) == str(recipe._package_ref)
     assert not tuple(graph.root.conanfile.dependencies.host.values())
     assert recipe.lockfile == first / "conan.lock"
     assert not (second / "conan.lock").exists()
-    published = recipe.publish(catalog)
+    published = catalog.publish(recipe)
     assert published.files["result"].read_text() == "first artifact"

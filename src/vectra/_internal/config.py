@@ -14,8 +14,6 @@ from typing_extensions import Self
 
 from .errors import InvalidPackage
 
-CONFIG_FILENAME = "vectra.yaml"
-
 
 class LogLevel(str, Enum):
     """Verbosity shared by Vectra, flow loggers, and Conan."""
@@ -124,7 +122,7 @@ class VectraConfig(BaseModel):
 
     @contextmanager
     def _logging(self) -> Iterator[None]:
-        from .._internal.log_sections import diagnostic_settings, log_to_file
+        from .log_sections import diagnostic_settings, log_to_file
 
         with ExitStack() as stack:
             if self.log_level is not None:
@@ -137,7 +135,7 @@ class VectraConfig(BaseModel):
 
 @contextmanager
 def _verbosity(level: LogLevel) -> Iterator[None]:
-    from .._internal.conan.output import conan_log_level
+    from .conan.output import conan_log_level
 
     logger = logging.getLogger("vectra")
     previous = logger.level

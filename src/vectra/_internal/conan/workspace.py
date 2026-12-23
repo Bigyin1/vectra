@@ -9,7 +9,7 @@ from conan.api.model import RecipeReference  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
-from ...api.errors import CatalogError, Conflict
+from ..errors import CatalogError, Conflict
 from ..log_sections import error_detail
 from .output import conan_output
 

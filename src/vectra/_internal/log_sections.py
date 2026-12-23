@@ -12,7 +12,7 @@ from subprocess import CalledProcessError, TimeoutExpired
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ..api.config import DiagnosticsOptions
+    from .config import DiagnosticsOptions
 
 _URL_USERINFO = re.compile(r"(?<=://)[^/\s@]+@")
 _ANSI_COLOR = re.compile(r"\x1b\[[0-9;:]*m")

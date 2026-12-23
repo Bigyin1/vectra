@@ -6,9 +6,10 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
+from vectra._internal.packages.records import Record, Ref
+from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
-from vectra.api.records import ComponentKind, Record, Ref
-from vectra.api.workspace import Workspace
+from vectra.api import ComponentKind
 from vectra.testing import LocalServer, local_server
 from vectra.testing.sandbox import TestEnvironment
 

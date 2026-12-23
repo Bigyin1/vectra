@@ -10,11 +10,11 @@ from pathlib import Path
 from tests.fixture_git import git_commit
 from tests.fixture_publication import create_lockfile
 from tests.graph_helpers import Graph
+from vectra._internal.config import VectraConfig
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import JSON, Record, Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
 from vectra.api.recipes import PackageRecipe
-from vectra.api.records import JSON, Record, Ref
 
 MANUAL_ORDER = VectraConfig(sort_packages=False)
 
@@ -80,7 +80,7 @@ def graph_json(result: Graph) -> str:
 
 
 def resolve_published(catalog: Catalog, ref: Ref, *, lockfile: Path | None = None) -> Graph:
-    """Resolve the published root itself through the public API."""
+    """Resolve the published root itself through the catalog."""
     return Graph(catalog, Ref.from_fields(**ref.to_dict()), lockfile=lockfile)
 
 
@@ -99,8 +99,7 @@ def local_record(
 def rtl_recipe(ref: Ref, fields: str = "") -> str:
     """Write small standalone recipe declarations for inline RTL fixtures."""
     return (
-        "from vectra.api.recipes import RtlRecipe\n"
-        "from vectra.api.records import ComponentKind\n"
+        "from vectra.api import ComponentKind, RtlRecipe\n"
         "\n"
         "class Recipe(RtlRecipe):\n"
         f"    name = {ref.package_name!r}\n"

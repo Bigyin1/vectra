@@ -8,13 +8,13 @@ from typing import TYPE_CHECKING
 
 from tests.fixture_publication import save_lockfile
 from vectra._internal.conan.graph import validate_root
+from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.graph import Graph as ResolvedGraph
+from vectra._internal.packages.records import Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Ref
 
 if TYPE_CHECKING:
-    from vectra.api.catalog import Catalog
+    from vectra._internal.packages.catalog import Catalog
 
 
 class Graph(ResolvedGraph):

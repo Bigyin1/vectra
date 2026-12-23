@@ -9,15 +9,16 @@ from typing import Annotated, TextIO, cast
 
 import typer
 
+from .._internal import CONFIG_FILENAME
+from .._internal.config import LogLevel, VectraConfig, _verbosity
+from .._internal.errors import CatalogError, InvalidPackage
 from .._internal.log_sections import (
     cli_message,
     diagnostic_settings,
     log_to_file,
     strip_ansi_colors,
 )
-from ..api.catalog import Catalog
-from ..api.config import CONFIG_FILENAME, LogLevel, VectraConfig, _verbosity
-from ..api.errors import CatalogError, InvalidPackage
+from .._internal.packages.catalog import Catalog
 
 _CONFIG_KEY = "vectra.config"
 _LOG_FILE_KEY = "vectra.cli_log_file"

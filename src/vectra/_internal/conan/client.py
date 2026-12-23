@@ -8,7 +8,7 @@ from typing import cast
 
 from conan.api.model import PkgReference, RecipeReference  # type: ignore[import-untyped]
 
-from ...api.errors import NotFound
+from ..errors import NotFound
 from .commands import ConanCommands
 from .output import conan_output
 from .types import NativeGraph, declared_requirements

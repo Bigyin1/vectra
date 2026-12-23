@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .._internal.conan import workspace
+from ..conan import workspace
+from ..errors import InvalidPackage
 from .catalog import Catalog
-from .errors import InvalidPackage
 from .records import Ref
 
 

@@ -8,11 +8,11 @@ from typing import Annotated, cast
 
 import typer
 
+from .._internal import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
+from .._internal.errors import InvalidPackage
+from .._internal.rtl.inputs import BuildContext
+from .._internal.rtl.inputs import RtlTarget as TargetName
 from .._internal.rtl.sources.manifest import SourcesManifest
-from .._internal.rtl.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
-from ..api.errors import InvalidPackage
-from ..api.rtl import BuildContext
-from ..api.rtl import RtlTarget as TargetName
 
 
 def _option_value(ctx: typer.Context, flag: str) -> object:

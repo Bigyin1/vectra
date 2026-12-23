@@ -4,24 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from typing import ClassVar
 
 from conan import ConanFile  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
 from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
-from ..._internal.conan.graph import validate_root
-from ..._internal.conan.lockfile import validate_release_lockfile
-from ..._internal.conan.types import NativeGraph
+from ..._internal.errors import InvalidPackage
 from ..._internal.log_sections import error_detail
+from ..._internal.packages.records import JSON, ComponentKind, Ref
 from ..._internal.publication.inputs import PackageInput, publication_for, require_publication
-from ..._internal.publication.release import publish
-from ..errors import InvalidPackage
-from ..records import JSON, ComponentKind, Record, Ref
-
-if TYPE_CHECKING:
-    from ..catalog import Catalog
 
 
 class PackageRecipe(ConanFile):  # type: ignore[misc]
@@ -69,44 +62,6 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         """The checked-in Conan lockfile alongside the recipe."""
         return Path(self.recipe_folder) / "conan.lock"
 
-    def publish(
-        self,
-        catalog: Catalog,
-        *,
-        files: Mapping[str, Path] | None = None,
-        payload: JSON = None,
-        external_names: frozenset[str] = frozenset(),
-    ) -> Record:
-        """Publish the declared files or the supplied outputs with their resolved inputs.
-
-        Names in ``external_names`` point to files on shared storage.
-        Packaged RTL retains its declared source manifest with supplied outputs.
-        """
-        record = self._publication_input(payload)
-        if self.output_schema:
-            if files is not None or external_names:
-                raise InvalidPackage("Choose output_schema or explicit publication files")
-            self._collect_outputs(record)
-        else:
-            self._set_publication_files(record, files, external_names)
-        validate_release_lockfile(self.lockfile)
-        path = Path(self.recipe_folder) / "conanfile.py"
-        graph = self._resolve(catalog)
-        for node in graph.nodes:
-            if node.recipe == "Editable":
-                raise InvalidPackage(f"Publication cannot use editable input {node.ref}")
-        requirements = tuple(
-            Ref(dep.ref.repr_notime())
-            for dep in graph.root.conanfile.dependencies.direct_host.values()
-        )
-        return publish(
-            catalog,
-            path,
-            record,
-            dependencies=requirements,
-            lockfile=self.lockfile,
-        )
-
     def _collect_outputs(self, record: PackageInput) -> None:
         from ..._internal.publication.outputs import collect_outputs
 
@@ -122,12 +77,6 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         if files is not None:
             record.files = dict(files)
         record.external_names = external_names
-
-    def _resolve(self, catalog: Catalog, *, install: bool = False) -> NativeGraph:
-        resolve = catalog._client.install if install else catalog._client.graph
-        graph = resolve(Path(self.recipe_folder) / "conanfile.py", lockfile=self.lockfile)
-        validate_root(graph, self._package_ref)
-        return graph
 
     def _package_payload(self, payload: JSON = None) -> JSON:
         return self.payload if payload is None else payload

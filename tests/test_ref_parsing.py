@@ -1,4 +1,4 @@
-"""One canonical text format for public references and native transport adaptation."""
+"""One canonical text format for package references and native transport adaptation."""
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 import pytest
 
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.records import Ref
 from vectra._internal.packages.references import from_conan_reference
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Ref
 
 
 @pytest.mark.parametrize(

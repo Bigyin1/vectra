@@ -1,6 +1,6 @@
 # Recipes and project files
 
-Inherit from one of the two classes exported by `vectra.api.recipes`.
+Inherit from `PackageRecipe` or `RtlRecipe` in `vectra.api`.
 Each concrete recipe is a Conan recipe in its own directory. Several such
 directories can share a Git repository.
 
@@ -22,12 +22,13 @@ installing dependency binaries or opening their artifact manifests.
 ## RTL checkout
 
 ```python
-from vectra.api.recipes import RtlRecipe
+from vectra.api import ComponentKind, RtlRecipe
 
 
 class Controller(RtlRecipe):
     name = "demo.controller.rtl"
     version = "1.1"
+    component_kind = ComponentKind.HARD_MACRO
     requires = ("demo.stdlib/1.0", "demo.cpu/1.0")
 ```
 
@@ -39,7 +40,12 @@ manifest relative to the recipe directory within that checkout.
 
 Use `component_kind = ComponentKind.HARD_MACRO` to allow physical tools
 to leave a macro out of the RTL list with `--exclude-macros`. The default is
-`ComponentKind.SOFT_IP`. Import `ComponentKind` from `vectra.api.records`.
+`ComponentKind.SOFT_IP`.
+
+Override `source_variables_hook(self, root)` to return a mapping of variable
+names to strings for this recipe's `sources.yaml`. The hook receives the
+manifest directory as a `pathlib.Path`. Its values override environment
+variables for this recipe only.
 
 [Memory](../examples/projects/sram-256x32) and [technology](../examples/projects/techlib)
 recipes use `track_sources = False` and package their models, `rtl/sources.yaml`
@@ -49,7 +55,7 @@ to its directory. The package can provide both RTL inputs and physical artifacts
 ## Prepared results
 
 ```python
-from vectra.api.recipes import PackageRecipe
+from vectra.api import PackageRecipe
 
 
 class Layout(PackageRecipe):
@@ -82,8 +88,10 @@ and other packages under `packages`. Entries can also carry `source` for a
 checkout or editable directory. Treat the absolute paths as local to this
 installation. Refresh the manifest after changing the workspace or cache.
 
-Your script reads those inputs and prepares the output files. A project
-declares artifact names and paths in `output.yaml`.
+Your script reads those inputs and prepares the output files. For fixed
+paths, declare `artifacts = {"netlist": "build/top.v"}` in the recipe.
+Use `payload` for optional JSON metadata. For patterns or optional files,
+set `output_schema` to the name of a YAML file such as `output.yaml`.
 
 ```yaml
 artifacts:

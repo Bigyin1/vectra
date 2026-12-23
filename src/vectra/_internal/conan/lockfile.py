@@ -9,7 +9,7 @@ from conan.api.model import RecipeReference  # type: ignore[import-untyped]
 from conan.api.subapi.lockfile import LockfileAPI  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
 
-from ...api.errors import InvalidPackage
+from ..errors import InvalidPackage
 from ..log_sections import error_detail
 from .output import conan_output
 from .types import NativeAPI

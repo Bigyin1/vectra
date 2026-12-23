@@ -10,12 +10,12 @@ from vectra._internal.conan import registry
 from vectra._internal.conan.graph import host_nodes, validate_graph
 from vectra._internal.conan.output import conan_output
 from vectra._internal.conan.types import NativeGraph
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.recipe import StoredRecipe
+from vectra._internal.packages.records import Record, Ref
 from vectra._internal.publication.inputs import PackageInput, Publication, _prepare, publishing
 from vectra._internal.publication.release import publish as publish_recipe
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Record, Ref
 
 
 def _validate_inputs(graph: NativeGraph) -> None:

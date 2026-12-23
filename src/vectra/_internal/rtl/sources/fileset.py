@@ -11,7 +11,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from typing_extensions import Self
 
-from ....api.errors import InvalidPackage
+from ...errors import InvalidPackage
 from ..model import BuildContext
 from .paths import SourcePaths, filtered_paths, source_candidates
 

@@ -148,9 +148,8 @@ targets:
 
 The [Slang check](cli.md#slang) skips the files, libraries and include
 directories contributed by blackbox File Sets. Keep shared headers in a
-regular File Set. The optional `modules` list supplies names or patterns
-to Python consumers through `SourceList.blackboxes`. Slang still reports
-unresolved references to these modules.
+regular File Set. The optional `modules` list documents module names or
+patterns. Slang still reports unresolved references to these modules.
 
 Use the same `blackbox` flag for encrypted models. Keep those files out of
 textual includes. A preprocessor can still read a file included directly
@@ -243,13 +242,6 @@ Set that uses the option. Context selection leaves Conan package IDs unchanged.
 
 Keep the Conan profile or the recipe defaults that select component options
 with the flow configuration. The Conan lockfile pins recipe revisions.
-
-```python
-from vectra.api.rtl import BuildContext, source_list
-
-context = BuildContext(eda_vendor="cadence", simulation_mode="gate")
-sources = source_list(catalog, recipe, target="verif", context=context)
-```
 
 The Icarus and Xcelium commands supply `eda_vendor` values `icarus` and
 `cadence` respectively. See [compilation order](single-unit.md) for File Set

@@ -9,8 +9,8 @@ import pytest
 from conan.errors import ConanException  # type: ignore[import-untyped]
 from conan.internal.errors import NotFoundException  # type: ignore[import-untyped]
 
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, InvalidPackage, NotFound
+from vectra._internal.errors import CatalogError, InvalidPackage, NotFound
+from vectra._internal.packages.catalog import Catalog
 from vectra.testing.configuration import configured_home
 
 

@@ -12,10 +12,10 @@ from requests.exceptions import ConnectionError as HttpConnectionError
 from typer.testing import CliRunner
 
 from tests.helpers import write_rtl_recipe
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Ref
-from vectra.api.workspace import Workspace
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.packages.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import add_lock_command, add_slang_command
 
@@ -123,4 +123,4 @@ def test_publication_rejects_old_lock_entries_without_revisions(tmp_path: Path, 
 
     message = r"dependencies without recipe revisions: demo\.dep/1\.0"
     with pytest.raises(InvalidPackage, match=message):
-        recipe.publish(catalog)
+        catalog.publish(recipe)

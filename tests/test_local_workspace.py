@@ -9,11 +9,11 @@ import pytest
 
 from tests.graph_helpers import Graph
 from tests.helpers import write_rtl_recipe
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Ref
-from vectra.api.workspace import Workspace
 
 pytestmark = pytest.mark.conan_remote
 

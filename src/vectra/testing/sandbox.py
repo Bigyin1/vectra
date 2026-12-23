@@ -6,7 +6,7 @@ from functools import cached_property
 from itertools import count
 from pathlib import Path
 
-from ..api.catalog import Catalog
+from .._internal.packages.catalog import Catalog
 from .server import LocalServer, local_server
 
 

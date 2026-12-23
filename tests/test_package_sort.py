@@ -7,9 +7,9 @@ import pytest
 
 from tests.fixture_git import write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
-from vectra.api.catalog import Catalog
-from vectra.api.records import Ref
-from vectra.api.rtl import SourceList, sort_packages, source_list
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.rtl.inputs import SourceList, sort_packages, source_list
 from vectra.testing.configuration import configured_home
 
 

@@ -7,9 +7,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from vectra.api.errors import InvalidPackage
-
-from .rtl import SourceList
+from ..errors import InvalidPackage
+from .model import SourceList
 
 Edam = dict[str, Any]
 Adapter = Callable[[SourceList, Edam], None]

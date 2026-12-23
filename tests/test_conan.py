@@ -14,9 +14,9 @@ from tests.fixture_publication import create_lockfile, export_recipe, publish, r
 from tests.graph_helpers import Graph
 from tests.helpers import local_record, resolve_published
 from tests.native_recipes import LocalRecipe
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
-from vectra.api.records import Record, Ref
+from vectra._internal.errors import CatalogError, Conflict, InvalidPackage, NotFound
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Record, Ref
 from vectra.testing.configuration import configured_home
 
 pytestmark = pytest.mark.conan

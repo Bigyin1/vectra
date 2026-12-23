@@ -2,8 +2,8 @@
 
 from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 
+from vectra._internal.packages.records import Ref
 from vectra.api.recipes import PackageRecipe
-from vectra.api.records import Ref
 
 
 class FixtureRecipe(PackageRecipe):

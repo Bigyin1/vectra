@@ -12,13 +12,14 @@ from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
+from vectra._internal.errors import Conflict, InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import Conflict, InvalidPackage
+from vectra._internal.rtl.inputs import source_list
+from vectra.api import ComponentKind
 from vectra.api.recipes import PackageRecipe
-from vectra.api.records import ComponentKind, Ref
-from vectra.api.rtl import source_list
-from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
 _TECH = Ref("demo.techlib.tech.library/1.0")
@@ -46,8 +47,8 @@ targets: {{default: {{filesets: [rtl]}}}}
 
     recipe = locked_recipe(catalog, path)
     external = {"rtl/stdcells.sv": shared / "stdcells.sv", "stdcells.gds": shared / "stdcells.gds"}
-    return recipe.publish(
-        catalog, files={**recipe._declared_files(), **external}, external_names=frozenset(external)
+    return catalog.publish(
+        recipe, files={**recipe._declared_files(), **external}, external_names=frozenset(external)
     ).ref
 
 
@@ -178,8 +179,8 @@ def test_technology_library_models_can_come_from_git(
     gds = write_files(tmp_path / "nfs", {"layout.gds": "layout"})["layout.gds"]
     locked_recipe(catalog, path)
     git_upstream(git_repository(checkout), tmp_path / "origin.git")
-    published = catalog.read_recipe(path).publish(
-        catalog,
+    published = catalog.publish(
+        catalog.read_recipe(path),
         files={"timing.lib": directory / "timing.lib", "layout.gds": gds},
         external_names=frozenset({"layout.gds"}),
     )
@@ -239,7 +240,7 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     newer = publish(catalog, FIXTURE_RECIPE, library).ref
     assert original != newer
 
-    primary = recipe.publish(catalog)
+    primary = catalog.publish(recipe)
 
     assert tuple(record.ref for record in Graph(catalog, primary.ref).dependencies()) == (original,)
     with pytest.raises(Conflict):
@@ -285,15 +286,15 @@ targets:
     with pytest.raises(
         InvalidPackage, match=r"Publication must use the declared rtl/sources\.yaml"
     ):
-        recipe.publish(
-            catalog,
+        catalog.publish(
+            recipe,
             files={**files, "rtl/sources.yaml": other_manifest},
             external_names=frozenset(files),
         )
     with pytest.raises(InvalidPackage, match=r"rtl/sources\.yaml must be included"):
-        recipe.publish(catalog, files=files, external_names=frozenset({*files, "rtl/sources.yaml"}))
+        catalog.publish(recipe, files=files, external_names=frozenset({*files, "rtl/sources.yaml"}))
 
-    published = recipe.publish(catalog, files=files, external_names=frozenset(files))
+    published = catalog.publish(recipe, files=files, external_names=frozenset(files))
     assert files == {"rtl/memory.sv": model}
     assert set(published.file_names) == {"rtl/memory.sv", "rtl/sources.yaml"}
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
@@ -336,7 +337,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
             )
         },
     )
-    published = locked_recipe(catalog, path).publish(catalog)
+    published = catalog.publish(locked_recipe(catalog, path))
     assert published.file_names == ("rtl/sources.yaml",)
     assert not published.has_source
 

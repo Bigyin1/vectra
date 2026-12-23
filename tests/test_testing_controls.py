@@ -9,9 +9,9 @@ from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
+from vectra._internal.errors import CatalogError
+from vectra._internal.packages.records import Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.errors import CatalogError
-from vectra.api.records import Ref
 from vectra.testing import LocalServer, environment, local_server
 
 pytestmark = pytest.mark.conan_remote

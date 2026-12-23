@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from ...api.errors import InvalidPackage
+from ..errors import InvalidPackage
 
 NAME_PART = re.compile(r"[a-z0-9_-]+")
 VERSION = re.compile(r"[a-z0-9_][a-z0-9_+.-]{1,100}")

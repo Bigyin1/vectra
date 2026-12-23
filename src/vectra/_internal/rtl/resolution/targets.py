@@ -7,9 +7,9 @@ from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 
-from ....api.errors import InvalidPackage
-from ....api.records import Record, Ref
+from ...errors import InvalidPackage
 from ...packages.graph import Graph
+from ...packages.records import Record, Ref
 from ..metadata import has_rtl_inputs, is_macro
 from ..model import RtlTarget, TargetOverride
 from ..sources.manifest import SelectedTarget

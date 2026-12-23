@@ -10,8 +10,8 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
 from tests.graph_helpers import Graph
 from tests.helpers import local_record
-from vectra.api.catalog import Catalog
-from vectra.api.records import Record, Ref
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Record, Ref
 
 
 @pytest.mark.parametrize("locked", [False, True])

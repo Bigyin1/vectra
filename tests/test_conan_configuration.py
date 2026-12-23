@@ -14,11 +14,11 @@ from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.helpers import local_record, write_rtl_recipe
 from vectra._internal.conan.lockfile import create_lockfile
+from vectra._internal.errors import CatalogError
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Record, Ref
+from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError
-from vectra.api.records import Record, Ref
-from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 
 

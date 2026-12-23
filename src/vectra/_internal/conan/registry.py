@@ -11,7 +11,7 @@ from conan.internal.errors import (  # type: ignore[import-untyped]
     NotFoundException,
 )
 
-from ...api.errors import CatalogError
+from ..errors import CatalogError
 from ..log_sections import error_detail
 from .output import conan_output
 

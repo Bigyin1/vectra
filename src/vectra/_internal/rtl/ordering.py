@@ -8,8 +8,7 @@ from dataclasses import replace
 from itertools import groupby
 from pathlib import Path
 
-from vectra.api.errors import InvalidPackage
-
+from ..errors import InvalidPackage
 from .model import SourceList
 
 log = logging.getLogger("vectra.rtl.ordering")

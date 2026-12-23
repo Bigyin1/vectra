@@ -16,13 +16,13 @@ import yaml  # type: ignore[import-untyped]
 
 from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
-from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
-from vectra.api.errors import InvalidPackage
+from vectra._internal.config import VectraConfig
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.rtl.inputs import SourceList, sort_packages, source_list
+from vectra._internal.rtl.slang import run_slang
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import Ref
-from vectra.api.rtl import SourceList, sort_packages, source_list
-from vectra.api.slang import run_slang
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -64,7 +64,7 @@ def _publish(catalog: Catalog, recipe: Path, upstream: Path) -> None:
     copy2(_FIXTURES / f"{upstream.name}.yaml", project / "sources.yaml")
     git_repository(project)
     git_upstream(project, project.with_suffix(".git"))
-    locked_recipe(catalog, recipe, commit=True).publish(catalog)
+    catalog.publish(locked_recipe(catalog, recipe, commit=True))
 
 
 def _publish_corpus(catalog: Catalog, corpus: Path, directory: Path) -> None:
@@ -237,7 +237,7 @@ def _publish_benchmark_dependencies(
         (directory / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
         git_repository(directory)
         git_upstream(directory, project.parent / f"{project.name}-{name}.git")
-        locked_recipe(catalog, recipe, commit=True).publish(catalog)
+        catalog.publish(locked_recipe(catalog, recipe, commit=True))
 
 
 def _write_benchmark_manifest(project: Path, inputs: BenchmarkInputs, top: str) -> None:
@@ -328,7 +328,7 @@ def test_cheshire_rtl_corpus(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     reader, recipe = _prepare_cheshire(rtl_corpus, conan_server, tmp_path)
-    graph = recipe._resolve(reader)
+    graph = reader.resolve(recipe)
     assert len(tuple(graph.root.conanfile.dependencies.host.values())) == 24
 
     # Slang rejects a forward reference in dmi_jtag. The target tool accepts it.

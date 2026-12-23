@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from ...api.records import ComponentKind, Record
-from .sources.paths import PACKAGED_SOURCES_MANIFEST
+from .. import PACKAGED_SOURCES_MANIFEST
+from ..packages.records import ComponentKind, Record
 
 
 def has_rtl_inputs(record: Record) -> bool:

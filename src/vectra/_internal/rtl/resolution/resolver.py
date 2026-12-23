@@ -11,19 +11,19 @@ from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
 
-from ....api.errors import InvalidPackage
-from ....api.records import Ref
+from ...errors import InvalidPackage
 from ...log_sections import section
 from ...packages.graph import Graph
+from ...packages.records import Ref
 from ..metadata import has_rtl_inputs
 from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock
 from .component import ComponentSources, declared_sources, working_sources
 from .targets import select_components
 
 if TYPE_CHECKING:
-    from ....api.catalog import Catalog
-    from ....api.config import VectraConfig
-    from ....api.recipes import PackageRecipe
+    from ....api import PackageRecipe
+    from ...config import VectraConfig
+    from ...packages.catalog import Catalog
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         )
         graph = Graph(catalog, native)
     else:
-        graph = Graph(catalog, project._resolve(catalog, install=True), local=project._package_ref)
+        graph = Graph(catalog, catalog.resolve(project, install=True), local=project._package_ref)
     ref, root = _source_root(graph, project, input_name, target)
     if top is not None:
         root = replace(root, fixed_top=top)

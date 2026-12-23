@@ -1,4 +1,4 @@
-from vectra.api.recipes import PackageRecipe
+from vectra.api import PackageRecipe
 
 
 class Recipe(PackageRecipe):

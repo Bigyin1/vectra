@@ -5,8 +5,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ...api.config import _read_yaml
-from ...api.errors import InvalidPackage
+from ..config import _read_yaml
+from ..errors import InvalidPackage
 from .inputs import PackageInput
 
 

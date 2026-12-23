@@ -11,15 +11,15 @@ import pytest
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.sandbox import Sandbox
+from vectra._internal.config import VectraConfig
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.packages.workspace import Workspace
+from vectra._internal.rtl import inputs as rtl
+from vectra._internal.rtl.slang import run_slang
 from vectra._internal.rtl.sources.manifest import SourcesManifest
-from vectra.api import rtl
-from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
-from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import Ref
-from vectra.api.slang import run_slang
-from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -1640,13 +1640,13 @@ targets: {verif: {filesets: [models]}}
     context = rtl.BuildContext(eda_vendor="custom")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["7t.sv", "custom.sv"]
-    first = recipe.publish(publisher)
+    first = publisher.publish(recipe)
     first = publisher.get_with_sources(first.ref)
 
     profile.write_text(initial_profile + "\n[options]\nip.cells/*:tracks=9\n")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["9t.sv", "custom.sv"]
-    assert recipe.publish(publisher).ref == first.ref
+    assert publisher.publish(recipe).ref == first.ref
     second = publisher.get_with_sources(first.ref)
     assert first.binary_ref is not None
     assert second.binary_ref is not None and second.binary_ref != first.binary_ref

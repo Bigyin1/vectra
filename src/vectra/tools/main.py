@@ -8,13 +8,13 @@ from typing import Annotated
 
 import typer
 
+from .._internal.errors import InvalidPackage
+from .._internal.packages.catalog import Catalog
+from .._internal.packages.install import install
 from .._internal.rtl.formats import as_yaml, file_list
+from .._internal.rtl.inputs import BuildContext, source_list
 from .._internal.rtl.simulation import run_icarus, run_xcelium
-from ..api.catalog import Catalog
-from ..api.errors import InvalidPackage
-from ..api.install import install
-from ..api.recipes import RtlRecipe
-from ..api.rtl import BuildContext, source_list
+from ..api import RtlRecipe
 from ._completion import RtlTarget, RtlTop
 from ._options import (
     ConfigOption,
@@ -75,7 +75,7 @@ def publish(ctx: typer.Context, *, recipe: RecipeOption = Path("conanfile.py")) 
     """Publish existing results without running tools."""
     with command_errors():
         catalog = catalog_for_context(ctx)
-        result = catalog.read_recipe(recipe).publish(catalog)
+        result = catalog.publish(catalog.read_recipe(recipe))
         typer.echo(json.dumps(result.to_dict()))
 
 

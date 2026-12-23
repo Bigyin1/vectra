@@ -9,10 +9,10 @@ from pydantic import BaseModel, ConfigDict
 from rich.console import Console
 
 from .._internal.conan.lockfile import create_lockfile
-from ..api.catalog import Catalog
-from ..api.errors import InvalidPackage
-from ..api.recipes import RtlRecipe
-from ..api.rtl import BuildContext, source_list
+from .._internal.errors import InvalidPackage
+from .._internal.packages.catalog import Catalog
+from .._internal.rtl.inputs import BuildContext, source_list
+from ..api import RtlRecipe
 from ._completion import RtlTarget, RtlTop, _empty_build_context
 from ._init import RtlInitContext, initialize_project
 from ._options import (
@@ -116,7 +116,7 @@ def add_slang_command(
     ) -> None:
         """Run slang on the selected RTL without blackbox models."""
         with command_errors():
-            from ..api.slang import run_slang
+            from .._internal.rtl.slang import run_slang
 
             config = vectra_config(ctx)
             options = _SlangOptions.model_validate((config.model_extra or {}).get("slang", {}))
@@ -145,7 +145,7 @@ def add_tree_command(
         """Show the dependency tree. (*) marks a subtree shown above."""
         with command_errors():
             catalog = catalog_factory(ctx)
-            graph = catalog.read_recipe(path)._resolve(catalog)
+            graph = catalog.resolve(catalog.read_recipe(path))
             Console().print(dependency_tree(graph), soft_wrap=True)
 
 

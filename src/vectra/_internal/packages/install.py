@@ -4,12 +4,12 @@ from pathlib import Path
 
 import yaml  # type: ignore[import-untyped]
 
-from .._internal.conan.graph import host_nodes
-from .._internal.packages.graph import Dependency
-from .._internal.rtl.metadata import has_rtl_inputs
+from ...api import PackageRecipe, RtlRecipe
+from ..conan.graph import host_nodes
+from ..errors import InvalidPackage
+from ..rtl.metadata import has_rtl_inputs
 from .catalog import Catalog
-from .errors import InvalidPackage
-from .recipes import PackageRecipe, RtlRecipe
+from .graph import Dependency
 
 
 def _entry(dep: Dependency) -> dict[str, object]:
@@ -35,7 +35,7 @@ def install(
     catalog: Catalog, project: PackageRecipe, *, output_dir: Path | None = None
 ) -> Path | None:
     """Warm the RTL cache, or write a manifest of direct inputs for a general recipe."""
-    graph = project._resolve(catalog, install=True)
+    graph = catalog.resolve(project, install=True)
     if isinstance(project, RtlRecipe):
         return None
 

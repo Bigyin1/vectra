@@ -11,17 +11,17 @@ from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
 
-from .._internal.rtl.model import BuildContext, RtlTarget, SourceList
-from .._internal.rtl.ordering import sort_packages
-from .errors import InvalidPackage
-from .records import Ref
+from ..errors import InvalidPackage
+from ..packages.records import Ref
+from .model import BuildContext, RtlTarget, SourceList
+from .ordering import sort_packages
 
 _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
-    from .catalog import Catalog
-    from .config import VectraConfig
-    from .recipes import PackageRecipe, RtlRecipe
+    from ...api import PackageRecipe, RtlRecipe
+    from ..config import VectraConfig
+    from ..packages.catalog import Catalog
 
 
 def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
@@ -51,8 +51,8 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     Set ``sort_packages`` to ``false`` in the root config to keep the declared order.
     Pass ``config`` to apply the flow's logging and RTL options.
     """
-    from .._internal.rtl.ordering import prepare_inputs
-    from .._internal.rtl.resolution.resolver import resolve_sources
+    from .ordering import prepare_inputs
+    from .resolution.resolver import resolve_sources
 
     with _source_options(config) as settings:
         sources = resolve_sources(
@@ -93,7 +93,7 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
 
 @contextmanager
 def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
-    from .config import VectraConfig
+    from ..config import VectraConfig
 
     settings = config or VectraConfig()
     with settings._logging():

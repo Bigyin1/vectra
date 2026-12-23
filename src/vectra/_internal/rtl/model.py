@@ -11,8 +11,8 @@ from pathlib import Path
 from frozendict import frozendict
 from typing_extensions import Self
 
-from ...api.errors import InvalidPackage
-from ...api.records import Ref
+from ..errors import InvalidPackage
+from ..packages.records import Ref
 
 
 class RtlTarget(str, Enum):

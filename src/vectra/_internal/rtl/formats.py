@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml  # type: ignore[import-untyped]
 
-from ...api.errors import InvalidPackage
+from ..errors import InvalidPackage
 from .model import SourceList
 
 

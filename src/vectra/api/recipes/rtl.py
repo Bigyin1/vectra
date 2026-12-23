@@ -5,11 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..._internal import CONFIG_FILENAME, PACKAGED_SOURCES_MANIFEST
+from ..._internal.errors import InvalidPackage
+from ..._internal.packages.records import ComponentKind
 from ..._internal.publication.inputs import PackageInput
-from ..._internal.rtl.sources.paths import PACKAGED_SOURCES_MANIFEST
-from ..config import CONFIG_FILENAME
-from ..errors import InvalidPackage
-from ..records import ComponentKind
 from .package import PackageRecipe
 
 

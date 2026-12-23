@@ -8,9 +8,8 @@ from string import Template
 
 import typer
 
-from .._internal.rtl.sources.paths import SOURCES_MANIFEST
-from ..api.config import CONFIG_FILENAME
-from ..api.records import Ref
+from .._internal import CONFIG_FILENAME, SOURCES_MANIFEST
+from .._internal.packages.records import Ref
 
 _TEMPLATES = Path(__file__).with_name("rtl_project")
 _IGNORED = (

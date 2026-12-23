@@ -10,12 +10,12 @@ from typer.testing import CliRunner
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
-from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
-from vectra.api.records import Ref
-from vectra.api.rtl import sort_packages, source_list
-from vectra.api.slang import run_slang
-from vectra.api.workspace import Workspace
+from vectra._internal.config import VectraConfig
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.packages.workspace import Workspace
+from vectra._internal.rtl.inputs import sort_packages, source_list
+from vectra._internal.rtl.slang import run_slang
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import ConfigOption, add_slang_command
@@ -170,7 +170,7 @@ def test_root_controls_published_dependency_ordering(
     if checkout:
         git_repository(library)
         git_upstream(library, tmp_path / "library.git")
-    locked_recipe(catalog, path, commit=checkout).publish(catalog)
+    catalog.publish(locked_recipe(catalog, path, commit=checkout))
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     root = tmp_path / "root"
     consumer = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
@@ -215,7 +215,7 @@ def test_check_uses_the_generated_dependency_order(
     inputs = source_list(
         catalog, locked_recipe(catalog, path), "top", config=VectraConfig.load(cfg)
     )
-    with patch("vectra.api.slang.run_slang", wraps=run_slang) as driver:
+    with patch("vectra._internal.rtl.slang.run_slang", wraps=run_slang) as driver:
         result = CliRunner().invoke(
             _cli(catalog), ["--config", str(cfg), "slang", "top", "--recipe", str(path)]
         )

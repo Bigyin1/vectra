@@ -11,10 +11,10 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
 from tests.graph_helpers import Graph
 from tests.helpers import local_record
+from vectra._internal.errors import CatalogError, InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Record, Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, InvalidPackage
-from vectra.api.records import Record, Ref
 
 
 def test_project_lock_pins_publication_and_installation(

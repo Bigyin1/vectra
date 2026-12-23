@@ -10,9 +10,9 @@ import pytest
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
 from tests.helpers import content, local_record, release, run
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import JSON, Record, Ref
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import JSON, Record, Ref
 
 
 def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog: Catalog) -> None:

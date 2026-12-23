@@ -1,5 +1,4 @@
-from vectra.api.recipes import RtlRecipe
-from vectra.api.records import ComponentKind
+from vectra.api import ComponentKind, RtlRecipe
 
 
 class Recipe(RtlRecipe):

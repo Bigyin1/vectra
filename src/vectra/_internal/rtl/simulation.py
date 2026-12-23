@@ -7,8 +7,8 @@ import subprocess
 from copy import deepcopy
 from pathlib import Path
 
-from ...api.edam import icarus, to_edam
-from ...api.errors import InvalidPackage
+from ..errors import InvalidPackage
+from .edam import icarus, to_edam
 from .formats import file_list
 from .model import SourceList
 

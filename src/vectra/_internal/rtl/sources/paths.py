@@ -14,11 +14,9 @@ from pathlib import Path
 
 from pathspec import PathSpec, Pattern
 
-from ....api.errors import InvalidPackage
+from ... import SOURCES_MANIFEST
+from ...errors import InvalidPackage
 from .gitignore import ignored_paths
-
-SOURCES_MANIFEST = "sources.yaml"
-PACKAGED_SOURCES_MANIFEST = f"rtl/{SOURCES_MANIFEST}"
 
 HDL_SUFFIXES = {".sv", ".v"}
 HEADER_SUFFIXES = {".svh", ".vh"}

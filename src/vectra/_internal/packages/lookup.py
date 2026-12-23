@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ...api.errors import Conflict, InvalidPackage, NotFound
-from ...api.records import Record, Ref
 from ..conan import registry, workspace
 from ..conan.graph import host_nodes, validate_graph
+from ..errors import Conflict, InvalidPackage, NotFound
 from .graph import Dependency
 from .recipe import StoredRecipe
+from .records import Record, Ref
 
 if TYPE_CHECKING:
-    from ...api.catalog import Catalog
+    from .catalog import Catalog
 
 
 class StoredPackage:

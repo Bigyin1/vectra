@@ -11,10 +11,10 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import export_recipe, publish
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
+from vectra._internal.errors import CatalogError
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Record, Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError
-from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer
 
 

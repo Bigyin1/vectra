@@ -6,7 +6,7 @@ from os import fsdecode
 from pathlib import Path
 from subprocess import CalledProcessError, run
 
-from ....api.errors import InvalidPackage
+from ...errors import InvalidPackage
 from ...log_sections import error_detail
 
 

@@ -9,12 +9,12 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from typing_extensions import Self
 
-from ....api.config import _read_yaml
-from ....api.errors import InvalidPackage
+from ... import SOURCES_MANIFEST
+from ...config import _read_yaml
+from ...errors import InvalidPackage
 from ...log_sections import source_location
 from ..model import RtlTarget
 from .fileset import FileSet, Name, TopName
-from .paths import SOURCES_MANIFEST
 
 TargetName = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$")]
 _DEPENDENCY_MODES = {

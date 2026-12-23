@@ -58,27 +58,11 @@ By default Slang reports missing modules, including those from omitted
 File Sets. The optional `--ignore-unknown-modules` flag affects **all**
 missing modules, including misspelled names.
 
-## Python
+## Using Vectra from scripts
 
-```python
-from vectra.api.catalog import Catalog
-from vectra.api.install import install
-from vectra.api.rtl import source_list
+Run `vectra sources -t sim --format yaml -o sim-inputs.yaml` to get the
+resolved file list for a script. To generate an EDAM description, run
+`vectra icarus run soc_tb --generate-only` and read
+`.vectra/icarus/soc_tb/edam.json`.
 
-catalog = Catalog()
-recipe = catalog.read_recipe()
-install(catalog, recipe)
-inputs = source_list(catalog, recipe, "soc_tb", target="sim")
-```
-
-`vectra.api.rtl.sort_packages(inputs)` orders a standalone list.
-`vectra.api.edam.to_edam(inputs, top="soc_tb")` builds a dictionary that a
-tool adapter can extend. The optional check returns a boolean and prints
-diagnostics directly.
-
-```python
-from vectra.api.slang import run_slang
-
-if not run_slang(inputs, args=["--timescale", "1ns/1ps"]):
-    raise SystemExit(1)
-```
+See [Recipes](recipes.md) for the Python declarations used in `conanfile.py`.

@@ -117,7 +117,7 @@ from vectra.testing import environment
 def test_published_artifact(tmp_path: Path, recipe_path: Path) -> None:
     with environment(tmp_path) as env:
         recipe = env.catalog.read_recipe(recipe_path)
-        published = recipe.publish(env.catalog)
+        published = env.catalog.publish(recipe)
 
         downloaded = env.new_catalog().get(published.ref)
         assert downloaded.files["cpu.gds"].is_file()

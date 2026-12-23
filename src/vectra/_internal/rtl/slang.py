@@ -4,8 +4,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from shlex import join
 
-from .errors import InvalidPackage
-from .rtl import SourceList
+from ..errors import InvalidPackage
+from .model import SourceList
 
 
 def _literal(path: Path) -> str:

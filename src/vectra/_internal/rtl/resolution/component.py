@@ -10,12 +10,13 @@ from pathlib import Path
 from subprocess import SubprocessError
 from typing import TYPE_CHECKING
 
-from ....api.config import CONFIG_FILENAME, _dependency_auto_incdirs
-from ....api.errors import InvalidPackage
-from ....api.recipes import RtlRecipe
-from ....api.records import Record, Ref
+from ....api import RtlRecipe
+from ... import CONFIG_FILENAME, PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
+from ...config import _dependency_auto_incdirs
+from ...errors import InvalidPackage
 from ...log_sections import error_detail, section, source_location
 from ...packages.graph import Graph
+from ...packages.records import Record, Ref
 from ..metadata import is_rtl_model_package
 from ..model import (
     BuildContext,
@@ -26,10 +27,10 @@ from ..model import (
 )
 from ..sources.fileset import FileInputs, FileSet, resolve_fileset
 from ..sources.manifest import SelectedTarget, SourcesManifest
-from ..sources.paths import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST, SourcePaths
+from ..sources.paths import HDL_SUFFIXES, SourcePaths
 
 if TYPE_CHECKING:
-    from ....api.recipes import PackageRecipe
+    from ....api import PackageRecipe
 
 log = logging.getLogger(__name__)
 

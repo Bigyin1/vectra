@@ -12,14 +12,15 @@ from tests.fixture_publication import create_lockfile, publish
 from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.install import install
+from vectra._internal.packages.records import Ref
+from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.install import install
+from vectra._internal.rtl.inputs import source_list
+from vectra.api import ComponentKind
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import ComponentKind, Ref
-from vectra.api.rtl import source_list
-from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -58,7 +59,7 @@ targets:
     assert isinstance(recipe, RtlRecipe)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
         assert source_list(catalog, recipe, target="synth").files == (project / "design.sv",)
-        record = recipe.publish(catalog)
+        record = catalog.publish(recipe)
     assert [
         call.args[4] for call in commands.call_args_list if call.args[:2] == ("graph", "info")
     ] == [str(project / "conanfile.py")]
@@ -113,7 +114,7 @@ def test_authored_package_can_declare_local_artifacts(catalog: Catalog, tmp_path
     output.parent.mkdir()
     output.write_text("module design; endmodule\n")
 
-    published = locked_recipe(catalog, path).publish(catalog)
+    published = catalog.publish(locked_recipe(catalog, path))
     assert published.payload == {"tool": "example"}
     assert not published.has_source
     packaged = catalog.get(published.ref)
@@ -163,7 +164,7 @@ class Design(PackageRecipe):
         installed = install(catalog, recipe)
         assert installed is not None
         entry = yaml.safe_load(installed.read_text())["inputs"]["packages"][0]
-        recipe.publish(catalog)
+        catalog.publish(recipe)
     assert entry["ref"] == str(first.ref)
     assert Path(entry["artifacts"][artifact.name][0]).read_text() == "original"
     assert export.call_args.kwargs["lockfile"] == recipe.lockfile

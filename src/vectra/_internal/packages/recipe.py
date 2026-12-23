@@ -8,9 +8,9 @@ from typing import cast
 
 import yaml  # type: ignore[import-untyped]
 
-from ...api.errors import CatalogError, InvalidPackage
-from ...api.records import ComponentKind, Record, Ref
 from ..conan.types import NativeNode, NativePackage
+from ..errors import CatalogError, InvalidPackage
+from .records import ComponentKind, Record, Ref
 from .references import from_conan_reference
 from .repository import Repository
 
@@ -57,7 +57,7 @@ class StoredRecipe:
     @classmethod
     def from_node(cls, node: NativeNode) -> StoredRecipe:
         """Reuse the recipe metadata Conan has already read."""
-        from ...api.recipes import PackageRecipe
+        from ...api import PackageRecipe
 
         package = node.conanfile
         if node.ref is None or package.recipe_folder is None:

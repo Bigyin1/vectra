@@ -9,9 +9,9 @@ from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
 from tests.sandbox import Sandbox
+from vectra._internal.errors import Conflict, InvalidPackage
+from vectra._internal.packages.records import Record, Ref
 from vectra._internal.publication import PackageInput
-from vectra.api.errors import Conflict, InvalidPackage
-from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer
 
 

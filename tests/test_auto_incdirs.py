@@ -8,15 +8,15 @@ import pytest
 
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
-from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
-from vectra.api.errors import InvalidPackage
+from vectra._internal.config import VectraConfig
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.records import Ref
+from vectra._internal.packages.workspace import Workspace
+from vectra._internal.rtl.inputs import source_list
+from vectra._internal.rtl.inputs import testbench_sources as resolve_benches
+from vectra._internal.rtl.slang import run_slang
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import Ref
-from vectra.api.rtl import source_list
-from vectra.api.rtl import testbench_sources as resolve_benches
-from vectra.api.slang import run_slang
-from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 
 _AUTO = VectraConfig(auto_incdirs=True)
@@ -296,7 +296,7 @@ def test_discovery_from_a_published_checkout(catalog: Catalog, tmp_path: Path) -
         },
     )
     git_upstream(root, tmp_path / "library.git")
-    record = locked_recipe(catalog, root / "conanfile.py", commit=True).publish(catalog)
+    record = catalog.publish(locked_recipe(catalog, root / "conanfile.py", commit=True))
     inputs = source_list(catalog, record.ref, config=_AUTO)
     assert inputs.incdirs[-1] == inputs.files[0].parent.parent / "platform"
     assert run_slang(inputs)

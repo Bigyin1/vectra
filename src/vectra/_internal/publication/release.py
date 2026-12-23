@@ -7,15 +7,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
-from ...api.errors import Conflict, InvalidPackage
-from ...api.records import Record, Ref
 from ..conan import registry
 from ..conan.types import NativeGraph
+from ..errors import Conflict, InvalidPackage
 from ..packages.recipe import StoredRecipe
+from ..packages.records import Record, Ref
 from .inputs import PackageInput, Publication, _prepare, publishing
 
 if TYPE_CHECKING:
-    from ...api.catalog import Catalog
+    from ..packages.catalog import Catalog
 
 log = logging.getLogger(__name__)
 

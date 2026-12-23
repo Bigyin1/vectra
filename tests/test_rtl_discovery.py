@@ -8,9 +8,9 @@ from unittest.mock import patch
 import pytest
 
 from tests.fixture_git import git_repository, write_files
+from vectra._internal.errors import InvalidPackage
 from vectra._internal.rtl.sources.fileset import FileSet, resolve_fileset
 from vectra._internal.rtl.sources.paths import SourcePaths
-from vectra.api.errors import InvalidPackage
 
 
 def test_exclusions_run_before_hdl_symlink_validation(tmp_path: Path) -> None:

@@ -12,11 +12,11 @@ from typer.testing import CliRunner
 from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
-from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.install import install
-from vectra.api.records import Ref
-from vectra.api.rtl import source_list
+from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.install import install
+from vectra._internal.packages.records import Ref
+from vectra._internal.rtl.inputs import source_list
 from vectra.testing import LocalServer
 from vectra.tools.main import app
 
@@ -54,7 +54,7 @@ def _publish_demo(env: Sandbox) -> Path:
         if name == "cpu/backend/route":
             assert "demo.cpu.be.result" in _cli(env.catalog, directory, "publish")
         else:
-            recipe.publish(env.catalog)
+            env.catalog.publish(recipe)
     return projects / "soc"
 
 
@@ -143,9 +143,9 @@ def test_external_and_optional_outputs(conan_server: LocalServer, tmp_path: Path
         '  reports: {path: "*.rpt", required: false}\n'
     )
     with pytest.raises(InvalidPackage, match="Missing required artifact"):
-        recipe.publish(env.catalog)
+        env.catalog.publish(recipe)
     shared.write_text("GDS")
-    recipe.publish(env.catalog)
+    env.catalog.publish(recipe)
     client = env.new_catalog()
     consumer = tmp_path / "conanfile.py"
     consumer.write_text(
@@ -189,9 +189,9 @@ def test_slang_config_only_affects_explicit_check(
 
 
 def test_edam_and_native_arguments_include_libraries(tmp_path: Path) -> None:
+    from vectra._internal.rtl.edam import icarus, to_edam
     from vectra._internal.rtl.formats import file_list
-    from vectra.api.edam import icarus, to_edam
-    from vectra.api.rtl import SourceList
+    from vectra._internal.rtl.inputs import SourceList
 
     file = tmp_path / "a.v"
     lib = tmp_path / "cells.v"

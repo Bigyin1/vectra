@@ -8,15 +8,15 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ...api.errors import InvalidPackage
-from ...api.records import Record, Ref
 from ..conan.graph import host_nodes, validate_graph
 from ..conan.types import NativeGraph, NativeNode, NativePackage, resolved_options
+from ..errors import InvalidPackage
 from .recipe import StoredRecipe
+from .records import Record, Ref
 from .references import from_conan_reference
 
 if TYPE_CHECKING:
-    from ...api.catalog import Catalog
+    from .catalog import Catalog
 
 log = logging.getLogger(__name__)
 

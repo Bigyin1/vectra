@@ -6,6 +6,10 @@ makes the selected files available to local scripts and tools.
 
 ## Choose a recipe base
 
+Use `vectra.api` to write a `conanfile.py`. It exports the two recipe bases
+and `ComponentKind` for classifying RTL projects. Use the CLI to resolve
+dependencies, generate file lists, run tools and publish packages.
+
 | Base | `vectra install` | `vectra publish` |
 | --- | --- | --- |
 | [RtlRecipe](examples/projects/soc/rtl/conanfile.py) | Populate the dependency cache. Generate source lists later, on demand. | Record the Git checkout or package prepared models. |
@@ -16,7 +20,7 @@ and scripts can all use the same general recipe. Each recipe owns its version
 and declares its dependencies with Conan `requires`.
 
 ```python
-from vectra.api.recipes import PackageRecipe
+from vectra.api import PackageRecipe
 
 
 class Synthesis(PackageRecipe):
@@ -58,5 +62,5 @@ and Icarus Verilog for simulation.
 - [Recipe examples, installation and publication](docs/recipes.md)
 - [RTL source selection](docs/sources-yaml.md) and [editor schema](schemas/sources.schema.json)
 - [Package ordering and include search](docs/single-unit.md)
-- [CLI and Python examples](docs/cli.md)
+- [Command reference](docs/cli.md)
 - [Development and verification](docs/development.md)

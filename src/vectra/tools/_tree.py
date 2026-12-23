@@ -8,7 +8,7 @@ from rich.text import Text
 from rich.tree import Tree
 
 from .._internal.conan.types import NativeGraph, NativePackage, resolved_options
-from ..api.records import Ref
+from .._internal.packages.records import Ref
 
 
 def _package_label(package: NativePackage, *, style: str = "") -> Text:

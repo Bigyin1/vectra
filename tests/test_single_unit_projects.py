@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 
 from tests.rtl_corpus.projects import resolve
+from vectra._internal.rtl.inputs import sort_packages
 from vectra._internal.rtl.model import SourceOrderBlock
-from vectra.api.rtl import sort_packages
-from vectra.api.slang import run_slang
+from vectra._internal.rtl.slang import run_slang
 
 
 @pytest.fixture(autouse=True)

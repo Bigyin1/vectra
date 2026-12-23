@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from ...api.errors import InvalidPackage
-from ...api.records import Ref
+from ..errors import InvalidPackage
+from ..packages.records import Ref
 from .types import NativeGraph, NativeNode, NativePackage, declared_requirements
 
 

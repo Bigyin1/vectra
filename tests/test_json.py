@@ -10,7 +10,7 @@ import pytest
 from frozendict import deepfreeze
 
 from tests.helpers import local_record, release, run
-from vectra.api.records import JSON, Record
+from vectra._internal.packages.records import JSON, Record
 
 
 @pytest.mark.parametrize("value", [nan, inf, -inf])
