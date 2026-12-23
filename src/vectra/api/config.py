@@ -12,7 +12,6 @@ import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, DirectoryPath, Field, model_validator
 from typing_extensions import Self
 
-from .._internal.yaml import UniqueKeyLoader
 from .errors import InvalidPackage
 
 CONFIG_FILENAME = "vectra.yaml"
@@ -43,9 +42,34 @@ class DiagnosticsOptions(BaseModel):
     file_links: bool | None = None
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
+    """Load YAML with unique keys in each mapping."""
+
+    def compose_mapping_node(self, anchor: str | None) -> yaml.MappingNode:
+        mapping: yaml.MappingNode = super().compose_mapping_node(anchor)
+        seen: set[tuple[str, str]] = set()
+        for key, _ in mapping.value:
+            if not isinstance(key, yaml.ScalarNode):
+                continue
+            identity = (key.tag, key.value)
+            if identity in seen:
+                raise yaml.constructor.ConstructorError(
+                    "while reading a mapping",
+                    mapping.start_mark,
+                    f"duplicate key {key.value!r}",
+                    key.start_mark,
+                )
+            seen.add(identity)
+        return mapping
+
+
 def _read_yaml(path: Path) -> dict[str, object]:
-    with path.open(encoding="utf-8") as stream:
-        data = yaml.load(stream, Loader=UniqueKeyLoader)  # noqa: S506 - safe loader subclass
+    """Read a project YAML mapping and reject duplicate keys before validation."""
+    try:
+        with path.open(encoding="utf-8") as stream:
+            data = yaml.load(stream, Loader=_UniqueKeyLoader)  # noqa: S506 - safe loader subclass
+    except yaml.YAMLError as error:
+        raise ValueError(str(error)) from error
     if data is None:
         return {}
     if not isinstance(data, dict):
@@ -64,7 +88,7 @@ def _dependency_auto_incdirs(path: Path | None) -> bool | None:
         return VectraConfig.model_validate({"auto_incdirs": data["auto_incdirs"]}).auto_incdirs
     except FileNotFoundError:
         return None
-    except (OSError, ValueError, yaml.YAMLError) as error:
+    except (OSError, ValueError) as error:
         raise InvalidPackage(f"Invalid Vectra configuration {path}: {error}") from error
 
 
@@ -95,7 +119,7 @@ class VectraConfig(BaseModel):
         """Read a specific configuration file."""
         try:
             return cls.model_validate(_read_yaml(path))
-        except (OSError, ValueError, yaml.YAMLError) as error:
+        except (OSError, ValueError) as error:
             raise InvalidPackage(f"Invalid Vectra configuration {path}: {error}") from error
 
     @contextmanager

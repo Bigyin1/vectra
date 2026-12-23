@@ -3,11 +3,10 @@
 from glob import iglob
 from pathlib import Path
 
-import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field
 
+from ...api.config import _read_yaml
 from ...api.errors import InvalidPackage
-from ..yaml import UniqueKeyLoader
 from .inputs import PackageInput
 
 
@@ -38,9 +37,8 @@ def _paths(root: Path, role: str, selection: _Selection) -> list[Path]:
 
 def _load_schema(path: Path) -> _Schema:
     try:
-        with path.open(encoding="utf-8") as stream:
-            return _Schema.model_validate(yaml.load(stream, Loader=UniqueKeyLoader))  # noqa: S506
-    except (OSError, ValueError, yaml.YAMLError) as error:
+        return _Schema.model_validate(_read_yaml(path))
+    except (OSError, ValueError) as error:
         raise InvalidPackage(f"Invalid output schema {path}: {error}") from error
 
 

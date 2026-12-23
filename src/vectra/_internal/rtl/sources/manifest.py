@@ -6,13 +6,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
-import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from typing_extensions import Self
 
+from ....api.config import _read_yaml
 from ....api.errors import InvalidPackage
 from ...log_sections import source_location
-from ...yaml import UniqueKeyLoader
 from ..model import RtlTarget
 from .fileset import FileSet, Name, TopName
 from .paths import SOURCES_MANIFEST
@@ -77,10 +76,8 @@ class SourcesManifest(BaseModel):
         if not path.resolve().is_relative_to(root):
             raise InvalidPackage(f"Source manifest escapes the source tree: {path}")
         try:
-            with path.open(encoding="utf-8") as stream:
-                data = yaml.load(stream, Loader=UniqueKeyLoader)  # noqa: S506 - safe loader subclass
-            return cls.model_validate({} if data is None else data)
-        except (OSError, ValueError, yaml.YAMLError) as error:
+            return cls.model_validate(_read_yaml(path))
+        except (OSError, ValueError) as error:
             raise InvalidPackage(
                 f"Invalid source manifest {source_location(path)}: {error}"
             ) from error

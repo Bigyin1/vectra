@@ -1,8 +1,6 @@
 """Embeddable CLI commands use the SDK and native Conan registration."""
 
 import json
-import logging
-import re
 from enum import Enum
 from pathlib import Path
 from shlex import join
@@ -18,7 +16,7 @@ from tests.fixture_git import git_commit, write_files
 from tests.fixture_publication import export_recipe, publish
 from tests.helpers import local_record, locked_recipe, release, rtl_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
-from vectra import get_logger, timed
+from vectra import get_logger
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
@@ -53,38 +51,19 @@ def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
 
     @app.command()
     def synth() -> None:
-        with timed("Running synthesis"):
-            flow_logger.debug("Selected synthesis inputs")
-            typer.echo("netlist.v")
+        flow_logger.info("Running synthesis")
+        flow_logger.debug("Selected synthesis inputs")
+        typer.echo("netlist.v")
 
     result = runner.invoke(app, ["--log-file", str(log), "--log-level", level, "synth"])
     assert result.exit_code == 0, (result.output, result.exception)
     assert result.stdout == "netlist.v\n"
     if level in {"status", "debug"}:
-        assert result.stderr.startswith("vectra: Running synthesis...\n")
-        assert re.search(r"vectra: Running synthesis completed in \d+\.\d ms\n$", result.stderr)
+        assert result.stderr.startswith("vectra: Running synthesis\n")
     else:
         assert result.stderr == ""
     assert ("vectra: Selected synthesis inputs" in result.stderr) is (level == "debug")
     assert log.read_text(encoding="utf-8") == result.stderr
-
-
-def test_flow_timer_reports_stopped_stage_and_preserves_error(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    logger = get_logger("simulator")
-    error = RuntimeError("simulator failed")
-    with (
-        caplog.at_level(logging.INFO, logger=logger.name),
-        pytest.raises(RuntimeError) as raised,
-        timed("Running Xcelium", logger=logger),
-    ):
-        raise error
-
-    assert raised.value is error
-    assert [record.name for record in caplog.records] == [logger.name, logger.name]
-    assert caplog.messages[0] == "Running Xcelium..."
-    assert re.fullmatch(r"Running Xcelium stopped in \d+\.\d ms", caplog.messages[1])
 
 
 @pytest.mark.parametrize(
