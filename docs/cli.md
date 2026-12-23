@@ -44,29 +44,35 @@ without active editables.
 
 ## Simulation
 
+Install `vectra[edalize]` to generate simulation projects. Running them
+also requires Make and either Cadence Xcelium (`xrun`) or Icarus Verilog
+(`iverilog` and `vvp`).
+
 Both simulators select the `sim` target by default. Pass `-t NAME` to change
 the target. A positional top selects one testbench. Omit it to run each
-declared top in order. Add `--generate-only` to prepare the files and skip
-tool execution.
+declared top in order. Add `--generate-only` to prepare the project without
+running Make or the simulator.
 
 | Command | Action |
 | --- | --- |
-| `vectra xcelium sim soc_tb` | Compile, elaborate and simulate. |
-| `vectra xcelium elab soc_tb` | Compile and elaborate with `xrun -elaborate`. |
-| `vectra xcelium gui soc_tb` | Start an interactive simulation with `xrun -gui`. |
-| `vectra icarus run soc_tb` | Generate EDAM and run Icarus through Edalize. |
+| `vectra xcelium sim soc_tb` | Compile, elaborate and run the snapshot. |
+| `vectra xcelium elab soc_tb` | Stop after compilation and elaboration. |
+| `vectra xcelium gui soc_tb` | Compile, elaborate and run the snapshot with the GUI. |
+| `vectra icarus run soc_tb` | Compile and run with Icarus Verilog. |
 
-Xcelium requires `single_unit: true` and uses `xrun` directly. Each mode
-prepares its own `sources.f` and `run.sh` in `.vectra/xcelium/<top>/<mode>/`.
-For example, inspect the GUI command before running it.
+Vectra saves the resolved inputs as `edam.json`. Edalize generates the
+Makefile in `.vectra/icarus/<top>/` or `.vectra/xcelium/<top>/<mode>/`.
+Xcelium requires `single_unit: true`. Its Makefile lists the RTL files
+in compilation order and reads the top, defines, include directories
+and libraries from `xrun.f`.
+
+To run a generated Xcelium project later, use Make in its directory.
+The default target performs the selected mode.
 
 ```sh
 vectra xcelium gui soc_tb --generate-only
-sh .vectra/xcelium/soc_tb/gui/run.sh
+make -B -C .vectra/xcelium/soc_tb/gui
 ```
-
-Icarus writes `.vectra/icarus/<top>/edam.json`. Install `vectra[edalize]`,
-Make, `iverilog` and `vvp` to run it.
 
 ## Slang
 

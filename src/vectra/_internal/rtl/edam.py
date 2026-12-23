@@ -66,6 +66,8 @@ def to_edam(sources: SourceList, *, top: str, adapter: Adapter | None = None) ->
 
 def icarus(sources: SourceList, edam: Edam) -> None:
     """Supply options that EDAM cannot express portably across simulators."""
+    if any(not re.fullmatch(r"[\w.+,=:/@-]+", value) for value in sources.defines):
+        raise InvalidPackage("A define cannot be represented safely in the Icarus Makefile")
     options = ["-g2012"]
     if not sources.single_unit:
         options.append("-u")
@@ -77,5 +79,26 @@ def icarus(sources: SourceList, edam: Edam) -> None:
     edam["flow_options"] = {
         "tool": "icarus",
         "iverilog_options": options,
+        "flow_make_options": ["-B"],
+    }
+
+
+def xcelium(sources: SourceList, edam: Edam) -> None:
+    """Keep Xcelium arguments in the adapter's xrun.f."""
+    if not sources.single_unit:
+        raise InvalidPackage("The Xcelium adapter requires single_unit: true")
+
+    options = [f"+incdir+{path.absolute()}" for path in sources.incdirs]
+    # Edalize quotes string parameters, changing raw Verilog macro values.
+    edam["parameters"] = {}
+    options.extend(f"+define+{define}" for define in sources.defines)
+    for path in sources.vlibs:
+        options.extend(("-y" if path.is_dir() else "-v", str(path.absolute())))
+    # Edalize adds -sv automatically when at least one source is SystemVerilog.
+    if all(file["file_type"] == "verilogSource" for file in edam["files"]):
+        options.append("-sv")
+    edam["flow_options"] = {
+        "tool": "xcelium",
+        "xrun_options": options,
         "flow_make_options": ["-B"],
     }

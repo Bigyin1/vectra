@@ -30,7 +30,7 @@ vectra sources
 
 The last command prints the path to `counter.sv`. Edit `sources.yaml` to
 select files, tops and [RTL settings](docs/sources-yaml.md#rtl-settings).
-Use [`vectra xcelium sim`, `elab` or `gui`](docs/cli.md#simulation) for Xcelium.
+Install `vectra[edalize]` for [Xcelium and Icarus simulation](docs/cli.md#simulation).
 After changing dependencies, run `vectra lock`
 again and commit the updated lockfile.
 

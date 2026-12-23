@@ -2,7 +2,6 @@
 
 import json
 import os
-import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -175,8 +174,8 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
     assert _cli(catalog, tmp_path, "sources", "-t", "sim") == data["files"][0]
     args = ("sim", "bench", "--generate-only")
     folder = Path(_cli(catalog, tmp_path, "xcelium", *args))
-    assert "-top bench" in (folder / "run.sh").read_text()
-    assert (folder / "sources.f").read_text().strip() == data["files"][0]
+    assert "-top\nbench\n" in (folder / "xrun.f").read_text()
+    assert data["files"][0] in (folder / "Makefile").read_text()
     manifest.write_text(
         manifest.read_text().replace("filesets: [rtl]", "filesets: [rtl], tops: [bench]")
     )
@@ -368,34 +367,79 @@ def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.Mon
     recipe = write_rtl_recipe(tmp_path, Ref("demo.sim/1.0"))
     locked_recipe(catalog, recipe)
     (tmp_path / "bench.sv").write_text("module first; endmodule\nmodule second; endmodule\n")
-    manifest = tmp_path / "sources.yaml"
-    manifest.write_text(
-        "filesets: {tb: {add: [bench.sv]}}\n"
-        "targets: {sim: {filesets: [tb], tops: [first, second]}}\n"
+    (tmp_path / "inc").mkdir()
+    (tmp_path / "models").mkdir()
+    (tmp_path / "cells.v").touch()
+    (tmp_path / "sources.yaml").write_text(
+        "filesets: {tb: {add: [bench.sv], incdirs: [inc], vlibs: [cells.v, models]}}\n"
+        "targets: {sim: {filesets: [tb], tops: [first, second], defines: [FAST, WIDTH=8]}}\n"
     )
     executable = tmp_path / "xrun"
-    executable.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > actual-args\n")
+    executable.write_text('#!/bin/sh\necho "$@" >> actual-args\n')
     executable.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
-    for mode, flags in (("sim", []), ("elab", ["-elaborate"]), ("gui", ["-gui"])):
+    for mode, runs in (("sim", ["-R"]), ("elab", []), ("gui", ["-R -gui"])):
         args = ("xcelium", mode)
         folders = _cli(catalog, tmp_path, *args, "--generate-only").splitlines()
-        assert len(folders) == 2
         for top, path in zip(("first", "second"), folders, strict=True):
             folder = tmp_path / ".vectra/xcelium" / top / mode
             assert Path(path) == folder
-            expected = ["xrun", "-sv", "-top", top, "-f", "sources.f", *flags]
-            command = (folder / "run.sh").read_text().splitlines()[-1]
-            assert shlex.split(command) == ["exec", *expected]
+            _check_xcelium_project(folder, tmp_path, top)
             assert not (folder / "actual-args").exists()
         first = Path(_cli(catalog, tmp_path, *args, "first"))
         assert first == Path(folders[0])
-        assert (first / "actual-args").read_text().splitlines() == [
-            "-sv",
-            "-top",
-            "first",
-            "-f",
-            "sources.f",
-            *flags,
-        ]
+        elaborate, *simulate = (first / "actual-args").read_text().splitlines()
+        assert elaborate.startswith("-elaborate -f xrun.f ")
+        assert elaborate.endswith(str(tmp_path / "bench.sv"))
+        assert simulate == runs
         assert not (Path(folders[1]) / "actual-args").exists()
+
+
+def _check_xcelium_project(folder: Path, root: Path, top: str) -> None:
+    edam = json.loads((folder / "edam.json").read_text())
+    assert edam["toplevel"] == top
+    assert edam["flow_options"]["tool"] == "xcelium"
+    assert (folder / "Makefile").is_file()
+    assert not (folder / "run.sh").exists()
+    assert not (folder / "sources.f").exists()
+    assert (folder / "xrun.f").read_text().splitlines() == [
+        "-64bit",
+        "-sv",
+        "-top",
+        top,
+        f"+incdir+{root}/inc",
+        "+define+FAST",
+        "+define+WIDTH=8",
+        "-v",
+        str(root / "cells.v"),
+        "-y",
+        str(root / "models"),
+    ]
+
+
+def test_xcelium_elaboration_failure_stops_simulation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vectra._internal.rtl.model import SourceList
+    from vectra._internal.rtl.simulation import XceliumMode, run_simulation
+
+    rtl = tmp_path / "bench.v"
+    rtl.touch()
+    executable = tmp_path / "xrun"
+    executable.write_text('#!/bin/sh\necho "$1" >> calls\nexit 1\n')
+    executable.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    with pytest.raises(InvalidPackage, match="Xcelium sim failed for bench"):
+        run_simulation(
+            SourceList((rtl,), "sim"), "bench", tmp_path, mode=XceliumMode.SIM, generate_only=False
+        )
+    assert (tmp_path / "calls").read_text().splitlines() == ["-elaborate"]
+    assert "-sv" in (tmp_path / "xrun.f").read_text().splitlines()
+    with pytest.raises(InvalidPackage, match="single_unit: true"):
+        run_simulation(
+            SourceList((rtl,), "sim", single_unit=False),
+            "bench",
+            tmp_path,
+            mode=XceliumMode.SIM,
+            generate_only=True,
+        )

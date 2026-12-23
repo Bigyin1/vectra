@@ -15,7 +15,7 @@ from .._internal.packages.install import install
 from .._internal.rtl.formats import as_yaml, file_list
 from .._internal.rtl.inputs import BuildContext, source_list
 from .._internal.rtl.model import SourceList
-from .._internal.rtl.simulation import XceliumMode, run_icarus, run_xcelium
+from .._internal.rtl.simulation import XceliumMode, run_simulation
 from ..api import RtlRecipe
 from ._completion import RtlTarget, RtlTop
 from ._options import (
@@ -169,10 +169,7 @@ def _run_tops(
             raise InvalidPackage(f"Expected a simple module name, got {name!r}")
         folder = root / "xcelium" / name / mode.value if mode else root / "icarus" / name
         folder.mkdir(parents=True, exist_ok=True)
-        if mode:
-            run_xcelium(data, name, folder, mode=mode, generate_only=generate_only)
-        else:
-            run_icarus(data, name, folder, generate_only=generate_only)
+        run_simulation(data, name, folder, mode=mode, generate_only=generate_only)
         typer.echo(folder)
 
 
