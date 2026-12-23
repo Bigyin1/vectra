@@ -7,21 +7,20 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import yaml  # type: ignore[import-untyped]
+from pydantic import TypeAdapter, ValidationError
 
 from ..conan.types import NativeNode, NativePackage
 from ..errors import CatalogError, InvalidPackage
-from .records import ComponentKind, Record, Ref
+from .records import ArtifactRoles, ComponentKind, Record, Ref, _validate_packaged_name
 from .references import from_conan_reference
 from .repository import Repository
 
 if TYPE_CHECKING:
     from ..conan.client import ConanClient
+    from .records import JSON
 
 
-def _validate_packaged_name(name: str) -> None:
-    path = Path(name)
-    if path.is_absolute() or ".." in path.parts or not path.parts:
-        raise InvalidPackage("Artifact would escape the package directory")
+_ROLES = TypeAdapter(ArtifactRoles)
 
 
 class StoredRecipe:
@@ -43,7 +42,11 @@ class StoredRecipe:
             data = self._read_data() if conan_data is None else conan_data
             if not isinstance(data, Mapping):
                 raise ValueError("Conan data must be a YAML mapping")
-            self.data: Mapping[str, object] = data
+            metadata = data.get("vectra")
+            if not isinstance(metadata, dict):
+                raise ValueError("Vectra metadata must be a mapping")
+            self._data = data
+            self._metadata: Mapping[str, JSON] = metadata
             self.record = self._read_record(
                 expected, has_source=bool(data.get("scm")) or self.is_editable
             )
@@ -87,12 +90,18 @@ class StoredRecipe:
 
     @property
     def repository(self) -> Repository:
-        return Repository.from_scm(self.data.get("scm"))
+        return Repository.from_scm(self._data.get("scm"))
+
+    @property
+    def roles(self) -> ArtifactRoles:
+        """Read artifact roles from the recipe only when preparing tool inputs."""
+        try:
+            return _ROLES.validate_python(self._metadata.get("roles", {}), strict=True)
+        except ValidationError as error:
+            raise InvalidPackage(f"Invalid artifact roles for {self.record.ref}") from error
 
     def _read_record(self, expected: Ref, *, has_source: bool) -> Record:
-        value = self.data.get("vectra")
-        if not isinstance(value, dict):
-            raise ValueError("Vectra metadata must be a mapping")
+        value = self._metadata
         if any(name in value for name in ("source", "source_path", "scm")):
             raise ValueError("Git source must be stored in Conan SCM metadata")
         kind = value.get("component_kind")
@@ -138,7 +147,7 @@ class StoredRecipe:
                 if package.folders.source_folder
                 else directory / (package.folders.source or ".")
             ).resolve()
-            paths = cast(Mapping[str, str], self.data.get("files", {}))
+            paths = cast(Mapping[str, str], self._data.get("files", {}))
             return self.record._with_contents(
                 source=working_source,
                 is_editable=True,

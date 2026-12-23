@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from ..errors import Conflict, InvalidPackage
-from ..packages.recipe import _validate_packaged_name
 from ..packages.records import (
     JSON,
     ArtifactRoles,
     Ref,
     _validate_external_files,
+    _validate_packaged_name,
 )
 
 if TYPE_CHECKING:

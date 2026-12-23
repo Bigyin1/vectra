@@ -78,8 +78,16 @@ class Dft(PackageRecipe):
    in `rtl/sources.f` in compilation order. Use paths relative to `rtl/`.
    For example, list `lib/scan_pkg.sv` on the first line and `dft.sv` on the next.
 4. Run `vectra --remote NAME publish`. Vectra checks that `sources.f` exists
-   and packages the directory tree. The DFT script owns the file list and
-   its contents. No `sources.yaml` is needed for this output.
+   and packages every regular file under `rtl/`, including files absent from
+   the list. Keep logs and scratch files outside this directory. The DFT
+   script is responsible for the paths and ordering in `sources.f`.
+
+Publication requires a `conan.lock` with pinned recipe revisions and rejects
+editable dependencies in the release graph. Conan exports `conanfile.py` and
+`conandata.yml` with the direct host references, relative file names and
+`dft_rtl` entrypoint. The binary contains the generated tree under
+`artifacts/rtl/`. Consumers need neither the producer's `output.yaml` nor a
+`sources.yaml` for the generated RTL.
 
 A synthesis recipe that calls `self.build_input("demo.soc.dft.output/1.3")`
 gets this entry in its own `inputs.yaml` (abbreviated).

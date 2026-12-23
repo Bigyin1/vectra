@@ -22,7 +22,7 @@ def _artifact(record: Record, role: str, name: str) -> Path:
 
 def _artifacts(dep: Dependency) -> dict[str, list[str]]:
     record = dep.record
-    roles = dep.roles() or {name: [name] for name in record.files}
+    roles = dep.recipe.roles or {name: [name] for name in record.files}
     artifacts = {}
     for role, selection in roles.items():
         if isinstance(selection, list):

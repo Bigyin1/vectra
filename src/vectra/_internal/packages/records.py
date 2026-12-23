@@ -43,6 +43,12 @@ class ComponentKind(str, Enum):
         return self in (ComponentKind.HARD_MACRO, ComponentKind.COMPILED_MEMORY)
 
 
+def _validate_packaged_name(name: str) -> None:
+    path = Path(name)
+    if path.is_absolute() or ".." in path.parts or not path.parts:
+        raise InvalidPackage("Artifact would escape the package directory")
+
+
 def _validate_external_files(files: Mapping[str, Path], embedded: Iterable[str]) -> None:
     if files.keys() & embedded:
         raise InvalidPackage("An artifact name cannot be both packaged and external")

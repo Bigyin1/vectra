@@ -94,7 +94,7 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
     editable = graph.records[0]
     artifact = directory / "build/timing/result.lib"
     assert editable.source == directory and editable.files == {"cpu.lib": artifact}
-    assert graph.dependency(ref).roles() == {"timing": ["cpu.lib"]}
+    assert graph.dependency(ref).recipe.roles == {"timing": ["cpu.lib"]}
     assert not artifact.exists()
     path = workspace.path.parent / "conanfile.py"
     path.write_text(

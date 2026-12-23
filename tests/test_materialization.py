@@ -116,3 +116,15 @@ def test_package_source_metadata_belongs_to_conan(tmp_path: Path, field: str) ->
     path.write_text(yaml.safe_dump(data))
     with pytest.raises(InvalidPackage, match="Conan SCM"):
         StoredRecipe(tmp_path, reference=str(local.ref))
+
+
+def test_invalid_directory_role_reports_the_recipe_when_read(tmp_path: Path) -> None:
+    recipe = StoredRecipe(
+        tmp_path,
+        reference="demo.soc.dft.output/1.3",
+        conan_data={"vectra": {"payload": None, "roles": {"dft_rtl": {"entrypoint": 42}}}},
+    )
+    with pytest.raises(
+        InvalidPackage, match=r"Invalid artifact roles for demo\.soc\.dft\.output/1\.3"
+    ):
+        _ = recipe.roles
