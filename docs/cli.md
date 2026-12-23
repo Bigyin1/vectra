@@ -1,91 +1,65 @@
 # Vectra commands
 
-Run commands in the directory containing `conanfile.py`. Global options
-such as `--conan-home`, `--remote`, `--config`, `--log-level` and `--log-file`
-precede the command. Vectra loads `vectra.yaml` from the working directory
-when present. Specify a remote if several are enabled.
+Run commands next to `conanfile.py`. Vectra reads `vectra.yaml` from the
+working directory. Put global options such as `--config`, `--conan-home`,
+`--remote`, `--log-level` and `--log-file` before the command.
 
-| Command | Effect |
+| Command | Result |
 | --- | --- |
 | `vectra init demo.counter.rtl` | Create missing RTL templates and update `.gitignore`. |
-| `vectra lock` | Create or refresh the adjacent Conan lock. Use `--update` to check remote revisions. |
-| `vectra tree` | Show active dependencies, their scopes and options. |
-| `vectra install` | Fetch RTL dependencies or prepare a [direct input manifest](recipes.md). |
-| `vectra sources -t synth -o sources.f` | Write the ordered file list. Omit `-o` to use stdout. |
-| `vectra sources --input demo.soc --format yaml` | Select a direct RTL dependency from another recipe. |
-| `vectra publish` | Publish the current checkout or existing output files. |
+| `vectra lock` | Refresh `conan.lock`. Add `--update` to check remote revisions. |
+| `vectra tree` | Show scopes and options without installing binaries. |
+| `vectra install` | Fetch dependencies. For general recipes, write [`inputs.yaml`](recipes.md#dependency-installation). Use `--output-dir` to change its directory. |
+| `vectra sources -t synth -o sources.f` | Write the file list. Omit `-o` for stdout or use `--format yaml` for scripts. |
+| `vectra sources --input demo.soc` | Select a direct RTL input with the consumer's Conan options. |
+| `vectra --remote NAME publish` | Publish the checkout or prepared files. |
 
 ## Development dependencies
 
-`install`, `sources`, `tree` and `slang` include runtime and private build
-inputs by default. Pass `--dev` to include the working recipe's
-[`test_requires`](recipes.md#dependency-scopes). Selecting the `sim` target
-alone does not enable them. Both simulators enable them by default.
-Use `--no-dev` to run a simulator without them.
+Only the working recipe contributes [`test_requires`](recipes.md#dependency-scopes).
 
-```sh
-vectra tree --dev
-vectra install --dev
-vectra sources -t sim --dev
-vectra slang soc_tb -t sim --dev
-vectra icarus run soc_tb --no-dev
-```
+| Commands | Development inputs |
+| --- | --- |
+| `install`, `sources`, `tree`, `slang` | Off by default. Add `--dev`. |
+| `icarus run`, `xcelium run` | On by default. Add `--no-dev` to skip. |
+| `lock` | Included. Conan checks version conflicts. |
+| `publish` | Excluded from resolution and `conandata.yml` requirements. |
 
-`sources --input NAME` selects an active direct RTL input. It follows that
-input's public dependencies. Private and development inputs of other
-recipes stay out of the list. `vectra lock` always includes development
-inputs of the working recipe. `vectra publish` always skips them.
+**For a simulation file list with verification packages, run**
+`vectra sources -t sim --dev`. The target selects files and `--dev` adds packages.
+
+Test requirements leave the package ID unchanged. The Python recipe retains
+the declarations. A direct Conan invocation can resolve a different graph
+if it omits Conan 2.35's experimental `tools.graph:skip_test` setting.
 
 ## Workspace
 
-Use `vectra workspace init` and `vectra workspace add PATH` for a local
-checkout. `vectra workspace open demo.cpu/1.0` checks out a published Git
-source. `vectra workspace list` shows the replacements. `vectra workspace
-remove PATH` unregisters a directory and preserves the files.
+Run `vectra workspace init`, then `vectra workspace add PATH` for an existing
+checkout or `vectra workspace open demo.cpu/1.0` to fetch one.
+`vectra workspace list` shows replacements. `vectra workspace remove PATH`
+unregisters a checkout and keeps its files. Create release locks and publish
+without active editables.
 
 ## Simulation
 
-```sh
-vectra icarus run -t sim
-vectra icarus run soc_tb
-vectra xcelium run soc_tb --generate-only
-```
+Both simulators default to `sim` and run each declared top unless you pass
+one explicitly. `--generate-only` writes files to `.vectra/<tool>/<top>/`
+and skips execution.
 
-Both commands default to `sim` and use the explicit top or each declared
-top in turn. Their output goes into `.vectra/<tool>/<top>/`.
-`--generate-only` skips the simulator invocation. Icarus uses Edalize and
-writes `edam.json`. Install `vectra[edalize]`, Make, `iverilog` and `vvp`.
-Xcelium generates `sources.f` and `run.sh`, uses `xrun` directly and
-requires single-unit mode.
+- `vectra icarus run soc_tb` writes `edam.json`. Install `vectra[edalize]`,
+  Make, `iverilog` and `vvp`.
+- `vectra xcelium run soc_tb` writes `sources.f` and `run.sh`. It requires
+  `xrun` for execution and `single_unit: true`.
 
 ## Slang
 
-Install `vectra[slang]` and run `vectra slang soc -t synth`. Vectra uses
-the PySlang driver directly. No separate executable is required. Pass a top
-or declare `tops` in the selected target.
-
-The command uses the same order as `vectra sources`, skips blackbox inputs
-and prints Slang diagnostics to stderr. Errors produce a nonzero exit code.
-To save diagnostics, use shell redirection such as
-`vectra slang soc -t synth 2>slang.log`. The command writes no Vectra report.
-
-Pass additional driver arguments as separate strings in `vectra.yaml`.
-Only the Slang command reads this section.
+Install `vectra[slang]` and run `vectra slang soc -t synth 2>slang.log`.
+PySlang skips blackbox inputs, writes diagnostics to stderr and exits
+nonzero on errors. Pass extra arguments in `vectra.yaml`.
 
 ```yaml
 slang:
   args: ["--timescale", "1ns/1ps", "--compat", "vcs"]
 ```
 
-By default Slang reports missing modules, including those from omitted
-File Sets. The optional `--ignore-unknown-modules` flag affects **all**
-missing modules, including misspelled names.
-
-## Using Vectra from scripts
-
-Run `vectra sources -t sim --dev --format yaml -o sim-inputs.yaml` to get the
-resolved file list for a script. To generate an EDAM description, run
-`vectra icarus run soc_tb --generate-only` and read
-`.vectra/icarus/soc_tb/edam.json`.
-
-See [Recipes](recipes.md) for the Python declarations used in `conanfile.py`.
+`--ignore-unknown-modules` hides **all** unresolved modules, including typos.

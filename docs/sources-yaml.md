@@ -1,189 +1,110 @@
 # RTL source lists
 
-Vectra builds an ordered list of HDL inputs for a selected use of an RTL
-component. Conan resolves the exact component revisions and their options.
-File Sets in `sources.yaml` select the sources from those components.
+`sources.yaml` groups files into File Sets. Each target picks the sets to
+compile, in order. See the [SoC example](../examples/projects/soc/rtl/sources.yaml)
+and [editor schema](../schemas/sources.schema.json).
 
 ## Targets and File Sets
 
-Declare each target's File Sets, defines, and tops directly. A target with
-no `filesets` contributes no local HDL inputs. Shared files can be listed
-once in a File Set and selected by any number of targets.
-
 ```yaml
 filesets:
-  rtl: {add: [rtl]}
-  models: {add: [vendor/models]}
+  rtl:
+    add: [rtl]
+    exclude: [rtl/unused]
+    incdirs: [include]
   testbench: {add: [tb]}
 
 targets:
   default: {filesets: [rtl], tops: [soc]}
-  synth: {filesets: [rtl], tops: [soc]}
-  verif: {filesets: [rtl, models], tops: [soc]}
-  sim: {filesets: [rtl, models, testbench], defines: [SIMULATION], tops: [soc_tb]}
-  sim-trace:
-    filesets: [rtl, models, testbench]
+  sim:
+    filesets: [rtl, testbench]
     defines: [SIMULATION]
-    tops: [soc_trace_tb]
-    dependency_targets:
-      demo.irq-router: trace-model
+    tops: [soc_tb]
 ```
 
-Omitting the target selects `default`. If a standard target is missing,
-Vectra uses the component's complete `default` definition. If there is no
-`default` definition either, the component contributes no local inputs
-from the manifest. An unknown custom target is an error.
-
-List tops explicitly. Omitting `tops` leaves the list empty. A positional top
-overrides the list for one invocation. Source export needs no top. Simulation
-and the optional check require one. Vectra leaves name resolution to the tool.
+- `vectra sources` selects `default`. Use `-t sim` to include the testbench.
+  Add [`--dev`](cli.md#development-dependencies) for verification packages.
+- **List tops explicitly.** Simulation and Slang need a top. A positional
+  top overrides `tops` for one run. File list export works without one.
+- Each target is complete. A target with no `filesets` adds no local files.
+  Use separate File Sets to [control compilation order](single-unit.md).
 
 ## Dependency targets
 
-| Requested target | Request sent to each direct RTL dependency |
+| Current target | Target requested from RTL dependencies |
 | --- | --- |
-| `default` or a custom target | `default` |
-| `lint`, `synth`, `fpga`, `verif` | Same target |
 | `sim` | `verif` |
+| `lint`, `synth`, `fpga`, `verif` | Same target |
+| `default` or a custom target | `default` |
 
-A component that falls back to `default` keeps forwarding the original
-mode from the table. For example, a dependency without `verif` uses its
-local `default` settings while still requesting `verif` from its dependencies.
-Use `dependency_targets` to override the table by Conan package name.
-In the example, `sim-trace` requests
-`trace-model` from `demo.irq-router` and `default` from other dependencies.
-Run `vectra icarus run -t sim-trace` to select this configuration. The short flag
-`-t` is an alias for `--target`.
+A missing standard target falls back to the local `default` or contributes
+no local inputs if that is also missing. **The original request still
+determines the next dependency target.** Unknown custom targets fail.
 
 ### Root overrides
 
-An explicit entry in the root's selected `dependency_targets` takes priority
-on every path to that package. The root can name direct or transitive RTL
-dependencies. Other components request targets for their direct dependencies.
-Without an explicit root entry, conflicting requests still fail. For example,
-writing `demo.stdlib: default` explicitly selects `default` for all consumers.
-Omitting the entry leaves the usual conflict check in place.
-
-```yaml
-targets:
-  synth:
-    filesets: [rtl]
-    dependency_targets:
-      demo.cpu: synth
-      demo.stdlib: fpga
-```
-
-Here Vectra selects `fpga` for `demo.stdlib` even if `demo.cpu` requests
-`synth`. If `demo.stdlib` lacks `fpga`, it uses its local `default` and
-still requests `fpga` downstream. The usual direct overrides apply there.
-
-Vectra warns about differing requests, even when both names would
-resolve to the same local `default`. This difference alone does not establish
-a design incompatibility. Unknown packages and unknown selected custom targets
-still fail. An override cannot restore excluded macros or change Conan options
-or versions.
-
-## Source paths
-
-Sources and search paths can be overridden independently of the layout.
-
-```yaml
-filesets:
-  rtl:
-    add: [config_pkg.sv, rtl]
-    exclude: [rtl/unused]
-    incdirs: [include]
-  fpga-io:
-    add: [board]
-    vlibs: [vendor/cells.v]
-targets:
-  fpga: {filesets: [rtl, fpga-io], tops: [soc], defines: [FPGA]}
-```
-
-### Paths and include directories
-
-`add` accepts an ordered mix of directories, files, and glob patterns.
-Listed directories are scanned recursively for `.sv` and `.v` files.
-Directory and glob discovery in a Git checkout skips paths ignored by
-`.gitignore`. Use an explicit file path in `add` to include an ignored file.
-`exclude` filters the candidates from `add` and `vlibs` in memory, including
-explicit files. It never starts a filesystem search. A directory match
-excludes its descendants. For example, `*.sv` matches files at the
-manifest root, `rtl/*.sv` matches files directly under `rtl`, and
-`**/debug.sv` matches at any depth. An unmatched `exclude` is allowed.
-Use `add` globs that match an input path. Relative paths are based on the
-manifest directory.
-Absolute paths, including shared storage, and
-`${NAME}` substitutions are supported. Substitutions can come
-from the process environment or the recipe's `source_variables_hook`.
-Declare `incdirs` on selected File Sets or their matching cases. By default
-these are the only include directories Vectra passes to the tool. To also
-search the whole tree of each selected RTL package, enable
-[`auto_incdirs`](single-unit.md#include-search) in `vectra.yaml`.
-For an include such as `"bus/defs.svh"`, declare the parent of `bus` in
-`incdirs` if it contains no headers of its own.
-
-Use `vlibs` for tool-side Verilog library lookup.
-`exclude` also filters the paths contributed by `vlibs`, including entries
-from matching cases. To exclude specific library files, list files or a glob
-such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
-searches that entire directory.
-
-### Leaf models
-
-Use `blackbox: true` for self-contained models such as a large collection of
-SRAMs. The EDA tool still gets every selected file and library. Package ordering and the optional check skip the model bodies.
+Set `dependency_targets` by Conan package name. For example, this target
+requests `trace-model` from the interrupt router and `default` elsewhere.
 
 ```yaml
 filesets:
   rtl: {add: [rtl]}
+  testbench: {add: [tb]}
+targets:
+  sim-trace:
+    filesets: [rtl, testbench]
+    tops: [soc_tb]
+    dependency_targets:
+      demo.irq-router: trace-model
+```
+
+The root can override direct or transitive RTL dependencies on every path.
+Other recipes can select targets for direct dependencies only. Conflicting
+requests fail unless the root explicitly chooses a target, in which case
+Vectra warns and uses that choice. Overrides leave Conan versions and options unchanged.
+
+## Source paths
+
+Paths are relative to `sources.yaml`. Absolute paths and `${NAME}` also work.
+A recipe's `source_variables_hook(self, root)` receives the manifest directory
+and can override environment values for that recipe.
+
+| Field | Selection rules |
+| --- | --- |
+| `add` | Files, globs or directories. Directories contribute `.sv` and `.v` recursively. List compiled headers explicitly or use a matching glob. |
+| `exclude` | Filter selected `add` and `vlibs` paths, including explicit files. A directory match removes its descendants. Unmatched exclusions are allowed. |
+| `incdirs` | Include search roots. For `"bus/defs.svh"`, list the parent of `bus`. See [automatic discovery](single-unit.md#include-search). |
+| `vlibs` | Pass library files with `-v` and whole directories with `-y`. To filter individual files, select them with a glob. |
+
+Git directory and glob searches respect `.gitignore`. An explicit file path
+can include an ignored file. `rtl/*.sv` matches one level, `rtl/**/*.sv`
+any depth. A glob in `add` must match.
+
+### Leaf models
+
+```yaml
+filesets:
   memories:
     blackbox: true
     add: ["mem/*.sv"]
     vlibs: [rom.v, banks]
-    modules: ["SRAM_*", "ROM_?", "BANK_[0-3]", fixed_ram]
+    modules: ["SRAM_*", fixed_ram]
 targets:
-  sim: {filesets: [rtl, memories], tops: [soc]}
+  default: {filesets: [memories]}
 ```
 
-The [Slang check](cli.md#slang) skips the files, libraries and include
-directories contributed by blackbox File Sets. Keep shared headers in a
-regular File Set. The optional `modules` list documents module names or
-patterns. Slang still reports unresolved references to these modules.
+Use `blackbox: true` for self-contained or encrypted models. Simulators
+receive the files. Package sorting skips their contents and [Slang](cli.md#slang)
+omits their files, libraries and include directories. Optional `modules`
+patterns document names only. Slang can still report unresolved references.
 
-Use the same `blackbox` flag for encrypted models. Keep those files out of
-textual includes. A preprocessor can still read a file included directly
-from ordinary HDL. The optional check cannot verify ports or parameters of
-a skipped model.
+**Keep shared headers in a regular File Set.** A direct HDL include can
+still cause the preprocessor to read an encrypted file.
 
 ## Conan options and build context
 
-A configurable CPU can declare an option on its Conan recipe.
-
-```python
-options = {"variant": ["small", "performance"]}
-default_options = {"variant": "performance"}
-```
-
-```yaml
-filesets:
-  rtl:
-    add: [rtl/common]
-    select:
-      - conan_option: variant
-        cases:
-          small: {add: [rtl/small]}
-          performance: {add: [rtl/performance]}
-
-targets:
-  default: {filesets: [rtl]}
-```
-
-For example a technology library can declare a `tracks` Conan option so the graph uses
-one track count consistently. Conan distinguishes the configurations by
-package ID. The same recipe and source tree can serve both configurations,
-including for a library whose HDL lives in Git or on shared storage. File
-Set selectors can also use options supplied by the flow.
+`select` applies one matching case per group, in order. This example uses
+the package's Conan option `tracks` and the simulator's `eda_vendor`.
 
 ```yaml
 filesets:
@@ -196,53 +117,16 @@ filesets:
           "4": {add: [models/4t]}
       - context: eda_vendor
         cases:
-          default: {add: [models/generic]}
-          cadence: {add: [models/cadence]}
-          synopsys: {add: [models/synopsys]}
-      - context: simulation_mode
-        cases:
           default: {}
-          gate: {add: [models/timing]}
-
+          icarus: {add: [models/icarus]}
+          cadence: {add: [models/cadence]}
 targets:
   verif: {filesets: [models]}
 ```
 
-Each group selects one Conan option or context field and requires a matching
-case. Vectra applies the chosen cases in the order of the groups in `select`.
-Within one File Set, put all cases for the same option or context field in one
-group. Reuse an identical selector list across File Sets with a YAML anchor.
+Declare each selector once per File Set. Quote numeric keys. Use `{}` for
+a case that adds nothing. The `default` context case applies only when the
+field is absent. A supplied value must match a case.
 
-```yaml
-filesets:
-  rtl:
-    add: [rtl]
-    select: &vendor_models
-      - context: eda_vendor
-        cases:
-          default: {}
-          cadence: {vlibs: [models/cadence]}
-  testbench:
-    add: [tb]
-    select: *vendor_models
-
-targets:
-  synth: {filesets: [rtl]}
-  sim: {filesets: [rtl, testbench]}
-```
-
-Use an empty case `{}` when a value needs no changes. Quote values such as
-`"4"` to match their string representation in Conan.
-
-The flow defines context option names, allowed values, and any CLI defaults.
-Every selected File Set in the graph receives the same context. If the flow
-omits an option, a selector uses its `default` case when declared or reports
-the missing option. A supplied value must match a case in each selected File
-Set that uses the option. Context selection leaves Conan package IDs unchanged.
-
-Keep the Conan profile or the recipe defaults that select component options
-with the flow configuration. The Conan lockfile pins recipe revisions.
-
-The Icarus and Xcelium commands supply `eda_vendor` values `icarus` and
-`cadence` respectively. See [compilation order](single-unit.md) for File Set
-boundaries and manually compiled headers.
+Icarus supplies `icarus` and Xcelium supplies `cadence`. Context applies
+across the graph without changing Conan package IDs.

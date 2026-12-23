@@ -1,51 +1,20 @@
 # Vectra
 
-Vectra prepares hardware projects from Conan packages. Each project checks in a
-`conanfile.py` and `conan.lock`. Conan resolves versions and options. Vectra
-makes the selected files available to local scripts and tools.
+Vectra uses Conan to prepare hardware projects for EDA tools. Each project
+declares its dependencies in `conanfile.py` and pins revisions in `conan.lock`.
 
-## Choose a recipe base
-
-Use `vectra.api` to write a `conanfile.py`. It exports the two recipe bases
-and `ComponentKind` for classifying RTL projects. Use the CLI to resolve
-dependencies, generate file lists, run tools and publish packages.
-
-| Base | `vectra install` | `vectra publish` |
+| Project | Recipe | What `vectra install` does |
 | --- | --- | --- |
-| [RtlRecipe](examples/projects/soc/rtl/conanfile.py) | Populate the dependency cache. Generate source lists later, on demand. | Record the Git checkout or package prepared models. |
-| [PackageRecipe](examples/projects/soc/backend/synth/conanfile.py) | Write direct inputs and paths to `.vectra/inputs.yaml`. | Check the project's output declaration and package existing results. |
+| RTL or simulation models | [RtlRecipe](examples/projects/soc/rtl/conanfile.py) | Downloads dependencies. Run `vectra sources` when you need a file list. |
+| DFT, synthesis, layout or other artifacts | [PackageRecipe](examples/projects/soc/backend/synth/conanfile.py) | Writes paths to direct inputs in `.vectra/inputs.yaml` for your scripts. |
 
-`RtlRecipe` extends `PackageRecipe`. DFT, synthesis, place and route, libraries
-and scripts can all use the same general recipe. Each recipe owns its version
-and declares [dependencies](docs/recipes.md#dependency-scopes) with Conan.
-Use `requires` for shared RTL and `test_requires` for local verification.
-Use `self.build_input()` for private inputs needed only to prepare an output.
-
-```python
-from vectra.api import PackageRecipe
-
-
-class Synthesis(PackageRecipe):
-    name = "demo.soc.be.netlist"
-    version = "2.0"
-    outputs = "output.yaml"
-
-    def requirements(self):
-        self.build_input("demo.soc.dft.output/1.3")
-        self.build_input("demo.cpu.be.result/3.0")
-```
-
-The prefix `demo.soc` helps people identify related packages. It implies no
-dependency or version constraint. The example creates two input groups,
-`dft.output` and `be.result`. A synthesis script reads their paths, invokes
-its tools and writes the outputs declared in `output.yaml`. Small recipes
-can list them directly, for example `outputs = {"netlist": "build/top.v"}`.
-Both forms give consumers the same [named artifacts](docs/recipes.md#outputs).
+**Your tools produce the results.** `vectra publish` records the RTL checkout
+or packages the files you declare in [`outputs`](docs/recipes.md#outputs).
 
 ## Try RTL locally
 
-Install Vectra from this checkout in a virtual environment. Configure a
-Conan profile first if the current Conan home lacks one.
+From a virtual environment in this checkout, run the following commands.
+Skip `conan profile detect` if you already have a default profile.
 
 ```sh
 python -m pip install .
@@ -54,20 +23,16 @@ mkdir example && cd example
 vectra init demo.counter.rtl
 echo 'module counter; endmodule' > counter.sv
 vectra lock
-vectra install
-vectra sources counter
+vectra sources
 ```
 
-Edit `sources.yaml` to select File Sets and name your tops. The `default`
-target is used when you omit `-t`. Packages are sorted by explicit
-SystemVerilog imports inside each File Set. Source generation runs without
-a compiler. Install `vectra[slang]` for a separate check or `vectra[edalize]`
-and Icarus Verilog for simulation.
+The last command prints the path to `counter.sv`. Edit `sources.yaml` to
+select files and tops. After changing dependencies, run `vectra lock`
+again and commit the updated lockfile.
 
 ## Guides
 
-- [Recipe examples, installation and publication](docs/recipes.md)
-- [RTL source selection](docs/sources-yaml.md) and [editor schema](schemas/sources.schema.json)
-- [Package ordering and include search](docs/single-unit.md)
-- [Command reference](docs/cli.md)
-- [Development and verification](docs/development.md)
+- [Recipes, dependency scopes and publication](docs/recipes.md)
+- [RTL targets and files](docs/sources-yaml.md) · [Compilation order](docs/single-unit.md)
+- [CLI, workspace, simulation and Slang](docs/cli.md)
+- [Development and testing](docs/development.md)

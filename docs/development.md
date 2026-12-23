@@ -2,21 +2,11 @@
 
 ## Local checks
 
-The repository pins Python 3.10 for development. uv installs
-`pyslang-py310==12.2.0` from PyPI. The distribution provides the
-`pyslang` module. Python 3.10 wheels are available for macOS and Linux
-x86-64. Other platforms may need a C++ toolchain to build from source.
+Use Python 3.10 and uv. Optional Git hooks run Ruff and actionlint.
+Enable them with `prek install` or `pre-commit install`.
 
 ```sh
 uv sync --frozen
-```
-
-Install prek with `uv tool install prek`, then activate the Git hooks with
-`prek install`. If you already use pre-commit, run `pre-commit install`.
-Ruff checks staged Python files using the project's locked environment.
-Actionlint checks staged YAML files in `.github/workflows/`.
-
-```sh
 uv run --frozen ruff check .
 uv run --frozen ruff format --check .
 uv run --frozen mypy
@@ -24,15 +14,22 @@ uv run --frozen pytest
 uv build
 ```
 
-Tests use separate Conan homes and temporary servers on local ports. CI
-requires 95% coverage across the unit and integration suites. To run only the
-tests marked as registry integration tests, run
-`uv run --frozen pytest -m 'conan_remote and not rtl_corpus'`.
+The default suite includes temporary Conan servers and isolated caches.
+CI requires 95% coverage. Benchmarks and the RTL corpus run separately.
 
-Two opt-in benchmarks measure installation of one cached dependency and
-sorting of 16 SystemVerilog packages in reverse import order. Each benchmark
-runs one warm-up round before timing.
-CI uploads its JSON report as the `api-performance` artifact.
+## Integration tests
+
+Run `uv run --frozen pytest -m 'conan_remote and not rtl_corpus'` for
+registry tests. The [SoC test](../tests/test_install.py) publishes the
+[example packages](../examples/projects) in dependency order.
+
+For external tests, install `vectra[testing]`. Start a local server with
+[`with environment(tmp_path) as env:`](../src/vectra/testing/sandbox.py)
+from `vectra.testing`. Call `env.new_catalog()` for a fresh consumer cache.
+
+## Benchmarks
+
+Measure cached installation and SystemVerilog package sorting.
 
 ```sh
 mkdir -p .benchmarks
@@ -41,50 +38,21 @@ uv run --frozen pytest tests/performance -m performance --benchmark-json=.benchm
 
 ## RTL corpus
 
-The dedicated `rtl-corpus` CI job runs tests marked `rtl_corpus` with Verilator.
-
-- The AXI-Lite crossbar test publishes pinned PULP AXI and common_cells releases
-  through a temporary Conan registry, resolves their RTL in a fresh cache, and
-  elaborates the upstream crossbar with two ports. It checks dependency
-  ordering, SystemVerilog packages, and target-specific inputs.
-- The CVA6 test uses the RV64 configuration in the PULP EDA Benchmarks 0.2.0
-  RTL archive. It splits the release filelist into a CVA6 project and four
-  Conan packages for AXI, common_cells, CVFPU and its divide/square-root unit.
-  It keeps the upstream order for scoped type references and passes all
-  196 RTL inputs to Verilator.
-- The Cheshire SoC test uses the same archive. It publishes the selected
-  benchmark dependencies as 24 Conan packages and resolves them from a fresh
-  cache. It verifies that shared packages such as AXI and common_cells
-  contribute their files once and elaborates the SoC with 434 RTL inputs.
-- The VeeR EH1 test generates the upstream AHB-Lite configuration with Perl
-  and compiles the core and its testbench with Verilator. Its first File Set contains only
-  `common_defines.vh` so its macros are visible to the packages and modules, as in
-  the upstream ModelSim single-unit configuration.
-  [Upstream VeeR EH1 configuration](https://github.com/chipsalliance/Cores-VeeR-EH1/blob/d04b1c7ae675a63dc4307cacfd10547ec937b928/veer.core)
-
-The [local single-unit corpus](../tests/rtl_corpus/single_unit/README.md)
-contains complete designs and small reproductions of
-ordering problems. Its files live in the repository. You can expand a project
-for inspection without running pytest or fetching any upstream checkouts.
+The [local designs](../tests/rtl_corpus/single_unit/README.md) need no downloads.
 
 ```sh
 uv run --frozen python -m tests.rtl_corpus.projects packet-router .build/packet-router
 uv run --frozen pytest tests/test_single_unit_projects.py
-uv run --frozen pytest -m rtl_corpus tests/rtl_corpus/test_synthetic_single_unit.py
 ```
 
-CI uses the Verilator 5.48 wheel. Run the same check locally with a compatible
-`verilator` or `verilator-cli` on your PATH.
+For the full suite including AXI, CVA6, Cheshire and VeeR EH1, install Perl
+and put `verilator` or `verilator-cli` on your PATH. Set `VECTRA_RTL_CORPUS_DIR`
+to reuse an existing corpus, or fetch it into `rtl-corpus/`.
 
 ```sh
 bash scripts/fetch-rtl-corpus.sh
 uv run --frozen pytest -m rtl_corpus tests/rtl_corpus
 ```
-
-The fetch script places the upstream checkouts and verified benchmark archive
-contents in the Git-ignored `rtl-corpus/` directory. The regular test suite
-excludes the `rtl_corpus` marker. To use checkouts in another directory, set
-`VECTRA_RTL_CORPUS_DIR` to that directory.
 
 ## Source schema
 
@@ -101,28 +69,3 @@ schema = json.dumps(SourcesManifest.model_json_schema(), indent=2, sort_keys=Tru
 Path("schemas/sources.schema.json").write_text(schema + "\n", encoding="utf-8")
 PY
 ```
-
-## Integration tests
-
-Install `vectra[testing]`. The `environment(tmp_path)` context starts a local
-Conan server and stops it when the test ends. Use `sandbox.new_catalog()` to
-retrieve a published result from a client with a separate cache.
-
-```python
-from pathlib import Path
-
-from vectra.testing import environment
-
-
-def test_published_artifact(tmp_path: Path, recipe_path: Path) -> None:
-    with environment(tmp_path) as env:
-        recipe = env.catalog.read_recipe(recipe_path)
-        published = env.catalog.publish(recipe)
-
-        downloaded = env.new_catalog().get(published.ref)
-        assert downloaded.files["cpu.gds"].is_file()
-```
-
-The `recipe_path` fixture supplies your checked-in recipe and its adjacent
-`conan.lock`. Prepare any dependencies and output files before publishing.
-[Multi-repository integration test](../tests/test_install.py)
