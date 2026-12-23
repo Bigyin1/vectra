@@ -42,6 +42,9 @@ dev = [
 [project.scripts]
 vectra = "vectra.tools.main:app"
 
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/README.md"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/vectra"]
 

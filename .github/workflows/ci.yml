@@ -17,6 +17,21 @@ jobs:
       - run: uv run --frozen ruff format --check .
       - run: uv run --frozen mypy
       - run: uv build
+      - name: Test the installed wheel without optional EDA tools
+        run: |
+          uv venv .core-test
+          uv export --frozen --no-emit-project --no-hashes > .core-test/constraints.txt
+          uv pip install --python .core-test/bin/python -c .core-test/constraints.txt dist/vectra-*.whl
+          source .core-test/bin/activate
+          python -c "from importlib.util import find_spec; assert find_spec('edalize') is None and find_spec('pyslang') is None"
+          cd "$(mktemp -d)"
+          export CONAN_HOME="$PWD/conan-home"
+          conan profile detect
+          mkdir demo && cd demo
+          vectra init demo.counter
+          echo 'module counter; endmodule' > counter.sv
+          vectra lock
+          vectra sources | grep -F counter.sv
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15
