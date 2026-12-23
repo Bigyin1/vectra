@@ -20,7 +20,7 @@ targets:
   default: {filesets: [rtl], tops: [soc]}
   synth: {filesets: [rtl], tops: [soc]}
   verif: {filesets: [rtl, models], tops: [soc]}
-  sim: {filesets: [rtl, models, testbench], defines: [SIMULATION]}
+  sim: {filesets: [rtl, models, testbench], defines: [SIMULATION], tops: [soc_tb]}
   sim-trace:
     filesets: [rtl, models, testbench]
     defines: [SIMULATION]
@@ -34,26 +34,9 @@ Vectra uses the component's complete `default` definition. If there is no
 `default` definition either, the component contributes no local inputs
 from the manifest. An unknown custom target is an error.
 
-When the target omits `tops`, Vectra discovers testbenches in the `testbench`
-File Set and other File Sets with `discover_tops: true`. By default, it
-matches `tb`, `tb_*` and `*_tb` against the filename without its directory or
-extension. Matching ignores case and preserves the spelling of the top.
-
-Each component sets its own `testbench_patterns` at the top level of
-`sources.yaml`. The list replaces the defaults for that component only.
-This example finds `Bus_Test.sv` and `check01.v` in `tb/`.
-
-```yaml
-testbench_patterns: ["*_test", "check??"]
-filesets:
-  testbench: {add: [tb]}
-targets:
-  sim: {filesets: [testbench]}
-```
-
-An empty pattern list disables discovery for this component. Explicit
-`tops` take priority, including `tops: []` to disable it for one target.
-Use explicit tops when module names differ from filenames.
+List tops explicitly. Omitting `tops` leaves the list empty. A positional top
+overrides the list for one invocation. Source export needs no top. Simulation
+and the optional check require one. Vectra leaves name resolution to the tool.
 
 ## Dependency targets
 
@@ -69,7 +52,7 @@ local `default` settings while still requesting `verif` from its dependencies.
 Use `dependency_targets` to override the table by Conan package name.
 In the example, `sim-trace` requests
 `trace-model` from `demo.irq-router` and `default` from other dependencies.
-Run `simulate -t sim-trace` to select this configuration. The short flag
+Run `vectra icarus run -t sim-trace` to select this configuration. The short flag
 `-t` is an alias for `--target`.
 
 ### Root overrides
@@ -150,8 +133,7 @@ searches that entire directory.
 ### Leaf models
 
 Use `blackbox: true` for self-contained models such as a large collection of
-SRAMs. The EDA tool still gets every selected file and library. PySlang skips
-the model bodies during ordering and validation.
+SRAMs. The EDA tool still gets every selected file and library. Package ordering and the optional check skip the model bodies.
 
 ```yaml
 filesets:
@@ -165,49 +147,17 @@ targets:
   sim: {filesets: [rtl, memories], tops: [soc]}
 ```
 
-For both `blackbox` and `encrypted`, `modules` accepts exact names and
+For `blackbox`, `modules` accepts exact names and
 case-sensitive shell globs. Vectra matches full module names reported missing
 by PySlang. It never infers names from paths. Use specific patterns, since
 a broad pattern can hide typos anywhere in the design. Leaving `modules`
 empty keeps unknown-module errors visible. A File Set contributes its names
 only if at least one source or library remains after selection and exclusions.
 
-A dependency may supply its own declared top through a matching `modules`
-entry. The root top still needs readable RTL. PySlang cannot check ports,
-parameters or internals of skipped modules. Keep their files out of textual
-includes and ordinary library search paths.
-
-Use separate File Sets and select them by target to choose which models
-to pass to the tool. A File Set can be either a black box or encrypted.
-
-### Encrypted models
-
-Put encrypted sources and libraries in their own File Set. The flag applies
-to all selected `add` and `vlibs` paths, including those from `select` cases.
-
-```yaml
-filesets:
-  rtl:
-    add: [top.sv]
-  cells:
-    encrypted: true
-    add: [vendor/secure.sv]
-    vlibs: [vendor/bundle.v, vendor/models]
-    modules: [secure_cell]  # optional
-targets:
-  default: {filesets: [rtl, cells], tops: [top]}
-```
-
-The tool receives the original sources, library files (`-v`) and library
-directories (`-y`). Vectra expands paths without parsing encrypted models
-and omits them from PySlang. When looking up missing modules, Vectra also
-skips encrypted paths removed by `exclude` or declared in unselected File Sets.
-
-Keep the top in readable RTL. Avoid textually
-including encrypted files from readable code, since an explicit
-`` `include `` can bypass input filtering.
-
-The [module name and glob rules](#leaf-models) also apply to encrypted models.
+Use the same `blackbox` flag for encrypted models. Keep those files out of
+textual includes. A preprocessor can still read a file included directly
+from ordinary HDL. The optional check cannot verify ports or parameters of
+a skipped model.
 
 ## Conan options and build context
 
@@ -303,51 +253,6 @@ context = BuildContext(eda_vendor="cadence", simulation_mode="gate")
 sources = source_list(catalog, recipe, target="verif", context=context)
 ```
 
-The stub flow exposes `eda_vendor` as a group option. Run
-`vectra-stub-rtl --eda-vendor cadence slang -t verif` to check the design and record the
-selected inputs and the context the flow supplied. See the
-[CLI reference](cli.md#register-the-commands-in-a-flow) to add options to a flow.
-`testbench_sources(catalog, recipe)` defaults to `sim` and
-returns one entry per local bench top.
-
-## Compilation order and tops
-
-Dependency inputs precede their consumers. Each target lists its File Sets in
-compilation order. Use separate File Sets to enforce an ordering boundary.
-
-```yaml
-filesets:
-  prelude: {add: [defines.svh]}
-  rtl:
-    add: [aliases.svh, rtl, "packages/*.sv"]
-    incdirs: [include]
-targets:
-  default: {filesets: [prelude, rtl]}
-```
-
-Here `defines.svh` compiles first. Vectra then [sorts all package files](single-unit.md#sort-packages-only)
-in `rtl` together, including packages from both the directory and the glob.
-They compile before `aliases.svh` and the remaining RTL sources. To compile
-a package in a header, add the header or a matching glob to `add`. Headers
-under `include` are available for textual inclusion.
-
-By default, each File Set contributes one sortable group. This includes
-explicit paths and additions from matching `select` cases. Other files retain
-their relative order. Each path appears once in the first File Set that
-selects it. Distinct paths can share a filename. The root project sets the
-ordering policy for all dependencies.
-
-Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
-publishes one logical design top across the resolved `synth`, `fpga`, and
-`verif` settings. Local simulation tops can be different. Libraries can omit
-tops. A positional top replaces the target's suggestions for that run.
-Vectra checks active module and program declarations after preprocessing
-and package ordering, including with `sort_packages: false`. Each selected top
-must belong to the component that selected it. An included or macro-generated
-declaration counts toward the input that introduced it. Source generation
-allows the tool to supply required parameters. The separate
-[validation step](single-unit.md#validate-a-list) needs parameter defaults.
-
-Use `vlibs` for instance lookup. To use a readable library model as a top, list
-the file explicitly in `add` and select the name in `tops`. Vectra never
-searches `vlibs` to locate a top.
+The Icarus and Xcelium commands supply `eda_vendor` values `icarus` and
+`cadence` respectively. See [compilation order](single-unit.md) for File Set
+boundaries and manually compiled headers.

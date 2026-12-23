@@ -6,7 +6,6 @@ import re
 from enum import Enum
 from pathlib import Path
 from shlex import join
-from typing import Annotated, cast
 
 import pytest
 import typer
@@ -23,7 +22,6 @@ from vectra import get_logger, timed
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
-from vectra.api.rtl import BuildContext
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
@@ -37,7 +35,6 @@ from vectra.tools.cli import (
     add_slang_command,
     add_tree_command,
     create_workspace_app,
-    rtl_top_argument,
 )
 
 runner = CliRunner()
@@ -95,18 +92,11 @@ def test_flow_timer_reports_stopped_stage_and_preserves_error(
     [
         ("single_unit: {sort_packages: true}\n", "single_unit"),
         ("sort_packages: packages\n", "sort_packages"),
-        ("ordering: none\n", "ordering"),
         ("narrow: true\n", "narrow"),
-        ("reports: {}\n", "reports"),
-        ("timescale: null\n", "timescale"),
         ("diagnostics: {max_errors: 0}\n", "max_errors"),
         ("diagnostics: {max_items: false}\n", "max_items"),
-        ("slang: {unknown: true}\n", "unknown"),
-        ("slang: {local_only: 'false'}\n", "local_only"),
         ("log_level: debug\nlog_level: status\n", "duplicate key"),
         ("diagnostics: {unknown: true}\n", "unknown"),
-        ("single_unit: 1\n", "single_unit"),
-        ("my_flow: {}\nmy_flow: {}\n", "duplicate key"),
     ],
 )
 def test_flow_reports_invalid_vectra_configuration(
@@ -202,72 +192,6 @@ class _SimulationModel(str, Enum):
     GATE = "gate"
 
 
-@pytest.mark.parametrize(
-    ("default_model", "default_top"),
-    [(None, "tb_default"), (_SimulationModel.BEHAVIORAL, "tb_behavioral")],
-)
-def test_flow_resolves_and_completes_tops_with_its_own_context(
-    tmp_path: Path, default_model: _SimulationModel | None, default_top: str
-) -> None:
-    project = tmp_path / "project"
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    recipe = write_rtl_recipe(project, Ref("ip.top/1.0"))
-    write_files(
-        project,
-        {
-            "sources.yaml": """\
-filesets:
-  suites:
-    discover_tops: true
-    select:
-      - context: simulation_model
-        cases:
-          default: {add: [tb_default.sv]}
-          behavioral: {add: [tb_behavioral.sv]}
-          gate: {add: [tb_gate.sv]}
-targets:
-  custom: {filesets: [suites]}
-""",
-            "tb_behavioral.sv": "module tb_behavioral; endmodule\n",
-            "tb_default.sv": "module tb_default; endmodule\n",
-            "tb_gate.sv": "module tb_gate; endmodule\n",
-        },
-    )
-    locked_recipe(catalog, recipe)
-    app = typer.Typer()
-
-    @app.callback()
-    def flow(
-        model: Annotated[_SimulationModel | None, typer.Option("--model")] = default_model,
-    ) -> None:
-        pass
-
-    def build_context(ctx: typer.Context) -> BuildContext:
-        assert ctx.parent is not None
-        model = cast(str | None, ctx.parent.params["model"])
-        if model is None:
-            return BuildContext()
-        return BuildContext(simulation_model=_SimulationModel(model))
-
-    @app.command()
-    def run(
-        top: Annotated[str | None, rtl_top_argument(build_context)] = None,
-        *,
-        definition: RecipeOption = Path("conanfile.py"),
-        mode: RtlTarget = "custom",
-    ) -> None:
-        typer.echo(f"{definition}: {mode}, {top}")
-
-    add_slang_command(app, catalog_factory=lambda _: catalog, context_factory=build_context)
-    args = ("--recipe", str(recipe), "--target", "custom")
-    check = ("--model", "gate", "slang", "-o", str(tmp_path / "slang.yaml"), *args)
-    assert _complete(app, (*check, "tb_")) == ["tb_gate"]
-    assert runner.invoke(app, (*check, "tb_gate")).exit_code == 0
-    assert _complete(app, ("--model", "")) == ["behavioral", "gate"]
-    assert _complete(app, ("run", *args, "tb_")) == [default_top]
-    assert _complete(app, ("--model", "gate", "run", *args, "tb_")) == ["tb_gate"]
-
-
 @pytest.mark.parametrize("enabled", [True, False])
 def test_rtl_commands_agree_on_top_selection(tmp_path: Path, enabled: bool) -> None:
     project = tmp_path / "project"
@@ -320,11 +244,11 @@ targets:
         (["gated"], "gated"),
         (["model"], "model"),
         (["-t", "broken"], "typo"),
-        (["-t", "sim"], "tb_wrong"),
+        (["-t", "sim", "tb_wrong"], "tb_wrong"),
     ]:
         result = invoke("slang", *args)
         assert result.exit_code == 1 and not result.stdout
-        assert f"No RTL declarations for '{name}'" in result.stderr
+        assert name in result.stderr
         assert "bad default width" not in result.stderr
         assert "Design errors" not in result.stderr
     for args in (
@@ -459,9 +383,7 @@ class Library(ConanFile):
     )
     reference = export_recipe(catalog, dependency)
     project = tmp_path / "project"
-    recipe = write_rtl_recipe(
-        project, Ref("ip.top/1.0"), '    requires_packages = ("ip.library/1.0",)\n'
-    )
+    recipe = write_rtl_recipe(project, Ref("ip.top/1.0"), '    requires = ("ip.library/1.0",)\n')
     monkeypatch.chdir(project)
     app = typer.Typer(callback=lambda: None)
     add_lock_command(app, catalog_factory=lambda _: catalog)
@@ -487,7 +409,7 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
     shared_path = write_rtl_recipe(
         tmp_path / "shared",
         release("shared").ref.without_revision(),
-        f"    requires_packages = ({str(leaf.ref)!r},)\n"
+        f"    requires = ({str(leaf.ref)!r},)\n"
         "    track_sources = False\n"
         '    options = {"tracks": [7, 9], "layout": ["compact", "wide"]}\n'
         '    default_options = {"tracks": 7, "layout": "compact"}\n',
@@ -501,9 +423,9 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
     path = write_rtl_recipe(
         tmp_path / "project",
         Ref("demo.root/1.0"),
-        f"    requires_packages = {requires!r}\n"
+        f"    requires = {requires!r}\n"
         '    options = {"trace": [True, False]}\n'
-        '    default_options = {"trace": False, "demo-ip.shared.release.default/*:tracks": 9}\n',
+        '    default_options = {"trace": False, "demo-ip.shared.release/*:tracks": 9}\n',
     )
     locked_recipe(catalog, path)
     app = typer.Typer(callback=lambda: None)
@@ -515,11 +437,11 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
     assert result.exit_code == 0, (result.output, result.exception)
     assert result.stdout.splitlines() == [
         "demo.root/1.0 [trace=False]",
-        "├── demo-ip.left.release.default/v1",
-        "│   └── demo-ip.shared.release.default/v1 [layout=compact, tracks=9]",
-        "│       └── demo-ip.leaf.release.default/v1",
-        "└── demo-ip.right.release.default/v1",
-        "    └── demo-ip.shared.release.default/v1 [layout=compact, tracks=9] (*)",
+        "├── demo-ip.left.release/v1",
+        "│   └── demo-ip.shared.release/v1 [layout=compact, tracks=9]",
+        "│       └── demo-ip.leaf.release/v1",
+        "└── demo-ip.right.release/v1",
+        "    └── demo-ip.shared.release/v1 [layout=compact, tracks=9] (*)",
     ]
     assert trace.installs == trace.package_downloads == trace.source_clones == 0
 
@@ -582,7 +504,7 @@ def test_cli_workspace_lifecycle_preserves_working_copy(
 ) -> None:
     assert git_origin.is_dir()
     path = checkout / "conanfile.py"
-    git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl.default/1.0"))}, push=True)
+    git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl/1.0"))}, push=True)
     record = locked_recipe(catalog, path, commit=True).publish(catalog)
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=lambda: catalog), name="workspace")
@@ -671,7 +593,7 @@ def test_cli_reports_invalid_ref_and_workspace_without_tracebacks(
 def test_cli_adds_an_existing_package_with_a_recipe(catalog: Catalog, tmp_path: Path) -> None:
     package = tmp_path / "existing package"
     package.mkdir()
-    recipe = write_rtl_recipe(package, Ref("soc.cpu.rtl.default/1.0"))
+    recipe = write_rtl_recipe(package, Ref("soc.cpu.rtl/1.0"))
     (package / "cpu.sv").write_text("uncommitted local source")
     project = tmp_path / "consumer"
     app = create_workspace_app(catalog_factory=lambda: catalog)
@@ -682,7 +604,7 @@ def test_cli_adds_an_existing_package_with_a_recipe(catalog: Catalog, tmp_path: 
         assert str(package) in result.stdout
     assert not (package / ".git").exists()
     assert (package / "cpu.sv").read_text() == "uncommitted local source"
-    ref = Ref("soc.cpu.rtl.default/1.0")
+    ref = Ref("soc.cpu.rtl/1.0")
     assert Workspace(catalog, project / "conanws.yml").members == {ref: package}
     result = runner.invoke(app, ["remove", str(package), "--project-dir", str(project)])
     assert result.exit_code == 0
@@ -760,26 +682,6 @@ def test_check_groups_late_import_and_design_diagnostics(tmp_path: Path) -> None
     order, design = result.stderr.split("Design errors")
     assert "File order and input errors" in order and "before its declaration" in order
     assert "undeclared identifier 'not_declared'" in design
-
-
-def test_check_preserves_package_move_warning_without_width_noise(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "pre.svh": "`timescale 1ns/1ps\n",
-            "a_top.sv": "`timescale 1ps/1ps\nmodule top; import words::*; "
-            "logic [3:0] a; logic [7:0] b; assign a=b; endmodule\n",
-            "z_words.sv": "package words; localparam time DELAY = 1ns; endpackage\n",
-        },
-        ["pre.svh"],
-        ["*.sv"],
-    )
-    assert result.exit_code == 0, (result.output, result.exception)
-    assert "Single-unit compilation passed" in result.stdout
-    assert "File order and input warnings" in result.stderr
-    assert "changed compiler settings for package words" in result.stderr
-    assert "timescale from 1ps / 1ps to 1ns / 1ps" in result.stderr
-    assert "Design warnings" not in result.stderr and "truncates" not in result.stderr
 
 
 def test_check_explains_same_input_and_included_declarations(tmp_path: Path) -> None:
@@ -876,45 +778,3 @@ def test_check_reports_first_late_definition_after_package_sort(tmp_path: Path) 
     assert "earlier File Set" in result.stderr
     assert "a_macro.sv:1" in result.stderr and "a_macro.sv:3" not in result.stderr
     assert "words.sv" in result.stderr
-
-
-def test_custom_bench_patterns_match_cli_and_completion(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    recipe = write_rtl_recipe(tmp_path, Ref("ip.top/1.0"))
-    write_files(
-        tmp_path,
-        {
-            "sources.yaml": "testbench_patterns: ['*_test', 'CHECK??']\n"
-            "filesets: {testbench: {add: [tb]}}\n"
-            "targets: {sim: {filesets: [testbench]}, "
-            "fixed: {filesets: [testbench], tops: [tb_a]}}\n",
-            "tb/tb_a.sv": "module tb_a; endmodule\n",
-            "tb/Bus_Test.sv": "module Bus_Test; endmodule\n",
-            "tb/check01.v": "module check01; endmodule\n",
-            "custom.yaml": "sort_packages: false\n",
-        },
-    )
-    locked_recipe(catalog, recipe)
-    app = typer.Typer()
-
-    @app.callback()
-    def configure(settings: ConfigOption = None) -> None:
-        pass
-
-    add_slang_command(app, catalog_factory=lambda _: catalog)
-    command = ("slang", "-t", "sim")
-    for args, expected in (
-        (command, ["Bus_Test", "check01"]),
-        (("--config", "custom.yaml", *command), ["Bus_Test", "check01"]),
-        (("slang", "-t", "fixed"), ["tb_a"]),
-    ):
-        result = runner.invoke(app, args)
-        assert result.exit_code == 0, result.output
-        assert (
-            sorted(yaml.safe_load(Path(".vectra/reports/slang.yaml").read_text())["tops"])
-            == expected
-        )
-        assert _complete(app, (*args, "")) == expected

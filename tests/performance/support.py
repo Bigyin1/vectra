@@ -30,7 +30,7 @@ class Dataset:
     edges: tuple[tuple[Ref, Ref], ...]
 
     def resolve(self, catalog: Catalog, *, lockfile: Path | None = None) -> Graph:
-        root = PackageInput(Ref(f"{self.namespace}.local.rtl.default/1.0"))
+        root = PackageInput(Ref(f"{self.namespace}.local.rtl/1.0"))
         return Graph(
             catalog,
             root,
@@ -97,7 +97,7 @@ class Registry:
     def _record(self, namespace: str, index: int, content: Content) -> PackageInput:
         kind = ("files", "scm", "both")[index % 3] if content == "mixed" else content
         return PackageInput(
-            Ref(f"{namespace}.node{index:03}.rtl.default/1.0"),
+            Ref(f"{namespace}.node{index:03}.rtl/1.0"),
             payload={"index": index},
             source=self.source if kind in {"scm", "both"} else None,
             files={"result.bin": self.artifact} if kind in {"files", "both"} else {},

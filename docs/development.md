@@ -1,7 +1,5 @@
 # Development and verification
 
-[Flow design](flow-design.md) · [Experimental stub flow](stub-flow.md)
-
 ## Local checks
 
 The repository pins Python 3.10 for development. uv installs
@@ -51,9 +49,8 @@ The dedicated `rtl-corpus` CI job runs tests marked `rtl_corpus` with Verilator.
 - The CVA6 test uses the RV64 configuration in the PULP EDA Benchmarks 0.2.0
   RTL archive. It splits the release filelist into a CVA6 project and four
   Conan packages for AXI, common_cells, CVFPU and its divide/square-root unit.
-  One glob selects the active core packages with unused variants excluded.
-  Vectra moves `config_pkg.sv` before its users inside this group and supplies
-  all 196 RTL inputs to Verilator.
+  It keeps the upstream order for scoped type references and passes all
+  196 RTL inputs to Verilator.
 - The Cheshire SoC test uses the same archive. It publishes the selected
   benchmark dependencies as 24 Conan packages and resolves them from a fresh
   cache. It verifies that shared packages such as AXI and common_cells
@@ -89,52 +86,6 @@ contents in the Git-ignored `rtl-corpus/` directory. The regular test suite
 excludes the `rtl_corpus` marker. To use checkouts in another directory, set
 `VECTRA_RTL_CORPUS_DIR` to that directory.
 
-## Core code map
-
-Flow code imports `Catalog`, `Workspace`, records and recipes from the
-corresponding `vectra.api` modules. Keep importing `PackageRecipe` and
-`RtlRecipe` from `vectra.api.recipes` in checked-in Conan recipes.
-
-Follow a request through these packages under `src/vectra`.
-
-- `_internal/conan` runs Conan 2.35 commands, captures diagnostics and
-  handles native graph data, locks, registry queries and workspaces.
-- `_internal/packages` maps that graph to Vectra records. A lookup can
-  return metadata alone, fetch files or locate a recipe inside a Git checkout.
-  Graph lookups use the version as part of the key and check any requested
-  revision against Conan's selection.
-- `api/recipes` implements Conan hooks for ordinary and RTL packages.
-  `_internal/publication` pins inputs, checks the upstream release and
-  snapshots declared artifacts for export and upload.
-- `tools/cli.py` exposes the reusable Typer commands. Shared options and
-  logging live in `tools/_options.py`, workspace commands in
-  `tools/_workspace.py`. Library callers can omit the CLI extra.
-- `testing/server.py` owns the temporary registry process.
-  `testing/configuration.py` prepares isolated client homes and profiles.
-  The stub flow exercises these APIs as an external consumer.
-
-
-## RTL code map
-
-Flow authors use `vectra.api.rtl` to collect a `SourceList` and
-`vectra.api.slang` to sort packages or check a design in either compilation
-mode. The [compilation guide](single-unit.md) shows both calls.
-
-Inside `vectra._internal.rtl`, follow the inputs through these modules.
-
-- `sources` reads one component's manifest, selects File Set cases and expands
-  paths. Shell completion uses this layer without resolving a Conan graph.
-- `resolution` selects dependency targets, runs component hooks and merges
-  sources in dependency order. The shared `model` module holds the tool inputs
-  and the original File Set boundaries.
-- `slang.pipeline` prepares inputs for a tool or checks a design. The driver
-  loads sources and reuses buffers after package moves. Compilation queries
-  supply active declarations, ownership and diagnostics.
-
-The `slang` CLI resolves raw inputs once and checks them with the configured
-package ordering. The CLI writes the YAML report. The Python API returns
-diagnostics in memory.
-
 ## Source schema
 
 Regenerate the editor schema after changing the `sources.yaml` model.
@@ -146,12 +97,12 @@ from pathlib import Path
 
 from vectra._internal.rtl.sources.manifest import SourcesManifest
 
-schema = json.dumps(SourcesManifest.model_json_schema(), indent=2)
+schema = json.dumps(SourcesManifest.model_json_schema(), indent=2, sort_keys=True)
 Path("schemas/sources.schema.json").write_text(schema + "\n", encoding="utf-8")
 PY
 ```
 
-## Integration tests for your flow
+## Integration tests
 
 Install `vectra[testing]`. The `environment(tmp_path)` context starts a local
 Conan server and stops it when the test ends. Use `sandbox.new_catalog()` to
@@ -174,4 +125,4 @@ def test_published_artifact(tmp_path: Path, recipe_path: Path) -> None:
 
 The `recipe_path` fixture supplies your checked-in recipe and its adjacent
 `conan.lock`. Prepare any dependencies and output files before publishing.
-[Multi-repository integration test](../tests/test_stub_flow.py)
+[Multi-repository integration test](../tests/test_install.py)

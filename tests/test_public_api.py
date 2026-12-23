@@ -15,7 +15,7 @@ def test_public_models_import_independently_of_conan(catalog: Catalog, tmp_path:
     recipe = tmp_path / "conanfile.py"
     recipe.write_text(
         "from vectra.api.recipes import PackageRecipe\nclass Project(PackageRecipe):\n"
-        '    name = "public.rtl.rtl.default"\n    version = "v1"\n'
+        '    name = "public.rtl.rtl"\n    version = "v1"\n'
     )
     create_lockfile(catalog, tmp_path)
     code = dedent("""
@@ -41,20 +41,22 @@ def test_public_models_import_independently_of_conan(catalog: Catalog, tmp_path:
         assert "networkx" not in sys.modules
         assert "pydantic" not in sys.modules
 
-        offline = records.Ref("public.offline.rtl.default/v1")
-        assert str(offline) == "public.offline.rtl.default/v1"
+        offline = records.Ref("public.offline.rtl/v1")
+        assert str(offline) == "public.offline.rtl/v1"
         assert "conan" not in sys.modules
 
-        from vectra.api.rtl import RtlPackage, source_list
+        from vectra.api.rtl import source_list
 
         assert "networkx" not in sys.modules
         assert "pydantic" not in sys.modules
-        assert callable(source_list) and callable(RtlPackage.physical_dependencies)
+        assert callable(source_list)
         assert find_spec("vectra.api.graph") is None
         assert not hasattr(records, "InstalledRecord")
         assert "conan" not in sys.modules
 
-        from vectra.api.slang import RtlDiagnostic, SlangReport, run_slang, sort_packages
+        from vectra.api.rtl import sort_packages
+        assert not any("slang" in module for module in sys.modules)
+        from vectra.api.slang import RtlDiagnostic, SlangReport, run_slang
 
         assert callable(run_slang) and callable(sort_packages)
         assert not SlangReport(()).failed
@@ -78,7 +80,7 @@ def test_public_models_import_independently_of_conan(catalog: Catalog, tmp_path:
         assert stored.payload["views"] == ("rtl", "timing")
         assert manifest == {"views": ["rtl", "timing"]}
         try:
-            instance.get(records.Ref("public.absent.rtl.default/v1"))
+            instance.get(records.Ref("public.absent.rtl/v1"))
         except errors.NotFound:
             pass
         else:

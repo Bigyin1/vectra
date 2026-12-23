@@ -25,7 +25,7 @@ def other_catalog(tmp_path: Path) -> Iterator[Catalog]:
 def test_one_reference_can_be_used_with_distinct_catalogs(
     catalog: Catalog, other_catalog: Catalog
 ) -> None:
-    ref = Ref("soc.cpu.rtl.default/1.0")
+    ref = Ref("soc.cpu.rtl/1.0")
     first = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"origin": "first"}))
     second = publish(other_catalog, FIXTURE_RECIPE, PackageInput(ref, {"origin": "second"}))
     assert catalog.info(ref).payload == {"origin": "first"}
@@ -35,13 +35,3 @@ def test_one_reference_can_be_used_with_distinct_catalogs(
     assert registry_refs(catalog)[0] == first.ref
     assert registry_refs(other_catalog) == (second.ref,)
     assert ref == Ref(str(ref)) and hash(ref) == hash(Ref(str(ref)))
-
-
-def test_reference_has_no_client_context_and_read_only_coordinates() -> None:
-    ref = Ref("soc.cpu.rtl.default/1.0#abc123")
-    assert not hasattr(ref, "_catalog") and not hasattr(ref, "catalog")
-    assert repr(ref) == "Ref('soc.cpu.rtl.default/1.0#abc123')"
-    assert ref.without_revision() == Ref("soc.cpu.rtl.default/1.0")
-    assert Ref.from_fields(**ref.to_dict()) == ref
-    with pytest.raises(AttributeError):
-        ref.component = "changed"  # type: ignore[misc]

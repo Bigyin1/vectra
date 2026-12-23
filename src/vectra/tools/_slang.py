@@ -10,28 +10,35 @@ from textwrap import indent
 import typer
 
 from .._internal.log_sections import error_limit, item_limit, strip_ansi_colors
+from .._internal.rtl.ordering import prepare_inputs
 from .._internal.rtl.slang.diagnostics import Rollup
 from .._internal.rtl.slang.pipeline import check_sources
-from .._internal.rtl.slang.timing import slang_run
+from .._internal.rtl.slang.timing import slang_run, timed
 from ..api.config import LogLevel, VectraConfig
 from ..api.errors import CatalogError
 from ..api.rtl import SourceList
-from ..api.slang import RtlDiagnostic, SlangReport
+from ..api.slang import RtlDiagnostic, SlangOptions, SlangReport
 from ._slang_report import write_report
 
 
 def run_check(
-    load_inputs: Callable[[], SourceList], config: VectraConfig, output: Path | None
+    load_inputs: Callable[[], SourceList],
+    config: VectraConfig,
+    output: Path | None,
+    *,
+    local_only: bool | None,
 ) -> None:
     """Capture input errors and Slang diagnostics in the same CLI report."""
-    from .._internal.rtl.slang.validation import InvalidTop
 
+    options = SlangOptions.from_config(config)
+    if local_only is not None:
+        options = options.model_copy(update={"local_only": local_only})
     with slang_run() as trace:
         try:
             trace.inputs = load_inputs()
-            report = check_sources(trace.inputs, sort_packages=config.sort_packages, trace=trace)
-        except InvalidTop as error:
-            report = error.report
+            with timed("package_order"):
+                ordered = prepare_inputs(trace.inputs, sort_packages=config.sort_packages)
+            report = check_sources(ordered, options=options, trace=trace)
         except (CatalogError, OSError, ValueError, TypeError) as error:
             text = str(error)
             issue = RtlDiagnostic(
@@ -39,7 +46,7 @@ def run_check(
             )
             report = SlangReport((issue,))
     show_check(report, single_unit=config.single_unit, verbose=config.log_level == LogLevel.DEBUG)
-    write_report((output or config.slang.report).expanduser(), config, trace, report)
+    write_report((output or options.report).expanduser(), config, trace, report, options=options)
     if report.failed:
         raise typer.Exit(1)
 

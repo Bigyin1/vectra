@@ -62,9 +62,7 @@ class Ownership:
     """Index the component that supplied each compilation input."""
 
     def __init__(self, sources: SourceList) -> None:
-        self.root = next(
-            (scope.component for scope in sources._layout.top_scopes if scope.tops is None), None
-        )
+        self.root = sources._layout.root
         self.files = {
             path: block.component for block in sources._layout.groups for path in block.files
         }

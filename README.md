@@ -1,72 +1,62 @@
 # Vectra
 
-Vectra is a Python library for building hardware flows. It resolves stage inputs
-at the required revisions, assembles RTL source lists for EDA tools, and
-publishes stage outputs for downstream teams.
+Vectra prepares hardware projects from Conan packages. Each project checks in a
+`conanfile.py` and `conan.lock`. Conan resolves versions and options. Vectra
+makes the selected files available to local scripts and tools.
 
-The RTL package sets the component version and points to a Git commit.
-A version of a soft IP or hard macro can have multiple RTL recipe revisions.
-DFT and backend teams can work in separate repositories and publish one result
-per stage and component version. Each result records the exact RTL revision
-it used. Conan fetches packages and resolves dependencies from lockfiles.
-Your flow defines the stages, runs the EDA tools, and selects the
-artifacts to pass downstream.
+## Choose a recipe base
 
-Declare shared dependencies in the component's primary package. Downstream
-stages inherit them through `upstream` and declare their own inputs in their
-recipes. Technology libraries and compiled memory configurations have their own
-primary packages. Their RTL models and physical views can be packaged or
-stored on NFS.
+| Base | `vectra install` | `vectra publish` |
+| --- | --- | --- |
+| [RtlRecipe](examples/projects/soc/rtl/conanfile.py) | Populate the dependency cache. Generate source lists later, on demand. | Record the Git checkout or package prepared models. |
+| [PackageRecipe](examples/projects/soc/backend/synth/conanfile.py) | Write direct inputs and paths to `.vectra/inputs.yaml`. | Check the project's output declaration and package existing results. |
 
-```mermaid
----
-config:
-  layout: elk
-  flowchart:
-    curve: linear
-  elk:
-    lineHops: arc
----
-flowchart LR
-    soft["Soft IP"]
-    memory["Compiled SRAM"]
-    tech["Technology library"]
-    scripts["Private Tcl scripts"]
+`RtlRecipe` extends `PackageRecipe`. DFT, synthesis, place and route, libraries
+and scripts can all use the same general recipe. Each recipe owns its version
+and declares its dependencies with Conan `requires`.
 
-    subgraph component["Example component · 1.0"]
-        rtl["Primary RTL package"] --> dft["DFT-ready RTL"]
-        dft --> netlist["Netlist"] --> physical["Backend result · GDS"]
-    end
+```python
+from vectra.api.recipes import PackageRecipe
 
-    soft --> rtl
-    memory --> rtl
-    tech --> rtl
-    scripts --> netlist
+
+class Synthesis(PackageRecipe):
+    name = "demo.soc.be.netlist"
+    version = "2.0"
+    requires = ("demo.soc.dft.output/1.3", "demo.cpu.be.result/3.0")
+    output_schema = "output.yaml"
 ```
 
-## Build your own flow
+The prefix `demo.soc` helps people identify related packages. It implies no
+dependency or version constraint. The example creates two input groups,
+`dft.output` and `be.result`. A synthesis script reads their paths, invokes
+its tools and writes the outputs declared in `output.yaml`.
 
-1. Define the RTL component in `conanfile.py`. List RTL paths in
-   `sources.yaml` and declare tops and defines for the targets that need them.
-2. Declare the outputs of previous stages in `upstream` and add stage-specific
-   dependencies such as shared Tcl scripts.
-3. Resolve inputs with Vectra in your Python CLI and pass them to the tools.
-   By default, Vectra uses PySlang to sort packages within each File Set.
-   Run [`slang`](docs/single-unit.md#validate-a-list)
-   separately to require a clean PySlang compilation.
-   For physical linting from the RTL CLI, use the same component graph to
-   collect RTL source files alongside Liberty and LEF views.
-4. Publish completed stage outputs from CI. Downstream teams retrieve them
-   using their declared dependencies and the checked-in `conan.lock`.
+## Try RTL locally
 
-Use Python 3.10 or later, uv, and a configured Conan 2.35 profile.
-Run `uv sync --frozen` to install Vectra and its dependencies, including
-[PySlang](docs/development.md#local-checks). Configure a Conan remote for publishing.
+Install Vectra from this checkout in a virtual environment. Configure a
+Conan profile first if the current Conan home lacks one.
 
-- [Project plan and architecture](docs/plan.md)
-- [Organizing a flow with Vectra](docs/flow-design.md)
-- [RTL source lists](docs/sources-yaml.md)
-- [RTL compilation modes, ordering and validation](docs/single-unit.md)
-- [Vectra CLI commands and options](docs/cli.md)
-- [Experimental stub flow with diagrams](docs/stub-flow.md)
-- [Vectra development and verification](docs/development.md)
+```sh
+python -m pip install .
+conan profile detect
+mkdir example && cd example
+vectra init demo.counter.rtl
+echo 'module counter; endmodule' > counter.sv
+vectra lock
+vectra install
+vectra sources counter
+```
+
+Edit `sources.yaml` to select File Sets and name your tops. The `default`
+target is used when you omit `-t`. Packages are sorted by explicit
+SystemVerilog imports inside each File Set. Source generation runs without
+a compiler. Install `vectra[slang]` for a separate check or `vectra[edalize]`
+and Icarus Verilog for simulation.
+
+## Guides
+
+- [Recipe examples, installation and publication](docs/recipes.md)
+- [RTL source selection](docs/sources-yaml.md) and [editor schema](schemas/sources.schema.json)
+- [Package ordering and include search](docs/single-unit.md)
+- [CLI and Python examples](docs/cli.md)
+- [Development and verification](docs/development.md)

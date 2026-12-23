@@ -42,7 +42,6 @@ _timings: ContextVar[dict[str, float] | None] = ContextVar("rtl_timings", defaul
 _PHASES = {
     "initial_compile": "Parsing RTL with PySlang",
     "package_order": "Ordering packages",
-    "recompile": "Recompiling reordered inputs",
     "diagnostics": "Analyzing RTL inputs",
 }
 

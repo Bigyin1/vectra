@@ -65,25 +65,15 @@ def _selector_key(selector: Selector) -> tuple[str, str]:
 class FileSet(FileSelection):
     """A named group of source files with optional configuration alternatives."""
 
-    encrypted: bool = Field(
-        default=False, description="Pass these sources and Verilog libraries only to the EDA tool."
-    )
     blackbox: bool = Field(
-        default=False, description="Skip leaf models in PySlang and keep them for the EDA tool."
+        default=False,
+        description="Keep these files for the EDA tool and skip their contents during analysis.",
     )
     modules: list[TopName] = Field(
         default_factory=list,
-        description="Case-sensitive module names or globs for encrypted or blackbox models.",
+        description="Case-sensitive module names or globs for blackbox models.",
     )
     select: list[Selector] = Field(default_factory=list)
-    discover_tops: bool | None = Field(
-        default=None,
-        description="Discover testbench tops by filename. Enabled by default for testbench.",
-    )
-
-    @property
-    def skip_pyslang(self) -> bool:
-        return self.encrypted or self.blackbox
 
     def all_selections(self) -> Iterable[FileSelection]:
         """Include inactive cases when binding paths and protecting vendor models."""
@@ -93,10 +83,8 @@ class FileSet(FileSelection):
 
     @model_validator(mode="after")
     def _check_select(self) -> Self:
-        if self.encrypted and self.blackbox:
-            raise ValueError("Choose either encrypted: true or blackbox: true for a File Set")
-        if self.modules and not self.skip_pyslang:
-            raise ValueError("modules requires encrypted: true or blackbox: true")
+        if self.modules and not self.blackbox:
+            raise ValueError("modules requires blackbox: true")
         seen: set[tuple[str, str]] = set()
         for selector in self.select:
             kind, field = _selector_key(selector)
@@ -146,7 +134,6 @@ class FileInputs:
     vlibs: tuple[Path, ...]
     add: tuple[str, ...]
     excluded_files: tuple[Path, ...] = ()
-    encrypted: bool = False
     blackbox: bool = False
     modules: tuple[str, ...] = ()
 
@@ -162,9 +149,9 @@ def resolve_fileset(
     selected = (definition, *cases)
     add = tuple(entry for item in selected for entry in item.add)
     excluded = paths.exclusions(entry for item in selected for entry in item.exclude)
-    omitted: dict[Path, None] | None = None if definition.skip_pyslang else {}
+    omitted: dict[Path, None] | None = None if definition.blackbox else {}
     candidates = source_candidates(
-        paths, paths.matches(add, name=name), prune=excluded if definition.skip_pyslang else None
+        paths, paths.matches(add, name=name), prune=excluded if definition.blackbox else None
     )
     files = tuple(dict.fromkeys(filtered_paths(paths, candidates, excluded, omitted)))
     incdirs = _include_dirs(paths, (path for item in selected for path in item.incdirs or ()))
@@ -178,7 +165,6 @@ def resolve_fileset(
         libraries,
         add,
         tuple(omitted or ()),
-        encrypted=definition.encrypted,
         blackbox=definition.blackbox,
         modules=tuple(definition.modules) if files or libraries else (),
     )
@@ -188,7 +174,7 @@ def unselected_inputs(
     paths: SourcePaths, definition: FileSet, cases: tuple[FileSelection, ...]
 ) -> tuple[Path, ...]:
     """Collect declarations that may explain intentionally missing modules."""
-    if definition.skip_pyslang:
+    if definition.blackbox:
         return ()
     selected = (definition, *cases)
     excluded = paths.exclusions(

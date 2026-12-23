@@ -12,7 +12,7 @@ from ....api.errors import InvalidPackage
 from ....api.records import Record, Ref
 from ...log_sections import section
 from ...packages.graph import Graph
-from ..metadata import has_rtl_inputs, is_macro_primary
+from ..metadata import has_rtl_inputs, is_macro
 from ..model import RtlTarget, TargetOverride
 from ..sources.manifest import SelectedTarget
 from .component import ComponentSources, declared_sources, working_sources
@@ -36,7 +36,7 @@ def select_components(
         graph.root_ref,
         target if target is not None else RtlTarget.DEFAULT,
     )
-    dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
+    dependencies, macros = rtl_dependencies(graph, exclude_macros=exclude_macros)
     log.debug(
         "Selected %d RTL dependencies (exclude macros: %s)", len(dependencies), exclude_macros
     )
@@ -47,10 +47,6 @@ def select_components(
         else working_sources(recipe, target)
     )
     if top is not None:
-        if root.fixed_top is not None and root.fixed_top != top:
-            raise InvalidPackage(
-                f"Hard macro or compiled memory {graph.root_ref} fixes RTL top {root.fixed_top!r}"
-            )
         root = replace(root, fixed_top=top)
     root_targets = root.configuration.definition.dependency_targets
     if root_targets:
@@ -68,7 +64,7 @@ def _validate_root_targets(
     unknown = root_targets.keys() - {record.ref.package_name for record in dependencies}
     if unknown and exclude_macros:
         # A physical run may omit whole macro subtrees from the same manifest.
-        all_rtl, _ = _rtl_dependencies(graph, exclude_macros=False)
+        all_rtl, _ = rtl_dependencies(graph, exclude_macros=False)
         unknown.difference_update(record.ref.package_name for record in all_rtl)
     if unknown:
         names = ", ".join(sorted(unknown))
@@ -173,11 +169,7 @@ def _fetch_sources(
     return {record.ref: record for record in graph.get_with_sources(refs)}
 
 
-def macro_dependencies(graph: Graph) -> tuple[Ref, ...]:
-    return _rtl_dependencies(graph, exclude_macros=True)[1]
-
-
-def _rtl_dependencies(
+def rtl_dependencies(
     graph: Graph, *, exclude_macros: bool
 ) -> tuple[tuple[Record, ...], tuple[Ref, ...]]:
     visible = {record.ref for record in _rtl_children(graph, graph.root_ref)}
@@ -187,7 +179,7 @@ def _rtl_dependencies(
         if ref not in visible:
             continue
         record = graph.info(ref)
-        if is_macro_primary(record):
+        if is_macro(record):
             macros.append(ref)
             if exclude_macros:
                 continue

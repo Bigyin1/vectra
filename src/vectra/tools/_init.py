@@ -21,7 +21,7 @@ _IGNORED = (
     ".venv/",
     "__pycache__/",
     ".build/",
-    ".vectra/reports/",
+    ".vectra/",
     "vectra.log",
 )
 
@@ -52,10 +52,8 @@ def _gitignore_additions(text: str) -> str:
 
 def _recipe(package: str, version: str) -> str:
     ref = Ref(f"{package}/{version}")
-    if ref.team or ref.revision:
-        raise ValueError(
-            "Expected an RTL component name namespace.component and a version without a revision"
-        )
+    if ref.team not in (None, "rtl") or ref.type or ref.revision:
+        raise ValueError("Expected namespace.component[.rtl] and a version without a revision")
     template = Template((_TEMPLATES / "conanfile.py.in").read_text(encoding="utf-8"))
     return template.substitute(name=ref.package_name, version=ref.version)
 

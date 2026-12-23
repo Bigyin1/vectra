@@ -1,4 +1,4 @@
-"""Reusable Typer commands; requires the vectra[cli] optional dependency."""
+"""Typer commands for Vectra."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -13,7 +13,7 @@ from ..api.catalog import Catalog
 from ..api.errors import InvalidPackage
 from ..api.recipes import RtlRecipe
 from ..api.rtl import BuildContext, SourceList
-from ._completion import RtlTarget, RtlTop, _empty_build_context, rtl_top_argument
+from ._completion import RtlTarget, RtlTop, _empty_build_context
 from ._init import RtlInitContext, initialize_project
 from ._options import (
     ConfigOption,
@@ -24,7 +24,6 @@ from ._options import (
     command_errors,
     vectra_config,
 )
-from ._slang import run_check
 from ._tree import dependency_tree
 from ._workspace import create_workspace_app
 
@@ -53,7 +52,8 @@ def add_init_rtl_project_command(
     @app.command(name)
     def init_rtl_project(
         package: Annotated[
-            str | None, typer.Argument(help="namespace.component (default local.<directory>).")
+            str | None,
+            typer.Argument(help="namespace.component[.rtl] (default local.<directory>)."),
         ] = None,
         *,
         version: Annotated[str, typer.Option(help="Initial Conan version.")] = "0.1.0",
@@ -66,9 +66,7 @@ def add_init_rtl_project_command(
             project = initialize_project(project_dir.resolve(), package, version)
             if post_init is not None:
                 post_init(project)
-            typer.echo(
-                "Next, review the files and run the flow's lock command in the project directory."
-            )
+            typer.echo("Next, review the files and run vectra lock in the project directory.")
 
 
 def add_lock_command(
@@ -109,7 +107,7 @@ def add_slang_command(
     @app.command()
     def slang(  # noqa: PLR0913 - Each option maps to a CLI parameter.
         ctx: typer.Context,
-        top: Annotated[str | None, rtl_top_argument(context_factory)] = None,
+        top: RtlTop = None,
         *,
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
@@ -124,10 +122,9 @@ def add_slang_command(
         output: _SlangOutput = None,
     ) -> None:
         """Check the selected RTL and write a Slang diagnostics report."""
+        from ._slang import run_check
+
         config = vectra_config(ctx)
-        if local_only is not None:
-            options = config.slang.model_copy(update={"local_only": local_only})
-            config = config.model_copy(update={"slang": options})
 
         def load_inputs() -> SourceList:
             catalog = catalog_factory(ctx)
@@ -142,7 +139,7 @@ def add_slang_command(
             )
 
         with command_errors():
-            run_check(load_inputs, config, output)
+            run_check(load_inputs, config, output, local_only=local_only)
 
 
 def add_tree_command(
@@ -172,6 +169,5 @@ __all__ = [
     "add_slang_command",
     "add_tree_command",
     "create_workspace_app",
-    "rtl_top_argument",
     "vectra_config",
 ]

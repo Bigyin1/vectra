@@ -1,6 +1,3 @@
-# Match testbench filename stems in File Sets with top discovery.
-# testbench_patterns: ["tb", "tb_*", "*_tb"]
-
 # Paths are relative to this file. Start with all RTL in the repository.
 filesets:
   rtl:
@@ -9,6 +6,11 @@ filesets:
     # exclude: [rtl/unused]
     # incdirs: [include]
     # vlibs: [vendor/cells]
+
+  # vendor_models:
+  #   blackbox: true
+  #   vlibs: [vendor/cells]
+  #   modules: ["CELL_*"]
 
   # testbench:
   #   add: [tb]
@@ -33,7 +35,7 @@ targets:
   #     demo.cells: fpga
 
   # Enable the testbench File Set above before using sim.
-  # Omit tops to discover names using testbench_patterns.
+  # List testbench modules explicitly.
   # sim:
   #   filesets: [rtl, testbench]
   #   defines: [SIMULATION]

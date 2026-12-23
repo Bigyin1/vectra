@@ -22,10 +22,10 @@ def test_default_retrieval_batches_the_tree_and_preserves_snapshot(
     artifact = tmp_path / "report"
     artifact.write_text("original")
     leaf = publish(
-        catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.z-leaf.rtl.default/1.0"), source=checkout)
+        catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.z-leaf.rtl/1.0"), source=checkout)
     )
     root = PackageInput(
-        Ref("soc.a-root.rtl.default/1.0"),
+        Ref("soc.a-root.rtl/1.0"),
         source=checkout,
         files={"report": artifact},
     )
@@ -53,7 +53,7 @@ def test_default_retrieval_batches_the_tree_and_preserves_snapshot(
 
 
 def test_empty_local_graph_defaults_do_not_run_conan(catalog: Catalog) -> None:
-    graph = Graph(catalog, PackageInput(Ref("soc.empty.rtl.default/1.0")))
+    graph = Graph(catalog, PackageInput(Ref("soc.empty.rtl/1.0")))
     with patch.object(catalog._client, "run", side_effect=AssertionError("Unexpected I/O")):
         assert graph.dependencies() == ()
         assert graph.get() == graph.get_with_sources() == ()

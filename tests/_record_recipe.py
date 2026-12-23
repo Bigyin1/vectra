@@ -16,6 +16,12 @@ class FixtureRecipe(PackageRecipe):
         else:
             super().init()
 
+    def requirements(self) -> None:
+        refs = (self.conan_data or {}).get("requires")
+        if isinstance(refs, list):
+            for ref in refs:
+                self.requires(ref)
+
     def export(self) -> None:
         super().export()
         update_conandata(self, {"ref": f"{self.name}/{self.version}"})

@@ -68,27 +68,15 @@ class StoredRecipe:
             raise ValueError("Vectra metadata must be a mapping")
         if any(name in value for name in ("source", "source_path", "scm")):
             raise ValueError("Git source must be stored in Conan SCM metadata")
-        component_kind, primary_ref = self._read_lineage(value)
+        kind = value.get("component_kind")
         return Record(
             expected,
             value["payload"],
-            component_kind=component_kind,
-            primary_ref=primary_ref,
+            component_kind=ComponentKind(kind) if kind is not None else None,
             file_names=self._read_file_names(value.get("files", [])),
             has_source=has_source,
             _external_files=self._read_external_files(value.get("external_files", {})),
             _is_editable=self.is_editable,
-        )
-
-    @staticmethod
-    def _read_lineage(value: Mapping[str, object]) -> tuple[ComponentKind | None, Ref | None]:
-        kind = value.get("component_kind")
-        primary = value.get("primary_ref")
-        if primary is not None and not isinstance(primary, str):
-            raise ValueError("Primary package reference must be a string")
-        return (
-            ComponentKind(kind) if kind is not None else None,
-            Ref(primary) if primary is not None else None,
         )
 
     @staticmethod
@@ -138,7 +126,7 @@ class StoredRecipe:
             if package.folders.source_folder is None:
                 raise CatalogError(f"Package source directory is unavailable for {self.reference}")
             source = Path(package.folders.source_folder) / "source"
-        binary = package.pref.repr_notime() if self.record._packaged_names else None
+        binary = package.pref.repr_notime()
         return self.record._with_contents(source=source, files=files, binary_ref=binary)
 
     def _installed_files(self, package: NativePackage) -> dict[str, Path]:

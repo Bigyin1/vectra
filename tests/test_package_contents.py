@@ -37,7 +37,7 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref.from_fields("soc", "parent", "rtl", "default", "1.0"),
+            Ref.from_fields("soc", "parent", "rtl", None, "1.0"),
         ),
         dependencies=(leaf.ref,),
     )
@@ -51,7 +51,7 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         assert Graph(reader, Ref.from_fields(**parent.ref.to_dict())).dependencies() == (metadata,)
         graph = Graph(
             reader,
-            PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0")),
+            PackageInput(Ref.from_fields("soc", "top", "rtl", None, "1.0")),
             dependencies=(parent.ref,),
         )
         assert metadata in graph.records
@@ -119,7 +119,7 @@ def test_source_presence_and_source_readiness_are_distinct(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
+            Ref.from_fields("soc", "cpu", "rtl", None, "1.0"),
             source=checkout,
         ),
     )
@@ -164,7 +164,7 @@ def test_missing_package_file_is_not_reported_as_installed(
     "attribute", ["ref", "payload", "file_names", "has_source", "files", "source"]
 )
 def test_metadata_and_installed_fields_are_read_only(attribute: str) -> None:
-    metadata = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), {"value": [1]})
+    metadata = Record(Ref.from_fields("soc", "cpu", "rtl", None, "1.0"), {"value": [1]})
     ready = metadata._with_contents()
     if attribute in ("ref", "payload", "file_names", "has_source"):
         with pytest.raises(AttributeError):
@@ -184,7 +184,7 @@ def test_installed_record_requires_the_declared_contents() -> None:
 
 def test_installation_reuses_the_immutable_payload() -> None:
     payload: JSON = {"nested": [1, 2]}
-    metadata = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), payload)
+    metadata = Record(Ref.from_fields("soc", "cpu", "rtl", None, "1.0"), payload)
     ready = metadata._with_contents()
     assert ready.payload is metadata.payload
 

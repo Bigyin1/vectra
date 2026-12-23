@@ -1,6 +1,5 @@
 """Flow-independent diagnostics and RTL reports through the public entry points."""
 
-import logging
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +17,7 @@ from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.rtl import BuildContext, source_list
-from vectra.api.slang import run_slang
+from vectra.api.slang import SlangOptions, run_slang
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
     ConfigOption,
@@ -33,7 +32,7 @@ def test_invalid_timescale_names_the_config_setting(tmp_path: Path, scale: str) 
     path = tmp_path / "vectra.yaml"
     path.write_text(f"slang: {{timescale: {scale}}}\n")
     with pytest.raises(InvalidPackage, match="timescale"):
-        VectraConfig.load(path)
+        SlangOptions.from_config(VectraConfig.load(path))
 
 
 def test_slang_can_require_explicit_timescales(tmp_path: Path) -> None:
@@ -166,32 +165,6 @@ diagnostics: {file_links: false}
     assert not Path(".vectra/reports").exists()
 
 
-def test_flow_log_file_keeps_package_warnings_visible_without_handlers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    path = write_rtl_recipe(tmp_path / "project", Ref("demo.words/1.0"))
-    write_files(
-        path.parent,
-        {
-            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
-            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
-            "top.sv": "module top; endmodule\n",
-            "config.sv": "`define ENABLED\n",
-            "words.sv": "`ifdef ENABLED\npackage words; endpackage\n`endif\n",
-        },
-    )
-    recipe = locked_recipe(catalog, path)
-    log = tmp_path / "run.log"
-    logger = logging.getLogger("vectra")
-    monkeypatch.setattr(logger, "propagate", False)
-    monkeypatch.setattr(logger, "handlers", [])
-    source_list(catalog, recipe, config=VectraConfig(log_file=log))
-    assert "changes active syntax" in capsys.readouterr().err
-    assert "changes active syntax" in log.read_text()
-    assert not logger.handlers
-
-
 def _slang_report(
     catalog: Catalog, path: Path, directory: Path, settings: str = "", *args: str
 ) -> dict[str, Any]:
@@ -226,7 +199,7 @@ targets:
   synth: {filesets: [spares, rtl], tops: [top]}
 """,
             "spare.sv": "module spare; endmodule\n",
-            "rtl/a_words.svh": "package words; typedef base::word_t t; endpackage\n",
+            "rtl/a_words.svh": "package words; import base::*; typedef word_t t; endpackage\n",
             "rtl/b_base.sv": '`include "sub/defs.svh"\n`include "defs.svh"\n'
             "package base; typedef logic [`W-1:0] word_t; endpackage\n",
             "inc/sub/defs.svh": '`ifndef DONE\n`define DONE\n`include "width.vh"\n`endif\n',
@@ -242,7 +215,6 @@ targets:
         ("spares", ["spare.sv"]),
         ("rtl", ["rtl/a_words.svh", "rtl/*.sv*", "rtl", "top.sv"]),
     ]
-    assert unit["timings_ms"]["dependency_graph"] <= unit["timings_ms"]["package_order"]
     assert unit["package_moves"] == [
         {
             "file": str(root / "rtl/b_base.sv"),
@@ -302,14 +274,12 @@ def test_report_replaces_previous_success_on_input_errors(tmp_path: Path) -> Non
     (root / "pp.sv").write_text("package p; endpackage\n" + (root / "pp.sv").read_text())
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 1
-    assert "Moving packages changes active syntax" in result.stderr
     unit = yaml.safe_load(report.read_text())
-    assert unit["status"] == "failed" and unit["order_warnings"]
-    assert "No RTL declarations" in unit["order_errors"][0]["message"]
+    assert unit["status"] == "failed" and unit["order_errors"]
     (root / "pp.sv").write_text('`include "missing.svh"\n')
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 1
-    assert "missing.svh" in result.stderr and "No RTL declarations" in result.stderr
+    assert "missing.svh" in result.stderr
     assert "missing.svh" in report.read_text()
     (root / "pp.sv").unlink()
     assert CliRunner().invoke(app, args).exit_code == 1
@@ -348,27 +318,6 @@ def test_compilation_mode_survives_package_moves(tmp_path: Path) -> None:
     assert not run_slang(separate).diagnostics
 
 
-def test_report_keeps_move_warning_even_when_console_is_quiet(tmp_path: Path) -> None:
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    path = write_rtl_recipe(tmp_path / "project", Ref("demo.moved/1.0"))
-    write_files(
-        path.parent,
-        {
-            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
-            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
-            "define.sv": "`define WIDTH 4\n",
-            "words.sv": "package words; typedef logic [`WIDTH:0] word_t; endpackage\n",
-            "top.sv": "module top; endmodule\n",
-        },
-    )
-    locked_recipe(catalog, path)
-    report = _slang_report(catalog, path, tmp_path, "log_level: quiet")
-    issue = next(e for e in report["order_warnings"] if e["code"] == "MacroBecameUndefined")
-    assert issue["file"] == str(path.parent / "words.sv")
-    assert issue["component"] == "demo.moved/1.0"
-    assert "WIDTH" in issue["message"] and "defined later" in issue["hint"]
-
-
 def test_unit_report_bounds_each_section_and_debug_restores_all(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -401,7 +350,7 @@ def test_unit_report_bounds_each_section_and_debug_restores_all(tmp_path: Path) 
     assert limited["rollup"] == full["rollup"]
     assert limited["order_errors"] == full["order_errors"]
     assert len(limited["order_errors"]) >= 2
-    for key in ("includes", "package_moves", "order_warnings", "design_warnings"):
+    for key in ("includes", "package_moves", "design_warnings"):
         assert len(full[key]) > 1, key
         assert limited[key] == full[key][:1]
         assert limited[f"{key}_omitted"] == len(full[key]) - 1
@@ -503,13 +452,14 @@ def test_slang_settings_and_cli_report_are_independent_of_source_generation(tmp_
     assert inputs.files == normal.files == (root / "words.sv", root / "top.sv", root / "unused.sv")
     assert inputs.vlibs == (root / "lib",)
     assert inputs.incdirs == (root / "inc",)
-    assert not run_slang(inputs).diagnostics
+    assert inputs == normal
+    assert not run_slang(inputs, options=SlangOptions.from_config(config)).diagnostics
     assert not destination.exists()
     report = _slang_report(catalog, path, tmp_path, settings)
     assert report["status"] == "passed"
     assert report["options"]["sort_packages"] is True
     assert report["options"]["compat_vcs"] is True
-    assert report["options"]["args"] == list(config.slang.args)
+    assert report["options"]["args"] == list(SlangOptions.from_config(config).args)
     assert report["timescale"] == "10ns/1ps"
     assert report["output_files"] == list(map(str, inputs.files))
     assert report["incdirs"] == [str(root / "inc")]
@@ -522,7 +472,7 @@ def test_slang_args_cannot_replace_the_selected_inputs(tmp_path: Path, flag: str
     cfg = tmp_path / "vectra.yaml"
     cfg.write_text(f"slang: {{args: ['{flag}']}}\n")
     with pytest.raises(InvalidPackage, match="Unsupported Slang option"):
-        VectraConfig.load(cfg)
+        SlangOptions.from_config(VectraConfig.load(cfg))
 
 
 @pytest.mark.parametrize("sort_packages", [False, True])
@@ -535,7 +485,7 @@ def test_vcs_compatibility_applies_to_top_selection_and_check(
         root,
         {
             "sources.yaml": "filesets: {testbench: {add: [tb_fifo.sv, words.sv], incdirs: [inc]}}\n"
-            "targets: {sim: {filesets: [testbench]}}\n",
+            "targets: {sim: {filesets: [testbench], tops: [tb_fifo]}}\n",
             "tb_fifo.sv": '`include "top.svh"\nmodule `NAME; endmodule\n',
             "words.sv": "package words; endpackage\n",
             "top.svh": "`define NAME local_top\n",
@@ -545,9 +495,8 @@ def test_vcs_compatibility_applies_to_top_selection_and_check(
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
     manual = VectraConfig(tool_cwd=None, sort_packages=sort_packages)
-    assert not manual.slang.compat_vcs
-    with pytest.raises(InvalidPackage, match="No RTL declarations for 'tb_fifo'"):
-        source_list(catalog, recipe, target="sim", config=manual)
+    assert not SlangOptions.from_config(manual).compat_vcs
+    assert run_slang(source_list(catalog, recipe, target="sim", config=manual)).failed
     assert source_list(catalog, recipe, "local_top", target="sim", config=manual).tops == (
         "local_top",
     )
@@ -567,7 +516,7 @@ def test_invalid_compat_vcs_configuration(tmp_path: Path, options: str) -> None:
     cfg = tmp_path / "vectra.yaml"
     cfg.write_text(f"slang: {{{options}}}\n")
     with pytest.raises(InvalidPackage, match="compat_vcs"):
-        VectraConfig.load(cfg)
+        SlangOptions.from_config(VectraConfig.load(cfg))
 
 
 def test_vcs_include_order_also_applies_to_omitted_models(tmp_path: Path) -> None:

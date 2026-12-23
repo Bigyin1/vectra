@@ -10,15 +10,13 @@ import pytest
 
 from vectra._internal.rtl.model import OmittedFileset, SourceLayout
 from vectra._internal.rtl.slang.driver import compile_sources
-from vectra._internal.rtl.slang.snapshot import package_changes
-from vectra.api.config import SlangOptions
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.rtl import SourceList
+from vectra.api.rtl import SourceList, sort_packages
 from vectra.api.slang import (
+    SlangOptions,
     SlangReport,
     run_slang,
-    sort_packages,
 )
 
 
@@ -46,17 +44,16 @@ def test_slang_api_returns_diagnostics_without_writing_cli_report(
         "synth",
         tops=("top",),
         single_unit=single_unit,
-        slang=SlangOptions(report=report_path),
     )
     ordered = sort_packages(sources)
     assert ordered.files == (package, top)
-    report = run_slang(ordered)
+    report = run_slang(ordered, options=SlangOptions(report=report_path))
     assert report.failed
     assert any(issue.code == "UnknownModule" for issue in report.issues)
     assert not report_path.parent.exists()
 
 
-def test_encrypted_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_path: Path) -> None:
+def test_blackbox_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_path: Path) -> None:
     top = _write(tmp_path, "top.sv", "module top; secret a(); hidden b(); typo c(); endmodule")
     package = _write(tmp_path, "pkg.sv", "package pkg; endpackage")
     model = _write(tmp_path, "secret.v", "module secret; int a = ; endmodule")
@@ -67,13 +64,13 @@ def test_encrypted_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_
         "sim",
         tops=("top",),
         vlibs=libraries,
-        encrypted_vlibs=libraries,
+        blackbox_vlibs=libraries,
         blackboxes=("secret", "hidden"),
     )
     ordered = sort_packages(sources)
     assert ordered.files == (package, top)
     assert ordered.vlibs == libraries
-    assert compile_sources(ordered).missing == {"secret", "hidden", "typo"}
+    assert compile_sources(ordered, SlangOptions()).missing == {"secret", "hidden", "typo"}
     errors = run_slang(ordered).diagnostics
     assert len(errors) == 1 and "typo" in errors[0]
     complete = replace(ordered, blackboxes=(*ordered.blackboxes, "typo"))
@@ -105,7 +102,7 @@ def test_blackbox_glob_avoids_omission_scan_and_preserves_headers(tmp_path: Path
         run_slang(replace(sources, files=(ram,), tops=("ram_A",)))
 
 
-def test_encrypted_tree_is_skipped_during_library_and_omission_lookups(tmp_path: Path) -> None:
+def test_blackbox_tree_is_skipped_during_library_and_omission_lookups(tmp_path: Path) -> None:
     from pyslang.syntax import SyntaxTree
 
     top = _write(tmp_path, "top.sv", "module top; secret a(); hidden b(); omitted c(); endmodule")
@@ -119,7 +116,7 @@ def test_encrypted_tree_is_skipped_during_library_and_omission_lookups(tmp_path:
         "sim",
         tops=("top",),
         vlibs=(library, model, cell.parent),
-        encrypted_vlibs=(library,),
+        blackbox_vlibs=(library,),
         excluded_files=(excluded,),
         _layout=SourceLayout(
             omitted_filesets=(OmittedFileset(Ref("ip.top/1.0"), "models", (ordinary, model, cell)),)
@@ -133,20 +130,20 @@ def test_encrypted_tree_is_skipped_during_library_and_omission_lookups(tmp_path:
         replace(sources, files=(top, model))
 
 
-def test_encrypted_model_cannot_also_be_an_ordinary_input(tmp_path: Path) -> None:
+def test_blackbox_model_cannot_also_be_an_ordinary_input(tmp_path: Path) -> None:
     model = _write(tmp_path, "vendor/model.v", "")
     with pytest.raises(InvalidPackage, match="missing from files"):
-        SourceList((), "sim", encrypted_files=(model,))
+        SourceList((), "sim", blackbox_files=(model,))
     with pytest.raises(InvalidPackage, match="missing from vlibs"):
-        SourceList((), "sim", encrypted_vlibs=(model,))
+        SourceList((), "sim", blackbox_vlibs=(model,))
     with pytest.raises(InvalidPackage, match="also selected by ordinary add"):
-        SourceList((model,), "sim", vlibs=(model,), encrypted_vlibs=(model,))
+        SourceList((model,), "sim", vlibs=(model,), blackbox_vlibs=(model,))
     with pytest.raises(InvalidPackage, match="visible via library directory"):
-        SourceList((), "sim", vlibs=(model, model.parent), encrypted_vlibs=(model,))
+        SourceList((), "sim", vlibs=(model, model.parent), blackbox_vlibs=(model,))
     with pytest.raises(InvalidPackage, match="visible via library directory"):
-        SourceList((model,), "sim", vlibs=(model.parent,), encrypted_files=(model,))
-    with pytest.raises(InvalidPackage, match="unencrypted RTL source"):
-        run_slang(SourceList((model,), "sim", tops=("model",), encrypted_files=(model,)))
+        SourceList((model,), "sim", vlibs=(model.parent,), blackbox_files=(model,))
+    with pytest.raises(InvalidPackage, match="outside blackbox"):
+        run_slang(SourceList((model,), "sim", tops=("model",), blackbox_files=(model,)))
 
 
 def test_default_timescale_preserves_explicit_scales_and_errors(tmp_path: Path) -> None:
@@ -154,7 +151,7 @@ def test_default_timescale_preserves_explicit_scales_and_errors(tmp_path: Path) 
     top = _write(tmp_path, "top.sv", "`timescale 10ns/1ns\nmodule top; endmodule")
     sources = SourceList((pkg, top), "sim", tops=("top",))
     assert not run_slang(sources).diagnostics
-    model = compile_sources(sources).model
+    model = compile_sources(sources, SlangOptions()).model
     assert str(model.getPackage("types").timeScale) == "1ns / 1ps"
     assert str(model.getDefinitions()[0].timeScale) == "10ns / 1ns"
 
@@ -265,8 +262,7 @@ def test_single_unit_preserves_all_files_without_a_selected_top(tmp_path: Path) 
     assert sort_packages(sources) == sources
     top.write_text("module top; missing x(); endmodule")
     assert run_slang(replace(sources, tops=("top",))).diagnostics
-    with pytest.raises(InvalidPackage, match="No RTL declarations for 'typo'"):
-        run_slang(replace(sources, tops=("typo",)))
+    assert run_slang(replace(sources, tops=("typo",))).failed
 
 
 def test_single_unit_does_not_expand_a_literal_wildcard(tmp_path: Path) -> None:
@@ -287,38 +283,6 @@ def test_single_unit_explains_binding_import_error(
     monkeypatch.setitem(modules, "pyslang.driver", None)
     with pytest.raises(InvalidPackage, match=r"requires PySlang.*import failed"):
         run_slang(SourceList((top,), "default", tops=("top",)))
-
-
-@pytest.mark.parametrize(
-    ("declaration", "initial", "changed"),
-    [
-        ("parameter int WIDTH = `ARG;", "0", "1"),
-        ("localparam int WIDTH = `ARG;", "8", "16"),
-        ("parameter type WIDTH = `ARG;", "byte", "int"),
-    ],
-)
-def test_package_snapshot_checks_known_values(
-    tmp_path: Path, declaration: str, initial: str, changed: str
-) -> None:
-    package = _write(tmp_path, "words.sv", f"package words; {declaration} endpackage")
-    top = _write(tmp_path, "top.sv", "module top; endmodule")
-    sources = SourceList((package, top), "synth", tops=("top",), defines=(f"ARG={initial}",))
-    original = compile_sources(sources).model
-    unchanged = compile_sources(sources).model
-    modified = compile_sources(replace(sources, defines=(f"ARG={changed}",))).model
-    assert not list(package_changes(original, unchanged))
-    assert next(package_changes(original, modified)) == "changed the value or type of words::WIDTH"
-
-
-def test_repair_keeps_checking_other_parameters_in_the_same_declaration(tmp_path: Path) -> None:
-    package = _write(
-        tmp_path, "words.sv", "package words; localparam int KEEP = `KNOWN, FIX = `LATE; endpackage"
-    )
-    top = _write(tmp_path, "top.sv", "module top; endmodule")
-    sources = SourceList((package, top), "synth", tops=("top",), defines=("KNOWN=0",))
-    original = compile_sources(sources).model
-    changed = compile_sources(replace(sources, defines=("KNOWN=1", "LATE=8"))).model
-    assert next(package_changes(original, changed)) == "changed the value or type of words::KEEP"
 
 
 def test_parse_limit_counts_each_file_separately(tmp_path: Path) -> None:
@@ -344,8 +308,7 @@ def test_parse_limit_identifies_included_file_and_preserves_inputs(
     assert issue.file == str(header)
     assert issue.hint and "encrypted" not in issue.hint
     assert sort_packages(sources) == sources
-    assert "bad.svh" in caplog.text
-    assert "Keeping original inputs" in caplog.text
+    assert "Keeping original inputs" not in caplog.text
 
 
 @pytest.mark.parametrize("library", [False, True])
@@ -375,3 +338,19 @@ def test_many_unknown_modules_do_not_trigger_parse_limit(tmp_path: Path) -> None
     top = _write(tmp_path, "top.sv", f"module top;\n{instances}\nendmodule")
     report = run_slang(SourceList((top,), "sim", tops=("top",)))
     assert {issue.code for issue in report.issues} == {"UnknownModule"}
+
+
+def test_class_qualifiers_do_not_report_forward_package_references(tmp_path: Path) -> None:
+    types = _write(
+        tmp_path, "types.sv", "package types; class cfg; localparam int N=3; endclass endpackage"
+    )
+    local = _write(
+        tmp_path,
+        "local.sv",
+        "package words; class cfg; localparam int N=1; endclass "
+        "localparam int SIZE=cfg::N; endpackage",
+    )
+    top = _write(tmp_path, "top.sv", "module top; import types::cfg; int x=cfg::N; endmodule")
+    package = _write(tmp_path, "cfg.sv", "package cfg; localparam int N=4; endpackage")
+    inputs = SourceList((types, local, top, package), "sim", tops=("top",))
+    assert not run_slang(inputs).diagnostics

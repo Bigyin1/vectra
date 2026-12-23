@@ -16,8 +16,8 @@ _MAX_REFERENCE_LENGTH = 200
 
 def _validate_package_name(name: str) -> None:
     fields = name.split(".")
-    if len(fields) not in (2, 4):
-        raise InvalidPackage("Expected two or four package name fields")
+    if len(fields) not in (2, 3, 4):
+        raise InvalidPackage("Expected two to four package name fields")
     if name.startswith("-") or not all(NAME_PART.fullmatch(part) for part in fields):
         raise InvalidPackage("Package name requires lowercase tokens separated by dots")
     if len(name) > _MAX_NAME_LENGTH:
@@ -45,7 +45,7 @@ class Ref:
             validate_reference(self.reference)
         except (ValueError, InvalidPackage) as error:
             raise InvalidPackage(
-                f"Expected namespace.component[.team.type]/version[#revision], "
+                f"Expected namespace.component[.team[.type]]/version[#revision], "
                 f"got {self.reference!r}"
             ) from error
 
@@ -74,7 +74,7 @@ class Ref:
     @property
     def type(self) -> str | None:
         stage = self.package_name.split(".")[2:]
-        return stage[1] if stage else None
+        return stage[1] if len(stage) > 1 else None
 
     @property
     def version(self) -> str:
@@ -99,11 +99,7 @@ class Ref:
 
         if version is None:
             raise InvalidPackage("A reference requires a version")
-        if (team is None) != (type is None):
-            raise InvalidPackage("Specify both team and type or omit both")
-        name = f"{namespace}.{component}"
-        if team is not None:
-            name = f"{name}.{team}.{type}"
+        name = ".".join(part for part in (namespace, component, team, type) if part is not None)
         reference = f"{name}/{version}"
         if revision is not None:
             reference = f"{reference}#{revision}"
@@ -144,8 +140,10 @@ class Ref:
             "component": self.component,
             "version": self.version,
         }
-        if self.team is not None and self.type is not None:
-            coordinates.update(team=self.team, type=self.type)
+        if self.team is not None:
+            coordinates["team"] = self.team
+        if self.type is not None:
+            coordinates["type"] = self.type
         if self.revision is not None:
             coordinates["revision"] = self.revision
         return coordinates

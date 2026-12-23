@@ -1,0 +1,242 @@
+"""End-to-end installation, publication and RTL command examples."""
+
+import json
+import shutil
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+import yaml  # type: ignore[import-untyped]
+from typer.testing import CliRunner
+
+from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.sandbox import Sandbox
+from vectra.api.catalog import Catalog
+from vectra.api.errors import InvalidPackage
+from vectra.api.install import install
+from vectra.api.records import Ref
+from vectra.testing import LocalServer
+from vectra.tools.main import app
+
+
+def _cli(catalog: Catalog, project: Path, *args: str) -> str:
+    result = CliRunner().invoke(
+        app,
+        [
+            "--conan-home",
+            str(catalog._client.home),
+            *args,
+            "--recipe",
+            str(project / "conanfile.py"),
+        ],
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    return result.stdout.strip()
+
+
+def _publish_demo(env: Sandbox) -> Path:
+    git = ("stdlib/rtl", "irq-router/rtl", "cpu/rtl", "soc/rtl")
+    projects = env.load_projects(Path("examples/projects"), repositories=git)
+    stages = ("rtl", "dft/dft-rtl", "backend/synth", "dft/scan-tcl", "backend/route", "dft/dft-sim")
+    for name in (
+        "stdlib/rtl",
+        "irq-router/rtl",
+        "techlib",
+        "sram-256x32",
+        "sram-512x64",
+        "backend-scripts",
+        *(f"{block}/{stage}" for block in ("cpu", "soc") for stage in stages),
+    ):
+        directory = projects / name
+        recipe = locked_recipe(env.catalog, directory / "conanfile.py", commit=name in git)
+        if name == "cpu/backend/route":
+            assert "demo.cpu.be.result" in _cli(env.catalog, directory, "publish")
+        else:
+            recipe.publish(env.catalog)
+    return projects / "soc"
+
+
+@pytest.mark.conan_remote
+def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    soc = _publish_demo(env)
+    client = env.new_catalog()
+    with patch("pyslang.driver.Driver", side_effect=AssertionError("unexpected analysis")):
+        assert not _cli(client, soc / "rtl", "install")
+        assert not (soc / "rtl/.vectra").exists()
+        manifest = Path(_cli(client, soc / "backend/synth", "install"))
+        groups = yaml.safe_load(manifest.read_text())["inputs"]
+        assert set(groups) == {"be.result", "dft.output", "mem.result", "tech.library", "packages"}
+        assert len(groups["mem.result"]) == 2
+        assert groups["be.result"][0]["ref"].startswith("demo.cpu.be.result/3.0#")
+        assert all(
+            Path(path).is_file()
+            for entries in groups.values()
+            for entry in entries
+            for files in entry["artifacts"].values()
+            for path in files
+        )
+        dft = soc / "dft/dft-rtl"
+        manifest = Path(_cli(client, dft, "install"))
+        rtl = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
+        assert len(rtl) == 1 and (Path(rtl[0]["source"]) / "soc.sv").is_file()
+        result = yaml.safe_load(
+            _cli(client, dft, "sources", "--input", "demo.soc", "--format", "yaml")
+        )
+        assert result["tops"] == ["soc"]
+        assert "cpu.sv" in {Path(p).name for p in result["files"]}
+        assert Path(result["files"][-1]).name == "soc.sv"
+        if shutil.which("iverilog") and shutil.which("vvp"):
+            _cli(client, soc / "rtl", "icarus", "run")
+            for top in ("soc_tb", "soc_trace_tb"):
+                assert (soc / "rtl/.vectra/icarus" / top / "edam.json").is_file()
+
+
+@pytest.mark.conan_remote
+def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
+    path = write_rtl_recipe(tmp_path, Ref("ip.test.rtl/1.0"))
+    locked_recipe(catalog, path)
+    assert not _cli(catalog, tmp_path, "install")
+    (tmp_path / "tb_auto.sv").write_text("module bench; initial $finish; endmodule\n")
+    manifest = tmp_path / "sources.yaml"
+    manifest.write_text("filesets: {rtl: {add: [tb_auto.sv]}}\ntargets: {sim: {filesets: [rtl]}}\n")
+    data = yaml.safe_load(_cli(catalog, tmp_path, "sources", "-t", "sim", "--format", "yaml"))
+    assert not data["tops"]
+    assert _cli(catalog, tmp_path, "sources", "-t", "sim") == data["files"][0]
+    args = ("run", "bench", "--generate-only")
+    folder = Path(_cli(catalog, tmp_path, "xcelium", *args))
+    assert "-top bench" in (folder / "run.sh").read_text()
+    assert (folder / "sources.f").read_text().strip() == data["files"][0]
+    manifest.write_text(
+        manifest.read_text().replace("filesets: [rtl]", "filesets: [rtl], tops: [bench]")
+    )
+    options = [] if shutil.which("iverilog") and shutil.which("vvp") else ["--generate-only"]
+    _cli(catalog, tmp_path, "icarus", "run", *options)
+    edam = tmp_path / ".vectra/icarus/bench/edam.json"
+    assert json.loads(edam.read_text())["toplevel"] == "bench"
+
+
+@pytest.mark.conan_remote
+def test_external_and_optional_outputs(conan_server: LocalServer, tmp_path: Path) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    shared = tmp_path / "shared.gds"
+    directory = tmp_path / "layout"
+    directory.mkdir()
+    path = directory / "conanfile.py"
+    path.write_text(
+        "from vectra.api.recipes import PackageRecipe\n"
+        'class Layout(PackageRecipe):\n    name = "demo.foo.be.result"\n'
+        '    version = "2.0"\n    output_schema = "release.yaml"\n'
+    )
+    recipe = locked_recipe(env.catalog, path)
+    (directory / "release.yaml").write_text(
+        f"artifacts:\n  layout: {{path: {shared}, external: true}}\n"
+        '  reports: {path: "*.rpt", required: false}\n'
+    )
+    with pytest.raises(InvalidPackage, match="Missing required artifact"):
+        recipe.publish(env.catalog)
+    shared.write_text("GDS")
+    recipe.publish(env.catalog)
+    client = env.new_catalog()
+    consumer = tmp_path / "conanfile.py"
+    consumer.write_text(
+        "from vectra.api.recipes import PackageRecipe\n"
+        'class Top(PackageRecipe):\n    name = "demo.top.be"\n'
+        '    version = "1.0"\n    requires = "demo.foo.be.result/2.0"\n'
+    )
+    project = locked_recipe(client, consumer)
+    output = install(client, project, output_dir=tmp_path)
+    assert output == tmp_path / "inputs.yaml"
+    (entry,) = yaml.safe_load(output.read_text())["inputs"]["be.result"]
+    assert entry["artifacts"] == {"layout": [str(shared)], "reports": []}
+    shared.unlink()
+    with pytest.raises(InvalidPackage, match="Missing"):
+        install(client, project)
+
+
+@pytest.mark.parametrize("setting", ["timescale: bogus", "unknown: true", "local_only: 'false'"])
+def test_slang_config_only_affects_explicit_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    from vectra.testing.configuration import configured_home
+
+    monkeypatch.chdir(tmp_path)
+    catalog = Catalog(configured_home(tmp_path / "home"))
+    path = write_rtl_recipe(tmp_path, Ref("demo.core.rtl/1.0"))
+    locked_recipe(catalog, path)
+    (tmp_path / "vectra.yaml").write_text(f"slang: {{{setting}}}\n")
+    (tmp_path / "sources.yaml").write_text(
+        "filesets: {rtl: {add: [a.sv, b.svh, c.svh]}, vendor: {blackbox: true, add: [device.sv]}}\n"
+        "targets: {default: {filesets: [rtl, vendor]}}\n"
+    )
+    (tmp_path / "a.sv").write_text("module a; endmodule")
+    (tmp_path / "b.svh").write_text("package b; import c::*; endpackage")
+    (tmp_path / "c.svh").write_text("package c; endpackage")
+    (tmp_path / "device.sv").write_text("package protected_device; endpackage")
+    lines = _cli(catalog, tmp_path, "sources").splitlines()
+    assert [Path(line).name for line in lines] == ["c.svh", "b.svh", "a.sv", "device.sv"]
+    result = CliRunner().invoke(app, ["--conan-home", str(catalog._client.home), "slang", "a"])
+    assert result.exit_code == 1 and setting.split(":")[0] in result.stderr
+
+
+def test_edam_and_native_arguments_include_libraries(tmp_path: Path) -> None:
+    from vectra._internal.rtl.formats import file_list
+    from vectra.api.edam import icarus, to_edam
+    from vectra.api.rtl import SourceList
+
+    file = tmp_path / "a.v"
+    lib = tmp_path / "cells.v"
+    inputs = SourceList(
+        (file,),
+        "sim",
+        vlibs=(lib, tmp_path),
+        incdirs=(tmp_path,),
+        defines=("WORD=8", "FAST"),
+        single_unit=False,
+    )
+    edam = to_edam(inputs, top="top", adapter=icarus)
+    assert edam["parameters"]["WORD"]["default"] == "8"
+    assert edam["flow_options"]["iverilog_options"] == [
+        "-g2012",
+        "-u",
+        f"-I{tmp_path}",
+        "-Y",
+        ".sv",
+        "-l",
+        str(lib),
+        "-y",
+        str(tmp_path),
+    ]
+    assert file_list(inputs).splitlines() == [
+        f"+incdir+{tmp_path}",
+        "+define+WORD=8",
+        "+define+FAST",
+        str(file),
+        f"-v {lib}",
+        f"-y {tmp_path}",
+    ]
+    with pytest.raises(InvalidPackage, match="define"):
+        to_edam(SourceList((file,), "sim", defines=("A=2", "A=3")), top="top")
+    with pytest.raises(InvalidPackage, match="Unsupported"):
+        to_edam(SourceList((tmp_path / "a.txt",), "sim"), top="top")
+    with pytest.raises(InvalidPackage, match="newline"):
+        file_list(SourceList((file,), "sim", defines=("A\nB",)))
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "artifacts: {gds: {path: ../outside.gds}}",
+        "artifacts: {gds: {path: relative.gds, external: true}}",
+        "artifacts: {gds: {path: out, optional: true}}",
+        "artifacts: {gds: {path: out}, gds: {path: other}}",
+        "artifacts: {'bad/role': {path: f}}",
+    ],
+)
+def test_output_schema_rejects_bad_selections(tmp_path: Path, spec: str) -> None:
+    from vectra._internal.publication import PackageInput
+    from vectra._internal.publication.outputs import collect_outputs
+
+    (tmp_path / "output.yaml").write_text(spec)
+    with pytest.raises(InvalidPackage):
+        collect_outputs(PackageInput(Ref("demo.block.be/1.0")), tmp_path, "output.yaml")

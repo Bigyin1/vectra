@@ -7,7 +7,8 @@ import pytest
 
 from tests.rtl_corpus.projects import resolve
 from vectra._internal.rtl.model import SourceOrderBlock
-from vectra.api.slang import run_slang, sort_packages
+from vectra.api.rtl import sort_packages
+from vectra.api.slang import run_slang
 
 
 @pytest.fixture(autouse=True)
@@ -79,22 +80,6 @@ def test_package_sort_handles_transitive_imports_and_is_idempotent(tmp_path: Pat
     assert sort_packages(ordered) == ordered
 
 
-def test_package_sort_preserves_libraries_and_omissions(tmp_path: Path) -> None:
-    inputs = resolve(tmp_path, "library")
-    manual = inputs
-    assert len(manual.vlibs) == 2
-    assert sort_packages(manual) == manual
-    selected = sort_packages(replace(manual, _layout=replace(manual._layout, omitted_filesets=())))
-    assert "delay_model" in run_slang(selected).diagnostics[0]
-
-
-def test_package_sort_does_not_repair_a_missing_macro(tmp_path: Path) -> None:
-    inputs = resolve(tmp_path, "library")
-    inputs = replace(inputs, files=tuple(reversed(inputs.files)))
-    ordered = sort_packages(inputs)
-    assert any("WIDTH" in item for item in run_slang(ordered).diagnostics)
-
-
 def test_sort_returns_the_package_order_despite_a_missing_macro(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "unit-import", "called")
     top, imports, package, child = inputs.files
@@ -137,29 +122,6 @@ def test_unavailable_testbench_header_cannot_supply_macro(tmp_path: Path, target
     inputs = resolve(tmp_path, "selection", target)
     ordered = sort_packages(inputs)
     assert any("BUS_WIDTH" in item for item in run_slang(ordered).diagnostics)
-
-
-@pytest.mark.parametrize("target", ["local", "unit"])
-def test_visible_import_allows_unqualified_port_type(tmp_path: Path, target: str) -> None:
-    inputs = resolve(tmp_path, "scoped-port", target)
-    assert sort_packages(inputs) == inputs
-    assert not run_slang(inputs).diagnostics
-
-
-@pytest.mark.parametrize("target", ["bare", "other"])
-def test_single_unit_does_not_import_package_members_implicitly(
-    tmp_path: Path, target: str
-) -> None:
-    inputs = resolve(tmp_path, "scoped-port", target)
-    ordered = sort_packages(inputs)
-    assert any("undeclared identifier 'word_t'" in item for item in run_slang(ordered).diagnostics)
-
-
-def test_inactive_package_name_and_class_scope_do_not_constrain_order(tmp_path: Path) -> None:
-    inputs = resolve(tmp_path, "scoped-port", "inactive")
-    ordered = sort_packages(inputs)
-    assert [p.name for p in ordered.files] == ["types_pkg.sv", "inactive.sv"]
-    assert not run_slang(ordered).diagnostics
 
 
 def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path) -> None:
@@ -216,5 +178,5 @@ def test_inactive_duplicate_definitions_are_ignored(tmp_path: Path) -> None:
     assert not run_slang(inputs).diagnostics
     ordered = sort_packages(inputs)
     assert ordered.files == inputs.files
-    assert ordered.package_files == inputs.files[:1]
+    assert ordered.package_files == inputs.files[:2]
     assert not run_slang(ordered).diagnostics

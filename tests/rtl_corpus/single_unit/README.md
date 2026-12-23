@@ -29,17 +29,15 @@ The renderer leaves existing output directories untouched.
 ## Scale one input dimension
 
 The `--size` option changes the `index` axis of a scalable project.
-The performance tests resolve each manifest once. They count Slang driver
-constructions, buffer reparses, cache hits, header lookups and source line lookups in a separate warm-up. Each timed sample runs only `sort_packages` on the same raw inputs.
-File creation, Conan and the final correctness check are outside
-the five timed samples. CI enforces compilation counts and records timings
-in the benchmark JSON for comparisons on equivalent machines.
+The performance tests resolve each manifest once. Each timed sample runs
+`sort_packages` on the same input. A separate check verifies that ordering
+never invokes the Slang driver. Validation runs after timing.
 
 | Design | Meaning of size | Expected behavior |
 | --- | --- | --- |
 | [soft-unit](soft-unit) | Independent pipeline stages with a reset macro shared by two files | Compare raw and ordered inputs for `synth` and `typed`. Only the latter uses a package in its wrapper. The reset header stays first in both cases. |
-| [package-chain](package-chain) | Packages in reverse import order | Recover the full chain in at most two compilations. |
-| [guarded-includes](guarded-includes) | Levels of two branches sharing the next guarded header | One compilation. Both header and line lookups should grow linearly as shared subtrees get deeper. |
+| [package-chain](package-chain) | Packages in reverse import order | Recover the full chain by scanning import statements. |
+| [guarded-includes](guarded-includes) | Levels of two branches sharing the next guarded header | Sorting skips textual includes. Validation exercises the header guards. |
 
 ## Regression cases
 
@@ -59,11 +57,8 @@ Run `uv run --frozen pytest tests/test_single_unit_projects.py`.
 - [shared-header](shared-header) includes the same guarded macro from two
   modules.
 - [scoped-port](scoped-port) references a package type in a port without an
-  import. PySlang accepts a forward reference. Icarus requires the package
-  first, as in the `explicit` target. The `local` and `unit` targets import
-  `word_t` in the module header or earlier in the compilation unit. The
-  `bare` and `other` targets demonstrate that neither declaring the package
-  nor importing its members inside a different module makes `word_t` visible.
+  import. Packages move before modules in the same File Set. The `explicit`
+  target already lists the package first.
 
 ## Add a design
 

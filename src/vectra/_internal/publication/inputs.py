@@ -16,7 +16,6 @@ from ...api.records import (
     JSON,
     Ref,
     _validate_external_files,
-    _validate_lineage,
 )
 from ..packages.recipe import _validate_packaged_name
 
@@ -34,7 +33,7 @@ class PackageInput:
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
     component_kind: ComponentKind | None = None
-    primary_ref: Ref | None = None
+    roles: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def _packaged_files(self) -> dict[str, Path]:
@@ -46,12 +45,11 @@ class PackageInput:
         packaged = self._packaged_files
         external = {name: self.files[name] for name in self.external_names}
         _validate_external_files(external, packaged)
-        _validate_lineage(self.ref, self.component_kind, self.primary_ref)
         value: dict[str, JSON] = {"payload": self.payload}
         if self.component_kind is not None:
             value["component_kind"] = self.component_kind.value
-        if self.primary_ref is not None:
-            value["primary_ref"] = str(self.primary_ref)
+        if self.roles:
+            value["roles"] = cast(JSON, self.roles)
         if packaged:
             value["files"] = tuple(sorted(packaged))
         if external:

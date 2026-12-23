@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar
 
 from conan import ConanFile  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
@@ -14,7 +14,6 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 from ..._internal.conan.lockfile import validate_release_lockfile
 from ..._internal.log_sections import error_detail
 from ..._internal.packages.graph import Graph
-from ..._internal.publication.dependencies import pin_dependencies
 from ..._internal.publication.inputs import PackageInput, publication_for, require_publication
 from ..._internal.publication.release import publish
 from ..errors import InvalidPackage
@@ -27,19 +26,11 @@ if TYPE_CHECKING:
 class PackageRecipe(ConanFile):  # type: ignore[misc]
     """Declare one Vectra package in a checked-in ``conanfile.py``.
 
-    Set Conan's ``name`` and ``version`` and declare exact version requirements in
-    ``requires_packages``. A downstream recipe can declare inputs in ``upstream``
-    as exact reference strings or ``Ref`` values and inherit its version from
-    the first input. Vectra exports the recipe with the metadata and files
-    supplied at publication. Set ``component_kind`` on a primary component.
-    Publication pins the declared inputs from the adjacent ``conan.lock``.
-    Downstream stages inherit component requirements through ``upstream`` and
-    use ``requires_packages`` for their own inputs.
+    Each recipe owns its version. Use Conan requires to declare dependencies.
+    A project can describe its output files in a YAML manifest.
     """
 
-    stage: ClassVar[str | None] = None
-    upstream: ClassVar[Mapping[str, Ref | str]] = {}
-    requires_packages: ClassVar[tuple[str, ...]] = ()
+    output_schema: ClassVar[str | None] = None
     artifacts: ClassVar[Mapping[str, str]] = {}
     payload: ClassVar[JSON] = None
     track_sources: ClassVar[bool] = False
@@ -49,18 +40,11 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     version: str | None
     conan_data: dict[str, object] | None
 
-    def set_version(self) -> None:
-        """Conan hook for sharing the upstream release version."""
-        if self.version is None and self.upstream:
-            self.version = self._upstream_refs[0].version
-
     @property
     def _package_ref(self) -> Ref:
         """The package coordinates declared by the working recipe."""
         if not self.name or not self.version:
-            raise InvalidPackage("Set a package name and version or declare an upstream release")
-        if self.component_kind is not None and self.upstream:
-            raise InvalidPackage("A primary package cannot declare upstream stages")
+            raise InvalidPackage("Set a package name and version")
         return Ref(f"{self.name}/{self.version}")
 
     def _declared_files(self) -> dict[str, Path]:
@@ -79,27 +63,12 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     def _artifact_paths(self) -> Mapping[str, str]:
         return self.artifacts
 
-    @property
-    def _upstream_refs(self) -> tuple[Ref, ...]:
-        return tuple(
-            value if isinstance(value, Ref) else Ref(value) for value in self.upstream.values()
-        )
-
-    @property
-    def _references(self) -> tuple[Ref, ...]:
-        """Direct dependencies declared in the recipe."""
-        additional = tuple(
-            value if isinstance(value, Ref) else Ref(value) for value in self.requires_packages
-        )
-        return (*self._upstream_refs, *additional)
-
     def dependency_packages(self, catalog: Catalog) -> dict[Ref, Record]:
         """Resolve the locked graph and fetch artifacts only for direct inputs."""
-        refs = self._references
-        if not refs:
-            return {}
         graph = self._resolve(catalog)
-        return {ref: graph.artifact(ref) for ref in refs}
+        return {
+            item.ref.without_revision(): graph.artifact(item.ref) for item in graph.dependencies()
+        }
 
     @property
     def lockfile(self) -> Path:
@@ -113,22 +82,25 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         files: Mapping[str, Path] | None = None,
         payload: JSON = None,
         external_names: frozenset[str] = frozenset(),
-        dependencies: tuple[Ref, ...] | None = None,
     ) -> Record:
         """Publish the declared files or the supplied outputs with their resolved inputs.
 
-        Names in ``external_names`` point to files on shared storage. Pass the
-        exact references used by the tool to check them against the lockfile.
+        Names in ``external_names`` point to files on shared storage.
         Packaged RTL retains its declared source manifest with supplied outputs.
         """
         record = self._publication_input(payload)
-        self._set_publication_files(record, files, external_names)
+        if self.output_schema:
+            if files is not None or external_names:
+                raise InvalidPackage("Choose output_schema or explicit publication files")
+            self._collect_outputs(record)
+        else:
+            self._set_publication_files(record, files, external_names)
         validate_release_lockfile(self.lockfile)
-        declared = self._references
-        graph = self._resolve(catalog) if declared else None
-        record, requirements = pin_dependencies(
-            record, graph, declared, dependencies=dependencies, upstream_count=len(self.upstream)
-        )
+        graph = self._resolve(catalog)
+        for record_input in graph.records:
+            if record_input.is_editable:
+                raise InvalidPackage(f"Publication cannot use editable input {record_input.ref}")
+        requirements = tuple(item.ref for item in graph.dependencies())
         return publish(
             catalog,
             Path(self.recipe_folder) / "conanfile.py",
@@ -136,6 +108,12 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             dependencies=requirements,
             lockfile=self.lockfile,
         )
+
+    def _collect_outputs(self, record: PackageInput) -> None:
+        from ..._internal.publication.outputs import collect_outputs
+
+        if self.output_schema:
+            collect_outputs(record, Path(self.recipe_folder), self.output_schema)
 
     def _set_publication_files(
         self,
@@ -156,12 +134,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         )
 
     def _package_payload(self, payload: JSON = None) -> JSON:
-        data = self.payload if payload is None else payload
-        if self.stage is None:
-            return data
-        if data is not None and not isinstance(data, Mapping):
-            raise InvalidPackage("A stage recipe needs an object payload")
-        return {**(data or {}), "stage": self.stage}
+        return self.payload if payload is None else payload
 
     def init(self) -> None:
         """Expose metadata and local paths for an editable Conan project."""
@@ -176,20 +149,17 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             return
         if "requires" in data:
             return
-        self.set_version()
-        record = self._publication_input()
+        record = PackageInput(
+            self._package_ref,
+            self.payload,
+            files=self._declared_files(),
+            component_kind=self.component_kind,
+        )
         self.conan_data = {
             **data,
-            "requires": [str(ref) for ref in self._references],
             "vectra": record._metadata(),
             "files": {name: str(path) for name, path in record.files.items()},
         }
-
-    def requirements(self) -> None:
-        """Declare the requirements on the working recipe or published snapshot."""
-        references = cast(list[str], (self.conan_data or {}).get("requires", []))
-        for reference in references:
-            self.requires(reference)
 
     def layout(self) -> None:
         """Expose project sources through Conan's editable layout."""
@@ -232,10 +202,6 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             raise ConanException(
                 f"Git checkout failed for {self.ref.repr_notime()}: {detail}"
             ) from error
-
-    def package_id(self) -> None:
-        """Let the package's own Conan options select its binary."""
-        self.info.requires.clear()
 
     def package(self) -> None:
         """Copy the selected output files from their original locations."""

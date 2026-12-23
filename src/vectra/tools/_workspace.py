@@ -82,7 +82,7 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
         _log_file: LogFileOption = None,
     ) -> None:
         ctx.obj = (
-            catalog_factory
+            (ctx.obj or catalog_factory)
             if conan_home is None and remote is None
             else partial(Catalog, conan_home, remote=remote)
         )

@@ -40,18 +40,6 @@ class Catalog:
         """Get package files and the Git checkout when the recipe declares one."""
         return self._package(ref).get(with_sources=True)
 
-    def get_result(self, primary_ref: Ref, result_ref: Ref) -> Record:
-        """Fetch the specified published result of an exact component release."""
-        if (
-            not isinstance(primary_ref, Ref)
-            or primary_ref.revision is None
-            or self.info(primary_ref).primary_ref != primary_ref
-        ):
-            raise InvalidPackage(f"{primary_ref} is not an exact primary package reference")
-        if result_ref == primary_ref.without_revision():
-            result_ref = primary_ref
-        return self._package(result_ref).result(primary_ref)
-
     def read_recipe(self, path: str | Path = "conanfile.py") -> PackageRecipe:
         """Load a checked-in Vectra recipe through Conan's local inspector."""
         file = Path(path).expanduser().resolve()

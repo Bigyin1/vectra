@@ -17,7 +17,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import ComponentKind, Ref
-from vectra.api.rtl import RtlPackage, source_list
+from vectra.api.rtl import source_list
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -70,15 +70,15 @@ def test_external_library_models_participate_in_the_source_list(
     reader = Catalog(conan_server.configure(tmp_path / "consumer-cache"))
     root = tmp_path / "consumer"
     path = write_rtl_recipe(
-        root, Ref("demo.test/1.0"), '    requires_packages = ("demo.techlib.tech.library/1.0",)\n'
+        root, Ref("demo.test/1.0"), '    requires = ("demo.techlib.tech.library/1.0",)\n'
     )
     (root / "top.sv").write_text("module top; stdcells cells(); endmodule\n")
     (root / "sources.yaml").write_text(
         "filesets: {rtl: {add: [top.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
     )
     project = locked_recipe(reader, path)
-    package = reader.get_result(techlib, techlib.without_revision())
-    assert RtlPackage(package).component_kind is ComponentKind.TECHLIB
+    package = reader.get(techlib)
+    assert package.component_kind is ComponentKind.TECHLIB
     assert package.source is None
     assert package.files["rtl/stdcells.sv"] == shared / "stdcells.sv"
     assert package.files["stdcells.gds"] == shared / "stdcells.gds"
@@ -129,9 +129,7 @@ def test_rtl_batches_git_sources_and_packaged_models(
         Workspace(env.catalog, root / "conanws.yml").add(tmp_path / "local")
         requirements += (str(local),)
 
-    recipe = write_rtl_recipe(
-        root, Ref("demo.top/1.0"), f"    requires_packages = {requirements!r}\n"
-    )
+    recipe = write_rtl_recipe(root, Ref("demo.top/1.0"), f"    requires = {requirements!r}\n")
     write_files(root, {"sources.yaml": fileset % "top.sv", "top.sv": "module top; endmodule\n"})
     monkeypatch.chdir(root)
     project = locked_recipe(env.catalog, recipe)
@@ -194,7 +192,7 @@ def test_technology_library_models_can_come_from_git(
     assert record.files["layout.gds"] == gds
     assert "rtl/cells.sv" not in record.file_names
 
-    (source,) = RtlPackage(record).sources(reader, target="synth").files
+    (source,) = source_list(reader, record.ref, target="synth").files
     assert source.is_relative_to(reader._client.home)
     assert source.read_text() == model
 
@@ -227,7 +225,7 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     path = write_rtl_recipe(
         tmp_path / "project",
         Ref(coordinates),
-        fields + "    requires_packages = ('demo.techlib.tech.library/1.0',)\n",
+        fields + "    requires = ('demo.techlib.tech.library/1.0',)\n",
     )
     source_dir = path.parent / "rtl" if "COMPILED_MEMORY" in fields else path.parent
     source_dir.mkdir(exist_ok=True)
@@ -241,15 +239,9 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     newer = publish(catalog, FIXTURE_RECIPE, library).ref
     assert original != newer
 
-    for dependencies in ((), (original, Ref("demo.undeclared/1.0"))):
-        with pytest.raises(InvalidPackage, match="must publish its declared dependencies"):
-            recipe.publish(catalog, dependencies=dependencies)
     primary = recipe.publish(catalog)
 
-    rtl = RtlPackage(primary)
-    assert tuple(
-        record.ref for record in rtl.dependencies(catalog, kind=ComponentKind.TECHLIB)
-    ) == (original,)
+    assert tuple(record.ref for record in Graph(catalog, primary.ref).dependencies()) == (original,)
     with pytest.raises(Conflict):
         Graph(
             catalog,
@@ -273,7 +265,7 @@ def test_component_dependencies_download_only_matching_packages(
     reader = env.new_catalog()
 
     with trace_operations() as trace:
-        (selected,) = RtlPackage(soc).dependencies(reader, kind=ComponentKind.TECHLIB)
+        selected = Graph(reader, soc.ref).artifact(technology.ref)
 
     assert selected.ref == technology.ref
     assert selected.files["technology.lef"].read_text() == "library"
@@ -328,15 +320,14 @@ targets:
     assert files == {"rtl/memory.sv": model}
     assert set(published.file_names) == {"rtl/memory.sv", "rtl/sources.yaml"}
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
-    sources = RtlPackage(reader.info(published.ref)).sources(reader, target="synth")
+    sources = source_list(reader, published.ref, target="synth")
     assert sources.files == (model,)
     assert sources.tops == ("memory",)
     assert sources.defines == ("MEMORY_SYNTH",)
     assert sources.incdirs == (compiled,)
 
     model.write_text("module other; endmodule\n")
-    with pytest.raises(InvalidPackage, match="No RTL declarations for 'memory'"):
-        RtlPackage(reader.info(published.ref)).sources(reader, target="synth")
+    assert source_list(reader, published.ref, target="synth").tops == ("memory",)
 
 
 @pytest.mark.conan_remote
@@ -374,9 +365,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
 
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     root = tmp_path / "consumer"
-    path = write_rtl_recipe(
-        root, Ref("demo.soc/1.0"), '    requires_packages = ("demo.designware/1.0",)\n'
-    )
+    path = write_rtl_recipe(root, Ref("demo.soc/1.0"), '    requires = ("demo.designware/1.0",)\n')
     write_files(
         root,
         {

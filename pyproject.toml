@@ -14,17 +14,20 @@ dependencies = [
  "pydantic>=2.14,<3",
  "frozendict>=2.4.7,<3",
  "typing-extensions>=4.12,<5",
- "pyslang-py310==12.2.0",
+ "rich>=13.8,<16", "typer>=0.24,<1",
  "networkx>=3.4.2,<4",
  "pathspec>=1.1,<2",
 ]
 
 [project.optional-dependencies]
-cli = ["rich>=13.8,<16", "typer>=0.24,<1"]
+slang = ["pyslang-py310==12.2.0"]
+edalize = ["edalize==0.6.8"]
 testing = ["conan-server>=2.35,<2.36"]
 
 [dependency-groups]
 dev = [
+    "pyslang-py310==12.2.0",
+    "edalize==0.6.8",
     "jinja2>=3.1,<4",
     "typer>=0.24,<1",
     "pytest>=8.4",
@@ -35,6 +38,9 @@ dev = [
     "conan-server>=2.35,<2.36",
     "pytest-benchmark>=5.3,<6",
 ]
+
+[project.scripts]
+vectra = "vectra.tools.main:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vectra"]
@@ -67,8 +73,6 @@ max-branches = 8
 max-statements = 40
 
 [tool.ruff.lint.per-file-ignores]
-# The recipe classes declare dependencies as dictionaries that Vectra only reads.
-"examples/stub-flow/projects/**/conanfile.py" = ["RUF012"]
 "tests/**" = ["S101", "PLR2004"]
 
 [tool.mypy]

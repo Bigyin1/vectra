@@ -28,10 +28,23 @@ def _graph_recipes(graph: ResolvedConanGraph) -> dict[Ref, StoredRecipe]:
         package = graph.package(ref)
         if package.recipe_folder is None:
             raise InvalidPackage(f"Conan did not provide the recipe directory for {ref}")
+        data = package.conan_data or {}
+        if reference in graph.editable_references:
+            from ...api.recipes import PackageRecipe
+
+            editable = graph.loaded_recipes[reference]
+            if isinstance(editable, PackageRecipe) and editable.output_schema:
+                outputs = editable._publication_input()
+                editable._collect_outputs(outputs)
+                data = {
+                    **data,
+                    "vectra": outputs._metadata(),
+                    "files": {key: str(path) for key, path in outputs.files.items()},
+                }
         recipes[ref] = StoredRecipe(
             Path(package.recipe_folder),
             reference=reference,
-            conan_data=package.conan_data or {},
+            conan_data=data,
             is_editable=reference in graph.editable_references,
         )
     return recipes
@@ -126,6 +139,19 @@ class Graph:
         if self._working and ref == self.root_ref:
             return self._native.native.root.conanfile
         return self._native.package(self.resolve_ref(ref))
+
+    def roles(self, ref: Ref) -> dict[str, list[str]]:
+        """Return the producer's mapping without loading its project schema."""
+        data = self._recipes[self.resolve_ref(ref)].data["vectra"]
+        if not isinstance(data, dict):
+            raise InvalidPackage(f"Invalid metadata for {ref}")
+        roles = data.get("roles", {})
+        if not isinstance(roles, dict) or any(
+            not isinstance(names, list) or not all(isinstance(n, str) for n in names)
+            for names in roles.values()
+        ):
+            raise InvalidPackage(f"Invalid artifact roles for {ref}")
+        return roles
 
     def options(self, ref: Ref) -> dict[str, str]:
         """Read the selected configuration for the project or a dependency."""

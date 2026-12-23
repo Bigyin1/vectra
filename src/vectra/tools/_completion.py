@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Annotated, cast
 
 import typer
-from typer.models import ArgumentInfo
 
-from .._internal.rtl.sources.fileset import resolve_fileset
 from .._internal.rtl.sources.manifest import SourcesManifest
-from .._internal.rtl.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST, SourcePaths
+from .._internal.rtl.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from ..api.errors import InvalidPackage
 from ..api.rtl import BuildContext
 from ..api.rtl import RtlTarget as TargetName
@@ -47,52 +45,27 @@ def _complete_target(ctx: typer.Context, incomplete: str) -> list[str]:
     return _matching_names(names, incomplete)
 
 
-def _manifest_tops(
-    root: Path,
-    manifest: SourcesManifest,
-    target: str | None,
-    context: BuildContext,
-) -> tuple[str, ...]:
-    paths = SourcePaths(root, {})
-
-    def files_for(name: str) -> tuple[Path, ...]:
-        definition = manifest.filesets[name]
-        cases = definition.selected({}, context, f"{root}, File Set {name!r}")
-        return resolve_fileset(paths, definition, cases, name=name).files
-
-    return manifest.resolve_tops(manifest.select(target), files_for)
-
-
 def _empty_build_context(_ctx: typer.Context) -> BuildContext:
     return BuildContext()
 
 
-def rtl_top_argument(context_factory: Callable[[typer.Context], BuildContext]) -> ArgumentInfo:
-    """Create Typer metadata for a top argument that uses the flow's context.
-
-    The factory runs during shell completion, where parsed group options are
-    available even before their command callbacks run.
-    """
-
-    def complete_top(ctx: typer.Context, incomplete: str) -> list[str]:
-        loaded = _manifest_for_completion(ctx)
-        if loaded is None:
-            return []
-        root, manifest = loaded
-        try:
-            target = cast("str | None", _option_value(ctx, "--target"))
-            tops = _manifest_tops(root, manifest, target, context_factory(ctx))
-            return _matching_names(tops, incomplete)
-        except (InvalidPackage, OSError, ValueError):
-            return []
-
-    return cast(
-        ArgumentInfo, typer.Argument(help="RTL or testbench top.", autocompletion=complete_top)
-    )
+def _complete_top(ctx: typer.Context, incomplete: str) -> list[str]:
+    loaded = _manifest_for_completion(ctx)
+    if loaded is None:
+        return []
+    _, manifest = loaded
+    try:
+        target = cast("str | None", _option_value(ctx, "--target"))
+        tops = manifest.select(target).definition.tops or ()
+        return _matching_names(tops, incomplete)
+    except (InvalidPackage, OSError, ValueError):
+        return []
 
 
 RtlTarget = Annotated[
     str | None,
     typer.Option("--target", "-t", help="Select an RTL target.", autocompletion=_complete_target),
 ]
-RtlTop = Annotated[str | None, rtl_top_argument(_empty_build_context)]
+RtlTop = Annotated[
+    str | None, typer.Argument(help="RTL or testbench top.", autocompletion=_complete_top)
+]

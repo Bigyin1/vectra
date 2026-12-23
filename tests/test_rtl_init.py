@@ -30,6 +30,7 @@ def test_init_rtl_project_keeps_existing_files(app: Typer, tmp_path: Path) -> No
     assert 'version = "0.1.0"' in (root / "conanfile.py").read_text()
     assert ignore.read_bytes().startswith(b"# local\r\n/conanws.yml\r\nwork/\r\nconanws.py\r\n")
     assert ignore.read_text().count("conanws.yml") == 1
+    assert ".vectra/" in ignore.read_text()
     assert "conan.lock" not in ignore.read_text()
     for name in ("conanfile.py", "sources.yaml", "vectra.yaml"):
         (root / name).write_text("# custom\n")

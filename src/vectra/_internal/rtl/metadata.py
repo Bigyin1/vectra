@@ -2,32 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-
-from ...api.errors import InvalidPackage
 from ...api.records import ComponentKind, Record
-from .model import RtlMetadata
 from .sources.paths import PACKAGED_SOURCES_MANIFEST
-
-
-def read_rtl_metadata(payload: object) -> RtlMetadata | None:
-    if not isinstance(payload, Mapping) or "rtl" not in payload:
-        return None
-    try:
-        return RtlMetadata(**payload["rtl"])
-    except TypeError as error:
-        raise InvalidPackage(f"Invalid RTL package configuration: {error}") from error
 
 
 def has_rtl_inputs(record: Record) -> bool:
     """Identify a package that can contribute to an RTL source list."""
-    return (record.has_source and record.ref.team in (None, "rtl")) or is_rtl_model_package(record)
+    return record.component_kind is not None
 
 
 def is_rtl_model_package(record: Record) -> bool:
-    """Identify primary packages that can supply RTL models as artifacts."""
-    if record.primary_ref != record.ref:
-        return False
+    """Identify packages that can supply RTL models as artifacts."""
     if record.component_kind in (ComponentKind.TECHLIB, ComponentKind.COMPILED_MEMORY):
         return True
     return (
@@ -37,6 +22,6 @@ def is_rtl_model_package(record: Record) -> bool:
     )
 
 
-def is_macro_primary(record: Record) -> bool:
+def is_macro(record: Record) -> bool:
     kind = record.component_kind
-    return kind is not None and kind.is_macro and record.primary_ref == record.ref
+    return kind is not None and kind.is_macro

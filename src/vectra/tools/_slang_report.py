@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
     from .._internal.rtl.model import SourceList
     from ..api.config import VectraConfig
+    from ..api.slang import SlangOptions
 
 log = logging.getLogger(__name__)
 
@@ -49,12 +50,9 @@ def _details(inputs: SourceList, trace: SlangRun, limit: int | None) -> dict[str
         "auto_incdirs_overrides": dict(inputs._layout.auto_incdirs_overrides),
         "timings_ms": {name: round(ms, 3) for name, ms in trace.timings.items()},
         "context": dict(inputs.context),
-        "timescale": inputs.slang.timescale,
         "tool_cwd": str(inputs.tool_cwd) if inputs.tool_cwd else None,
         "defines": list(inputs.defines),
         "input_files": list(map(str, inputs.files)),
-        "encrypted_files": list(map(str, inputs.encrypted_files)),
-        "encrypted_vlibs": list(map(str, inputs.encrypted_vlibs)),
         "blackbox_files": list(map(str, inputs.blackbox_files)),
         "blackbox_vlibs": list(map(str, inputs.blackbox_vlibs)),
         "source_groups": _source_groups(inputs),
@@ -106,7 +104,9 @@ def _diagnostic_fields(
     return result
 
 
-def write_report(path: Path, config: VectraConfig, trace: SlangRun, report: SlangReport) -> None:
+def write_report(
+    path: Path, config: VectraConfig, trace: SlangRun, report: SlangReport, *, options: SlangOptions
+) -> None:
     """Write a fresh result for successful and failed checks alike."""
     limit = None if config.log_level == LogLevel.DEBUG else config.diagnostics.max_items
     data = {
@@ -115,12 +115,13 @@ def write_report(path: Path, config: VectraConfig, trace: SlangRun, report: Slan
         "started_at": trace.started_at,
         "generated_at": utc_now(),
         "elapsed_ms": round((perf_counter() - trace.start) * 1000, 3),
-        **_diagnostic_fields(report, warning_limit=limit, pyslang_warnings=config.slang.warnings),
+        **_diagnostic_fields(report, warning_limit=limit, pyslang_warnings=options.warnings),
+        "timescale": options.timescale,
         "auto_incdirs": config.auto_incdirs,
         "options": {
             "single_unit": config.single_unit,
             "sort_packages": config.sort_packages,
-            **config.slang.model_dump(mode="json", exclude={"report", "timescale"}),
+            **options.model_dump(mode="json", exclude={"report", "timescale"}),
         },
     }
     if trace.inputs is not None:

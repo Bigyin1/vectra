@@ -15,8 +15,7 @@ from typing import TYPE_CHECKING
 from ....api.records import Ref
 from ...log_sections import section
 from ...packages.graph import Graph
-from ..metadata import read_rtl_metadata
-from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock, TopScope
+from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock
 from .component import ComponentSources
 from .targets import select_components
 
@@ -39,7 +38,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     config: VectraConfig,
     lockfile: Path | None = None,
 ) -> SourceList:
-    """Resolve raw inputs once, before tool preparation or a full Slang check."""
+    """Resolve the target and collect its inputs in declaration order."""
     started = perf_counter()
     if isinstance(project, Ref):
         graph = Graph(catalog, project, lockfile=lockfile)
@@ -59,7 +58,6 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             macros,
             config=config,
             selections=selections,
-            macro_names=_macro_blackboxes(graph, macros) if exclude_macros else (),
         )
     log.info(
         "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d) in %.1f ms",
@@ -88,7 +86,6 @@ def _resolve_components(
             ", ".join(selection.configuration.filesets),
         ):
             resolved[ref] = selection.resolve(ref, graph.options(ref), context)
-            _log_skipped_models(ref, resolved[ref])
 
     return resolved
 
@@ -112,35 +109,13 @@ def _discover_incdirs(selections: Mapping[Ref, ComponentSources], *, default: bo
     return directories
 
 
-def _log_skipped_models(ref: Ref, block: SourceList) -> None:
-    if block._has_skipped_inputs:
-        log.info(
-            "Skipping models of %s in PySlang (blackbox files=%d, libraries=%d, "
-            "encrypted files=%d, libraries=%d)",
-            ref,
-            len(block.blackbox_files),
-            len(block.blackbox_vlibs),
-            len(block.encrypted_files),
-            len(block.encrypted_vlibs),
-        )
-
-
-def _dependency_tops(block: SourceList) -> tuple[str, ...]:
-    """A dependency can supply its fixed top through its own skipped models."""
-    if not block.tops or not block.blackboxes:
-        return block.tops
-    hidden = block._matched_blackboxes(set(block.tops))
-    return tuple(name for name in block.tops if name not in hidden)
-
-
-def _merge_sources(  # noqa: PLR0913 - Component inputs, macro references and tool settings.
+def _merge_sources(
     root: Ref,
     resolved: Mapping[Ref, SourceList],
     macros: tuple[Ref, ...],
     *,
     selections: Mapping[Ref, ComponentSources],
     config: VectraConfig,
-    macro_names: tuple[str, ...],
 ) -> SourceList:
     blocks = resolved.values()
     discovered = _discover_incdirs(selections, default=config.auto_incdirs)
@@ -169,14 +144,11 @@ def _merge_sources(  # noqa: PLR0913 - Component inputs, macro references and to
         macros=macros,
         tops=resolved[root].tops,
         vlibs=tuple(libraries),
-        encrypted_files=tuple(dict.fromkeys(p for block in blocks for p in block.encrypted_files)),
-        encrypted_vlibs=tuple(dict.fromkeys(p for block in blocks for p in block.encrypted_vlibs)),
         blackbox_files=tuple(dict.fromkeys(p for block in blocks for p in block.blackbox_files)),
         blackbox_vlibs=tuple(dict.fromkeys(p for block in blocks for p in block.blackbox_vlibs)),
-        blackboxes=tuple(dict.fromkeys(chain(blackboxes, macro_names))),
+        blackboxes=tuple(dict.fromkeys(blackboxes)),
         excluded_files=tuple(excluded),
         single_unit=config.single_unit,
-        slang=config.slang,
         _layout=_source_layout(root, resolved, selections, config),
     )
 
@@ -195,7 +167,7 @@ def _source_layout(
         omission_guards=tuple(
             partial(item.manifest.skipped_omission_roots, item.paths, item.configuration.filesets)
             for item in selections.values()
-            if omitted and any(f.skip_pyslang for f in item.manifest.filesets.values())
+            if omitted and any(f.blackbox for f in item.manifest.filesets.values())
         ),
         auto_incdirs_overrides={
             str(ref): selection.auto_incdirs
@@ -208,13 +180,7 @@ def _source_layout(
         library_owners=tuple(
             (path, ref) for ref, block in resolved.items() for path in block.vlibs
         ),
-        top_scopes=tuple(
-            TopScope(
-                ref, block.target, block.files, None if ref == root else _dependency_tops(block)
-            )
-            for ref, block in resolved.items()
-            if ref == root or block.tops
-        ),
+        root=root,
     )
 
 
@@ -244,14 +210,3 @@ def _merge_defines(groups: Mapping[Ref, tuple[str, ...]]) -> tuple[str, ...]:
             details = ", ".join(f"{value!r} ({origins[value]})" for value in definitions_for_name)
             log.warning("Conflicting RTL definitions for %s: %s", name, details)
     return tuple(origins)
-
-
-def _macro_blackboxes(graph: Graph, macros: tuple[Ref, ...]) -> tuple[str, ...]:
-    return tuple(
-        dict.fromkeys(
-            configuration.top
-            for ref in macros
-            if (configuration := read_rtl_metadata(graph.info(ref).payload)) is not None
-            and configuration.top is not None
-        )
-    )

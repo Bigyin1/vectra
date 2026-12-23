@@ -1,0 +1,6 @@
+from vectra.api.recipes import RtlRecipe
+
+
+class Recipe(RtlRecipe):
+    name = "demo.stdlib"
+    version = "1.0"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -11,7 +12,7 @@ from tests.fixture_publication import publish
 from tests.helpers import content, local_record, release, run
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import JSON, Record
+from vectra.api.records import JSON, Record, Ref
 
 
 def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog: Catalog) -> None:
@@ -41,10 +42,37 @@ def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog
         content(records[0])["new"] = True  # type: ignore[index]
 
 
-@pytest.mark.parametrize("payload", ["{", "null", "[]", "{}", '[["metadata", {}]]'])
+@pytest.mark.parametrize("payload", ["{", "[]", "{}"])
 def test_invalid_envelopes(payload: str, *, catalog: Catalog) -> None:
     record = publish(catalog, FIXTURE_RECIPE, local_record(release("broken")))
     directory = catalog._client.cache_path(str(record.ref))
     (directory / "conandata.yml").write_text(f"vectra: {payload}\n")
     with pytest.raises(InvalidPackage):
         catalog.info(record.ref)
+
+
+def test_minimal_record() -> None:
+    record = Record(Ref.from_fields("demo", "core", "release", None, "1.0"))
+    assert record.payload is None
+    assert json.loads(json.dumps(record.to_dict(), allow_nan=False))["ref"] == record.ref.to_dict()
+    with pytest.raises(AttributeError):
+        record.payload = 1  # type: ignore[misc]
+
+
+def test_installed_paths_and_payload_are_detached_and_read_only(tmp_path: Path) -> None:
+    paths = {"lib": str(tmp_path / "cpu.lib")}
+    record = Record(
+        Ref.from_fields("soc", "cpu", "rtl", None, "1.0"),
+        payload={"external": paths},
+        file_names=("report",),
+        has_source=True,
+    )._with_contents(source=tmp_path / "source", files={"report": tmp_path / "report.txt"})
+    paths.clear()
+    output = json.loads(json.dumps(record.to_dict(), allow_nan=False))
+    assert output["source"] == str(record.source)
+    assert output["files"] == {"report": str(tmp_path / "report.txt")}
+    assert record.payload == {"external": {"lib": str(tmp_path / "cpu.lib")}}
+    assert record.files["report"] == tmp_path / "report.txt"
+    assert record.source == tmp_path / "source"
+    with pytest.raises(TypeError):
+        record.files["other"] = tmp_path  # type: ignore[index]

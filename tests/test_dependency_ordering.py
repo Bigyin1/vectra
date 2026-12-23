@@ -12,17 +12,16 @@ from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
-from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.rtl import source_list
-from vectra.api.slang import run_slang, sort_packages
+from vectra.api.rtl import sort_packages, source_list
+from vectra.api.slang import SlangOptions, run_slang
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import ConfigOption, add_slang_command
 
 _FILES = "filesets: {rtl: {add: ['*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
-_LIB = '    requires_packages = ("ip.library/1.0",)\n'
+_LIB = '    requires = ("ip.library/1.0",)\n'
 _LEAF = "module leaf; import widths::*; width_t data; endmodule\n"
 _WIDTHS = "package widths; typedef logic [3:0] width_t; endpackage\n"
 _TOP = "module top; leaf dut(); endmodule\n"
@@ -130,7 +129,7 @@ def test_manual_root_preserves_every_transitive_group(
     workspace.add(middle)
     monkeypatch.chdir(workspace.path.parent)
     root = tmp_path / "root"
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.middle/1.0",)\n')
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.middle/1.0",)\n')
     write_files(root, {"sources.yaml": _FILES, "top.sv": "module top; middle u(); endmodule\n"})
     config = VectraConfig(sort_packages=False)
     result = source_list(catalog, locked_recipe(catalog, path), "top", config=config)
@@ -314,7 +313,10 @@ def test_local_diagnostics_keep_dependency_failure_status(
     recipe = locked_recipe(catalog, path)
     cfg = tmp_path / "vectra.yaml"
     cfg.write_text("log_level: debug\nslang: {local_only: true, warnings: true}\n")
-    api = run_slang(source_list(catalog, recipe, "top", config=VectraConfig.load(cfg)))
+    api = run_slang(
+        source_list(catalog, recipe, "top"),
+        options=SlangOptions.from_config(VectraConfig.load(cfg)),
+    )
     assert api.failed and len(api.issues) == 4 + local_errors
     assert {i.component for i in api.visible_issues} == {"ip.top/1.0"}
     output = tmp_path / "report.yaml"
@@ -358,39 +360,6 @@ def test_local_flag_hides_only_inherited_warnings(
     assert report["options"]["local_only"] is True
     assert report["design_warnings"] == []
     assert report["rollup"]["by_cause"] == []
-
-
-def test_workspace_dependencies_use_their_own_testbench_patterns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    catalog = _workspace(tmp_path, monkeypatch)
-    library = tmp_path / "library"
-    root = tmp_path / "root"
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
-    write_files(
-        root,
-        {
-            "sources.yaml": "testbench_patterns: ['*_test']\n"
-            "filesets: {testbench: {add: [.]}}\ntargets: {sim: {filesets: [testbench]}}\n",
-            "app_test.sv": "module app_test; lib_bench inst(); endmodule\n",
-        },
-    )
-    write_files(
-        library,
-        {
-            "sources.yaml": "testbench_patterns: ['*_bench']\n"
-            "filesets: {testbench: {add: [.]}}\ntargets: {verif: {filesets: [testbench]}}\n",
-            "lib_bench.sv": "module lib_bench; endmodule\n",
-            "helper_test.sv": "module helper; endmodule\n",
-        },
-    )
-    recipe = locked_recipe(catalog, path)
-    inputs = source_list(catalog, recipe, target="sim")
-    assert inputs.tops == ("app_test",)
-    assert library / "lib_bench.sv" in inputs.files
-    (library / "lib_bench.sv").write_text("module renamed; endmodule\n")
-    with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'lib_bench'.*ip\.library"):
-        source_list(catalog, recipe, target="sim")
 
 
 def test_progress_does_not_resolve_workspace_twice(

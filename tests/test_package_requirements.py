@@ -29,8 +29,9 @@ def test_short_name_has_no_representation_fields() -> None:
     assert Ref.from_fields(**coordinates) == ref
     assert Record(ref).to_dict()["ref"] == coordinates
     assert "ref" not in PackageInput(ref)._metadata()
-    with pytest.raises(InvalidPackage, match="both team and type"):
-        Ref.from_fields("shared", "std_lib", team="rtl", version="2.0")
+    short = Ref.from_fields("shared", "std_lib", team="rtl", version="2.0")
+    assert short.package_name == "shared.std_lib.rtl" and short.type is None
+    assert Ref.from_fields(**short.to_dict()) == short
 
 
 @pytest.mark.conan_remote

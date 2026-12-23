@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
 
@@ -40,9 +39,7 @@ def _export_dependency(catalog: Catalog, directory: Path) -> None:
 
 
 def _consumer(directory: Path) -> Path:
-    return write_rtl_recipe(
-        directory, Ref("demo.top/1.0"), '    requires_packages = ("demo.dep/1.0",)\n'
-    )
+    return write_rtl_recipe(directory, Ref("demo.top/1.0"), '    requires = ("demo.dep/1.0",)\n')
 
 
 def test_lock_uses_the_cache_until_an_update_is_requested(tmp_path: Path) -> None:
@@ -81,10 +78,9 @@ def test_editable_workspace_uses_the_existing_release_lock(
     workspace.init()
     monkeypatch.chdir(recipe.parent)
     monkeypatch.setenv("CONAN_HOME", str(catalog._client.home))
-    examples = Path(__file__).resolve().parents[1] / "examples/stub-flow/src"
-    monkeypatch.syspath_prepend(str(examples))
+    from vectra.tools.main import app
 
-    runner, app = CliRunner(), import_module("vectra_stub_flow.rtl.cli").app
+    runner = CliRunner()
     result = runner.invoke(app, ["lock"])
     assert result.exit_code == 0, result.output
     lockfile = recipe.with_name("conan.lock")
@@ -104,9 +100,9 @@ def test_editable_workspace_uses_the_existing_release_lock(
     assert "Conan editable packages are active: demo.dep/1.0" in result.stderr
     assert lockfile.read_bytes() == original
 
-    result = runner.invoke(app, ["lint"])
+    result = runner.invoke(app, ["sources", "-o", "inputs.f"])
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout)["sources"] == ["editable.sv"]
+    assert "editable.sv" in Path("inputs.f").read_text()
     assert lockfile.read_bytes() == original
 
 

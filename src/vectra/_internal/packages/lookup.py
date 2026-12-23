@@ -37,7 +37,7 @@ class StoredPackage:
         if not candidates:
             raise NotFound(self.ref)
         recipe = self._load_recipe(next(iter(candidates)))
-        if multiple and not recipe.record._is_rtl_primary:
+        if multiple and not recipe.record._is_rtl:
             raise Conflict(f"Multiple published recipe revisions for {self.ref}")
         return recipe
 
@@ -62,25 +62,3 @@ class StoredPackage:
         if recipe.reference in installed.editable_references:
             raise Conflict("Workspace changed; resolve the project again")
         return recipe.installed(installed.package(recipe.record.ref), with_sources=fetch_source)
-
-    def result(self, primary_ref: Ref) -> Record:
-        recipe = self.recipe()
-        if recipe.record.primary_ref != primary_ref:
-            raise InvalidPackage(
-                f"{self.ref} does not belong to {primary_ref} "
-                f"(published primary: {recipe.record.primary_ref})"
-            )
-        package_id = "*"
-        if recipe.data.get("configurable"):
-            graph = ResolvedConanGraph(self._client.graph(requires=(recipe.reference,)))
-            package_id = graph.package(recipe.record.ref).pref.package_id
-        pattern = f"{recipe.reference}:{package_id}#*"
-        binaries = registry.list_packages(self._client, pattern).get(recipe.reference, ())
-        if not binaries:
-            raise NotFound(f"No published binary for {self.ref}")
-        if len(binaries) != 1:
-            raise Conflict(f"Multiple published binaries for {self.ref}")
-        (binary,) = binaries
-        if not recipe.record._packaged_names:
-            return recipe.record._with_contents(binary_ref=binary)
-        return recipe.artifact(self._client.download_binary(binary), binary)

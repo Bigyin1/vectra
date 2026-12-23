@@ -1,0 +1,6 @@
+artifacts:
+  gds: {path: cpu.gds}
+  lef: {path: cpu.lef}
+  liberty: {path: cpu.lib}
+  netlist: {path: routed.v}
+  atpg: {path: atpg.txt}

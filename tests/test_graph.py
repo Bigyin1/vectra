@@ -20,7 +20,7 @@ def test_failed_lock_creation_preserves_previous_scope(catalog: Catalog, tmp_pat
     parent.mkdir()
     graph = Graph(
         catalog,
-        local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))),
+        local_record(Record(Ref.from_fields("soc", "cpu", "rtl", None, "1.0"))),
     )
     original = graph.create_lockfile(parent / "conan.lock")
     contents = original.read_bytes()
@@ -37,9 +37,9 @@ def test_lockfile_uses_the_resolved_snapshot_without_more_conan_commands(
     dependency = publish(
         catalog,
         FIXTURE_RECIPE,
-        local_record(Record(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"))),
+        local_record(Record(Ref.from_fields("soc", "leaf", "rtl", None, "1.0"))),
     )
-    local = local_record(Record(Ref.from_fields("soc", "top", "rtl", "default", "1.0")))
+    local = local_record(Record(Ref.from_fields("soc", "top", "rtl", None, "1.0")))
     graph = Graph(catalog, local, dependencies=(dependency.ref,))
     records, topology = graph.records, graph.edges
 

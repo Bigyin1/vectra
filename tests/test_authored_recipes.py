@@ -16,8 +16,8 @@ from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import Ref
-from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
+from vectra.api.records import ComponentKind, Ref
+from vectra.api.rtl import source_list
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -60,7 +60,7 @@ targets:
         record = recipe.publish(catalog)
     assert [
         call.args[4] for call in commands.call_args_list if call.args[:2] == ("graph", "info")
-    ] == [str(project / "conanfile.py")]
+    ] == [str(project / "conanfile.py")] * 2
     assert [call.args[1] for call in commands.call_args_list if call.args[0] == "export-pkg"] == [
         str(project / "conanfile.py")
     ]
@@ -72,7 +72,7 @@ targets:
         "requires",
         "vectra",
     }
-    assert RtlPackage(catalog.info(record.ref)).metadata == RtlMetadata(top="design_top")
+    assert catalog.info(record.ref).component_kind is ComponentKind.HARD_MACRO
     assert not (project / "record.json").exists()
     assert not (project / "conandata.yml").exists()
 
@@ -102,7 +102,6 @@ def test_authored_package_can_declare_local_artifacts(catalog: Catalog, tmp_path
         "class Netlist(PackageRecipe):\n"
         "    name = 'demo.design.be.netlist'\n"
         "    version = '1.2'\n"
-        "    stage = 'synth'\n"
         "    artifacts = {'generated/netlist.v': 'build/netlist.v'}\n"
         "    payload = {'tool': 'example'}\n"
     )
@@ -111,7 +110,7 @@ def test_authored_package_can_declare_local_artifacts(catalog: Catalog, tmp_path
     output.write_text("module design; endmodule\n")
 
     published = locked_recipe(catalog, path).publish(catalog)
-    assert published.payload == {"stage": "synth", "tool": "example"}
+    assert published.payload == {"tool": "example"}
     assert not published.has_source
     packaged = catalog.get(published.ref)
     assert packaged.files["generated/netlist.v"].read_bytes() == output.read_bytes()
@@ -141,7 +140,7 @@ def test_authored_recipe_reuses_lockfile_for_direct_inputs_and_publication(
 class Design(PackageRecipe):
     name = "demo.design"
     version = "1.2"
-    requires_packages = ("demo.support/1.0",)
+    requires = ("demo.support/1.0",)
 """)
     recipe = locked_recipe(catalog, path)
     lock = recipe.lockfile.read_bytes()
@@ -190,8 +189,8 @@ def test_stage_inputs_fetch_only_direct_artifacts_from_a_cold_cache(
 
 class Scan(PackageRecipe):
     name = "demo.soc.dft.scan"
-    upstream = {"synth": "demo.soc.be.netlist/1.0"}
-    requires_packages = ("demo.scripts/1.0",)
+    version = "2.0"
+    requires = ("demo.soc.be.netlist/1.0", "demo.scripts/1.0")
 """)
     create_lockfile(env.catalog, path.parent)
     reader = env.new_catalog()

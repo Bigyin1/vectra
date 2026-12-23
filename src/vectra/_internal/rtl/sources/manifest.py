@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from fnmatch import fnmatchcase
 from itertools import chain
 from os import environ
 from pathlib import Path
@@ -19,7 +18,7 @@ from ...log_sections import source_location
 from ...yaml import UniqueKeyLoader
 from ..model import RtlTarget
 from .fileset import FileSet, Name, TopName
-from .paths import ENVIRONMENT_NAME, HDL_SUFFIXES, SOURCES_MANIFEST, SourcePaths, available_matches
+from .paths import ENVIRONMENT_NAME, SOURCES_MANIFEST, SourcePaths, available_matches
 
 TargetName = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$")]
 _DEPENDENCY_MODES = {
@@ -62,10 +61,6 @@ class SourcesManifest(BaseModel):
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
-    testbench_patterns: list[TopName] = Field(
-        default=["tb", "tb_*", "*_tb"],
-        description="Case-insensitive globs for testbench filenames without extensions.",
-    )
     filesets: dict[Name, FileSet] = Field(default_factory=dict)
     targets: dict[TargetName, Target] = Field(default_factory=dict)
 
@@ -115,7 +110,7 @@ class SourcesManifest(BaseModel):
     ) -> Iterable[Path]:
         """Protect skipped models during lookup, even outside the final tool inputs."""
         for name, definition in self.filesets.items():
-            if not definition.skip_pyslang:
+            if not definition.blackbox:
                 continue
             if name in selected and not definition.exclude and not definition.select:
                 # The selected inputs already protect these paths.
@@ -125,29 +120,6 @@ class SourcesManifest(BaseModel):
                 yield from (
                     paths.canonical(match.path) for match in available_matches(paths, entries)
                 )
-
-    def resolve_tops(
-        self, target: SelectedTarget, files_for: Callable[[str], Iterable[Path]]
-    ) -> tuple[str, ...]:
-        """Use declared tops, including an explicit empty list, before inspecting files."""
-        if target.definition.tops is not None:
-            return tuple(dict.fromkeys(target.definition.tops))
-        globs = tuple(pattern.casefold() for pattern in self.testbench_patterns)
-        tops: list[str] = []
-        for name in target.filesets:
-            definition = self.filesets[name]
-            enabled = definition.discover_tops
-            if enabled is None:
-                enabled = name == "testbench"
-            if not enabled or definition.skip_pyslang:
-                continue
-            tops.extend(
-                path.stem
-                for path in files_for(name)
-                if path.suffix.lower() in HDL_SUFFIXES
-                and any(fnmatchcase(path.stem.casefold(), pattern) for pattern in globs)
-            )
-        return tuple(dict.fromkeys(tops))
 
     def select(self, target: str | None = None) -> SelectedTarget:
         """Use a whole target definition and keep the requested dependency mode."""

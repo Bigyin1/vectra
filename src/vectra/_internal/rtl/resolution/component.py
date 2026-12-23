@@ -16,7 +16,7 @@ from ....api.recipes import RtlRecipe
 from ....api.records import Record, Ref
 from ...log_sections import error_detail, section, source_location
 from ...packages.graph import Graph
-from ..metadata import is_macro_primary, is_rtl_model_package, read_rtl_metadata
+from ..metadata import is_rtl_model_package
 from ..model import (
     BuildContext,
     OmittedFileset,
@@ -41,7 +41,9 @@ def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSourc
         root = Path(recipe.recipe_folder).resolve()
         manifest, models = SourcesManifest.load(root), ()
     else:
-        root, manifest, models = _packaged_sources(recipe._package_ref, recipe._declared_files())
+        local = recipe._publication_input()
+        recipe._collect_outputs(local)
+        root, manifest, models = _packaged_sources(local.ref, local.files)
     return ComponentSources(
         root,
         manifest,
@@ -59,7 +61,6 @@ def declared_sources(graph: Graph, record: Record, target: str | None) -> Compon
         from_checkout = (
             recipe.track_sources if recipe is not None else not is_rtl_model_package(record)
         )
-    fixed_top = _published_top(record)
     if not from_checkout:
         root, manifest, models = _packaged_sources(record.ref, record.files)
         config_path = record.files.get(CONFIG_FILENAME)
@@ -73,22 +74,10 @@ def declared_sources(graph: Graph, record: Record, target: str | None) -> Compon
         target,
         models,
         recipe,
-        fixed_top,
         auto_incdirs=None
         if record.ref == graph.root_ref
         else _dependency_auto_incdirs(config_path),
     )
-
-
-def _published_top(record: Record) -> str | None:
-    configuration = read_rtl_metadata(record.payload)
-    if not is_macro_primary(record):
-        return None
-    if configuration is None or configuration.top is None:
-        raise InvalidPackage(
-            f"Hard macro or compiled memory {record.ref} requires a published RTL top"
-        )
-    return configuration.top
 
 
 @dataclass(frozen=True)
@@ -142,7 +131,6 @@ class ComponentSources:
         log.debug("Preparing source variables for %s", ref)
         paths = self.paths
         inputs = self._inputs(paths, ref, options, context)
-        encrypted = [item for item in inputs.values() if item.encrypted]
         leaf = [item for item in inputs.values() if item.blackbox]
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
         return SourceList(
@@ -153,10 +141,8 @@ class ComponentSources:
             defines=tuple(self.configuration.definition.defines),
             tops=(self.fixed_top,)
             if self.fixed_top is not None
-            else self.manifest.resolve_tops(self.configuration, lambda name: inputs[name].files),
+            else tuple(self.configuration.definition.tops or ()),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
-            encrypted_files=tuple(dict.fromkeys(p for item in encrypted for p in item.files)),
-            encrypted_vlibs=tuple(dict.fromkeys(p for item in encrypted for p in item.vlibs)),
             blackbox_files=tuple(dict.fromkeys(p for item in leaf for p in item.files)),
             blackbox_vlibs=tuple(dict.fromkeys(p for item in leaf for p in item.vlibs)),
             blackboxes=tuple(dict.fromkeys(n for item in inputs.values() for n in item.modules)),
@@ -202,7 +188,7 @@ class ComponentSources:
     ) -> Iterable[OmittedFileset]:
         selected = frozenset(self.configuration.filesets)
         for name, definition in self.manifest.filesets.items():
-            if name not in selected and not definition.skip_pyslang:
+            if name not in selected and not definition.blackbox:
                 cases = definition.selected(options, context, name, required=False)
                 yield OmittedFileset(
                     ref, name, partial(unselected_inputs, paths, definition, cases)

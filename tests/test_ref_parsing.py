@@ -15,7 +15,7 @@ from vectra.api.records import Ref
 @pytest.mark.parametrize(
     "value",
     [
-        "soc.cpu.rtl.default/1.0",
+        "soc.cpu.rtl/1.0",
         "soc.cpu_core.be.lib-lef/2.0#abc123",
         "shared.stdlib/1.0",
         "pdk.techlib-n5/2.0#abc123",
@@ -33,17 +33,25 @@ def test_parse_round_trip_without_conan_calls(value: str) -> None:
     "value",
     [
         "",
-        "soc.cpu.rtl/1.0",
+        "cpu/1.0",
+        "-soc.cpu/1.0",
+        f"soc.{'a' * 101}/1.0",
+        "soc.Cpu/1.0",
+        "soc.a b/1.0",
+        "soc.cpu/*",
+        "soc.cpu/1.0#a#b",
+        "soc.cpu/1.0#a/b",
+        "soc.cpu/1.0#a\nb",
         "soc.cpu.alu.be.lib-lef/1.0",
         "shared.stdlib/[>=1.0 <2.0]",
-        "soc.cpu.rtl.default/1.0#",
-        "soc.cpu.rtl.default/1.0#latest",
-        "soc.cpu.rtl.default/1.0#*",
-        "soc.cpu.rtl.default/1.0#abc%123",
+        "soc.cpu.rtl/1.0#",
+        "soc.cpu.rtl/1.0#latest",
+        "soc.cpu.rtl/1.0#*",
+        "soc.cpu.rtl/1.0#abc%123",
         "soc.cpu..be.lib-lef/1.0",
         "soc.cpu.alu.be.lib-lef.extra/1.0",
         "soc.cpu.be.lib-lef..corner.tt/1.0",
-        "soc.cpu.rtl.default/1.0@user/channel",
+        "soc.cpu.rtl/1.0@user/channel",
     ],
 )
 def test_parse_rejects_noncanonical_or_floating_revisions(value: str) -> None:
@@ -79,9 +87,11 @@ def test_from_fields_requires_an_exact_version() -> None:
 
 
 def test_reference_remains_immutable_and_hashable() -> None:
-    ref = Ref(reference="soc.cpu.rtl.default/1.0#first")
+    ref = Ref(reference="soc.cpu.rtl/1.0#first")
+    assert Ref.from_fields(**ref.to_dict()) == ref
+    assert repr(ref) == "Ref('soc.cpu.rtl/1.0#first')"
     entries = {ref: "published"}
     with pytest.raises(FrozenInstanceError):
-        ref.reference = "soc.cpu.rtl.default/1.0#second"  # type: ignore[misc]
+        ref.reference = "soc.cpu.rtl/1.0#second"  # type: ignore[misc]
     assert entries[Ref(str(ref))] == "published"
     assert ref.without_revision() not in entries

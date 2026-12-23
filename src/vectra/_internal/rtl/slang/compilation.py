@@ -16,11 +16,12 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
     from pyslang import Bag, BufferID, Diagnostic, Diagnostics, SourceLocation, SourceManager
-    from pyslang.ast import Compilation, DefinitionSymbol, PackageSymbol
+    from pyslang.ast import Compilation
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxNode, SyntaxTree
 
     from ..model import OmittedFileset, SourceList
+    from .options import SlangOptions
 
 
 log = logging.getLogger("vectra.api.slang")
@@ -29,7 +30,7 @@ log = logging.getLogger("vectra.api.slang")
 def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
     sources = compiled.sources
     errors, _ = compiled.diagnostics
-    preview = not sources.slang.local_only and log.isEnabledFor(logging.DEBUG)
+    preview = not compiled.options.local_only and log.isEnabledFor(logging.DEBUG)
     if preview:
         debug.diagnostics(compiled.driver, errors)
     missing = compiled.missing
@@ -142,21 +143,6 @@ def _declared_modules(paths: Iterable[Path], manager: SourceManager, options: Ba
                 yield node.header.name.valueText
 
 
-def module_definitions(model: Compilation) -> Iterator[DefinitionSymbol]:
-    """Slang also returns UDPs, which have no instance count or module settings."""
-    from pyslang.ast import DefinitionSymbol
-
-    for symbol in model.getDefinitions():
-        if isinstance(symbol, DefinitionSymbol):
-            yield symbol
-
-
-def user_packages(model: Compilation) -> dict[str, PackageSymbol]:
-    """Index the design's packages once, excluding Slang's built-in std package."""
-    standard = model.getStdPackage()
-    return {package.name: package for package in model.getPackages() if package is not standard}
-
-
 def syntax_members(tree: SyntaxTree) -> tuple[SyntaxNode, ...]:
     from pyslang.syntax import CompilationUnitSyntax
 
@@ -215,35 +201,11 @@ class CompiledInputs:
     owners: dict[Path, Path]
     buffers: list[BufferID]
     sources: SourceList
+    options: SlangOptions
 
     @cached_property
     def ownership(self) -> Ownership:
         return Ownership(self.sources)
-
-    @cached_property
-    def resolved_files(self) -> dict[Path, Path]:
-        """Retain the original paths even when multiple symlinks share an owner."""
-        known = {path: real for real, path in self.owners.items()}
-        return {path: known.get(path) or path.resolve() for path in self.sources._analysis_files}
-
-    def top_declarations(self, requested: set[str]) -> dict[str, set[Path]]:
-        """Index active module and program names by the input that introduced them."""
-        from pyslang.syntax import ModuleDeclarationSyntax, SyntaxKind
-
-        result: dict[str, set[Path]] = {}
-        for tree in self.model.getSyntaxTrees():
-            if tree.isLibraryUnit:
-                continue
-            for node in syntax_members(tree):
-                if not isinstance(node, ModuleDeclarationSyntax) or node.kind not in (
-                    SyntaxKind.ModuleDeclaration,
-                    SyntaxKind.ProgramDeclaration,
-                ):
-                    continue
-                token = node.header.name
-                if token.valueText in requested and (location := self.location(token.location)):
-                    result.setdefault(token.valueText, set()).add(location.owner)
-        return result
 
     def split_diagnostics(self, items: Diagnostics) -> tuple[list[Diagnostic], list[Diagnostic]]:
         """Use the driver's effective severity, including compatibility overrides."""
@@ -255,14 +217,14 @@ class CompiledInputs:
             severity = engine.getSeverity(item.code, item.location)
             if severity in (DiagnosticSeverity.Error, DiagnosticSeverity.Fatal):
                 errors.append(item)
-            elif severity == DiagnosticSeverity.Warning and self.sources.slang.warnings:
+            elif severity == DiagnosticSeverity.Warning and self.options.warnings:
                 warnings.append(item)
         return errors, warnings
 
     @cached_property
     def diagnostics(self) -> tuple[list[Diagnostic], list[Diagnostic]]:
         items = self.model.getAllDiagnostics()
-        if items and not self.sources.slang.warnings and not self.model.hasIssuedErrors:
+        if items and not self.options.warnings and not self.model.hasIssuedErrors:
             # Skip a potentially large batch of suppressed warnings in C++.
             engine = self.driver.diagEngine
             engine.clearCounts()

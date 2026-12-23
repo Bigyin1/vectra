@@ -59,7 +59,7 @@ def history(catalog: Catalog, checkout: Path, git_origin: Path, tmp_path: Path) 
     report = tmp_path / "report"
     report.write_text("first")
     local = PackageInput(
-        Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
+        Ref.from_fields("soc", "cpu", "rtl", None, "1.0"),
         {"generation": 1},
         source=checkout,
         files={"report": report},
@@ -78,9 +78,9 @@ def snapshot(
     meta = publish(
         history.publisher,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc", "meta", "run", "default", "1.0")),
+        PackageInput(Ref.from_fields("soc", "meta", "run", None, "1.0")),
     )
-    root = PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0"))
+    root = PackageInput(Ref.from_fields("soc", "top", "rtl", None, "1.0"))
     requirements = (history.first.ref, meta.ref)
     if request.param == "local":
         return Graph(reader, root, dependencies=requirements)
@@ -202,7 +202,7 @@ def test_conflicting_diamond_revisions_do_not_damage_independent_snapshots(
     left = publish(
         history.publisher,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc", "left", "rtl", "default", "1.0")),
+        PackageInput(Ref.from_fields("soc", "left", "rtl", None, "1.0")),
         dependencies=(history.first.ref,),
     )
     existing = Graph(history.publisher, left.ref)
@@ -210,14 +210,14 @@ def test_conflicting_diamond_revisions_do_not_damage_independent_snapshots(
     right = publish(
         history.publisher,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc", "right", "rtl", "default", "1.0")),
+        PackageInput(Ref.from_fields("soc", "right", "rtl", None, "1.0")),
         dependencies=(second.ref,),
     )
     requirements = (right.ref, left.ref) if reverse else (left.ref, right.ref)
     with pytest.raises(Conflict):
         Graph(
             history.publisher,
-            PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0")),
+            PackageInput(Ref.from_fields("soc", "top", "rtl", None, "1.0")),
             dependencies=requirements,
         )
     assert history.first.ref in {record.ref for record in existing.records}

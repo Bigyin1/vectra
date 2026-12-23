@@ -1,0 +1,6 @@
+artifacts:
+  gds: {path: soc.gds}
+  lef: {path: soc.lef}
+  liberty: {path: soc.lib}
+  netlist: {path: routed.v}
+  atpg: {path: atpg.txt}

@@ -22,7 +22,7 @@ def test_publish_snapshots_before_conan_commands(
     artifact.write_text("report")
     payload: dict[str, JSON] = {"original": True}
     local = PackageInput(
-        Ref.from_fields("soc", "top", "be", "default", "1.0"),
+        Ref.from_fields("soc", "top", "be", None, "1.0"),
         payload,
         files={"report": artifact},
     )

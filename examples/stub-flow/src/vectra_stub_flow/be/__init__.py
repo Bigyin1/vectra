@@ -1,1 +1,0 @@
-"""Synthesis and physical implementation."""

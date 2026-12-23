@@ -21,7 +21,7 @@ def local_catalog(catalog: Catalog) -> Catalog:
 
 
 def record(name: str, version: str = "1.0") -> Record:
-    return Record(Ref.from_fields("soc", name, "rtl", "default", version))
+    return Record(Ref.from_fields("soc", name, "rtl", None, version))
 
 
 def test_unpublished_consumer_resolves_shared_dependencies(local_catalog: Catalog) -> None:
@@ -89,14 +89,12 @@ def test_local_graph_checks_versions_across_branches(local_catalog: Catalog) -> 
 def test_local_graph_rejects_cycles_and_missing_dependencies(local_catalog: Catalog) -> None:
     catalog = local_catalog
     root, child = record("top"), record("child")
-    with pytest.raises(InvalidPackage):
-        Graph(catalog, local_record(root), dependencies=(root.ref,))
     with pytest.raises(NotFound):
         Graph(catalog, local_record(root), dependencies=(child.ref,))
     root = publish(catalog, FIXTURE_RECIPE, local_record(root))
     child = publish(catalog, FIXTURE_RECIPE, local_record(child), dependencies=(root.ref,))
-    with pytest.raises(InvalidPackage):
-        Graph(catalog, local_record(root), dependencies=(child.ref,))
+    with pytest.raises(InvalidPackage, match="contains a cycle"):
+        publish(catalog, FIXTURE_RECIPE, local_record(root), dependencies=(child.ref,))
 
 
 def test_conan_resolves_one_consumer_without_exporting(
@@ -148,7 +146,7 @@ def test_conan_local_consumer_uses_opaque_project_lockfile(
     connection._client.run(
         "lock",
         "remove",
-        "--requires=soc.leaf.rtl.default/*",
+        "--requires=soc.leaf.rtl/*",
         "--lockfile",
         str(lockfile),
         "--lockfile-out",

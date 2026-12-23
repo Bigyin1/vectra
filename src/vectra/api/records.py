@@ -20,7 +20,7 @@ JSON: TypeAlias = (
 
 
 class ComponentKind(str, Enum):
-    """Kinds of primary hardware component packages."""
+    """Kinds of RTL inputs."""
 
     SOFT_IP = "soft-ip"
     HARD_MACRO = "hard-macro"
@@ -31,28 +31,6 @@ class ComponentKind(str, Enum):
     def is_macro(self) -> bool:
         """Whether the component supplies a fixed physical implementation."""
         return self in (ComponentKind.HARD_MACRO, ComponentKind.COMPILED_MEMORY)
-
-
-def _validate_lineage(
-    ref: Ref, component_kind: ComponentKind | None, primary_ref: Ref | None
-) -> None:
-    if component_kind is not None and not isinstance(component_kind, ComponentKind):
-        raise InvalidPackage("Expected a ComponentKind")
-    if primary_ref is None:
-        return
-    if component_kind is None:
-        raise InvalidPackage("A result requires a component kind")
-    if not isinstance(primary_ref, Ref) or primary_ref.revision is None:
-        raise InvalidPackage("A result requires an exact primary package reference")
-    if (
-        ref.type is None
-        or ref.package_name == primary_ref.package_name
-        or (ref.namespace, ref.component, ref.version)
-        != (primary_ref.namespace, primary_ref.component, primary_ref.version)
-    ):
-        raise InvalidPackage(
-            f"Result {ref} requires distinct typed coordinates within primary release {primary_ref}"
-        )
 
 
 def _validate_external_files(files: Mapping[str, Path], embedded: Iterable[str]) -> None:
@@ -69,7 +47,7 @@ def _validate_external_files(files: Mapping[str, Path], embedded: Iterable[str])
 class Record:
     """Package metadata and, when fetched, its local files and source checkout."""
 
-    def __init__(  # noqa: PLR0913 - Explicit keyword-only record metadata.
+    def __init__(
         self,
         ref: Ref,
         payload: JSON = None,
@@ -77,13 +55,12 @@ class Record:
         file_names: tuple[str, ...] = (),
         has_source: bool = False,
         component_kind: ComponentKind | None = None,
-        primary_ref: Ref | None = None,
         _external_files: Mapping[str, Path] | None = None,
         _is_editable: bool = False,
     ) -> None:
-        _validate_lineage(ref, component_kind, primary_ref)
+        if component_kind is not None and not isinstance(component_kind, ComponentKind):
+            raise InvalidPackage("Expected a ComponentKind")
         self._component_kind = component_kind
-        self._primary_ref = primary_ref
         self._ref = ref
         self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
         self._packaged_names = tuple(sorted(file_names))
@@ -110,15 +87,8 @@ class Record:
         return self._component_kind
 
     @property
-    def primary_ref(self) -> Ref | None:
-        """Primary package reference, with an exact revision for a published result."""
-        if self._primary_ref is not None:
-            return self._primary_ref
-        return self.ref if self.component_kind is not None else None
-
-    @property
-    def _is_rtl_primary(self) -> bool:
-        return self.primary_ref == self.ref and self.component_kind in (
+    def _is_rtl(self) -> bool:
+        return self.component_kind in (
             ComponentKind.SOFT_IP,
             ComponentKind.HARD_MACRO,
         )
@@ -136,9 +106,7 @@ class Record:
 
     def _identity(
         self,
-    ) -> tuple[
-        Ref, JSON, tuple[str, ...], bool, Mapping[str, Path], ComponentKind | None, Ref | None
-    ]:
+    ) -> tuple[Ref, JSON, tuple[str, ...], bool, Mapping[str, Path], ComponentKind | None]:
         return (
             self.ref,
             self.payload,
@@ -146,7 +114,6 @@ class Record:
             self.has_source,
             self._external_files,
             self.component_kind,
-            self.primary_ref,
         )
 
     def __eq__(self, other: object) -> bool:
@@ -206,8 +173,6 @@ class Record:
         }
         if self.component_kind is not None:
             result["component_kind"] = self.component_kind.value
-        if self.primary_ref is not None:
-            result["primary_ref"] = self.primary_ref.to_dict()
         if self._files is not None:
             result["files"] = {name: str(path) for name, path in self._files.items()}
             result["is_editable"] = self.is_editable

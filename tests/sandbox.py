@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from vectra._internal.publication import PackageInput
-from vectra.api.records import Record, Ref
+from vectra.api.records import ComponentKind, Record, Ref
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer, local_server
 from vectra.testing.sandbox import TestEnvironment
@@ -51,7 +51,8 @@ class Sandbox(TestEnvironment):
             source = git_repository(directory / "source", sources)
             git_upstream(source, directory / "upstream.git")
         paths = write_files(directory / "artifacts", files or {})
-        return PackageInput(ref, source=source, files=paths)
+        kind = ComponentKind.SOFT_IP if sources and "sources.yaml" in sources else None
+        return PackageInput(ref, source=source, files=paths, component_kind=kind)
 
     def ref(
         self,
@@ -59,7 +60,7 @@ class Sandbox(TestEnvironment):
         version: str = "1.0",
         *,
         team: str = "rtl",
-        type: str = "default",
+        type: str | None = None,
     ) -> Ref:
         """Build fixture coordinates in this sandbox's namespace."""
         return Ref.from_fields(self.namespace, component, team, type, version)

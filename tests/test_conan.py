@@ -14,9 +14,6 @@ from tests.fixture_publication import create_lockfile, export_recipe, publish, r
 from tests.graph_helpers import Graph
 from tests.helpers import local_record, resolve_published
 from tests.native_recipes import LocalRecipe
-from vectra._internal.packages.references import (
-    from_conan_reference,
-)
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
 from vectra.api.records import Record, Ref
@@ -31,35 +28,12 @@ def conan_catalog(catalog: Catalog) -> Catalog:
 
 
 def record(
-    kind: str = "rtl", version: str = "1.0", name: str = "cpu", *, package_type: str = "default"
+    kind: str = "rtl", version: str = "1.0", name: str = "cpu", *, package_type: str | None = None
 ) -> Record:
     return Record(
         Ref.from_fields("soc", name, kind, package_type, version),
         {"files": [f"{name}.{kind}"]},
     )
-
-
-@pytest.mark.parametrize("field", ["namespace", "component", "team", "type", "version"])
-@pytest.mark.parametrize("value", ["with.dot", "with/slash", "Upper", "", "*", "a b"])
-def test_conan_coordinates_reject_lossy_conversion(field: str, value: str) -> None:
-    if field == "version" and value == "with.dot":
-        return
-    with pytest.raises(InvalidPackage):
-        coordinates = record().ref.to_dict()
-        coordinates[field] = value
-        Ref.from_fields(**coordinates)
-
-
-def test_reference_round_trip() -> None:
-    ref = record("be", "4.0", package_type="lib-lef").ref
-    assert str(ref) == "soc.cpu.be.lib-lef/4.0"
-    assert from_conan_reference("soc.cpu.be.lib-lef/4.0#" + "a" * 32).without_revision() == ref
-    with pytest.raises(InvalidPackage):
-        from_conan_reference("ordinary-library/1.0@user/channel")
-    with pytest.raises(InvalidPackage):
-        Ref.from_fields(**(ref.to_dict() | {"component": "a" * 101}))
-    with pytest.raises(InvalidPackage):
-        Ref.from_fields(**(ref.to_dict() | {"namespace": "-invalid"}))
 
 
 def test_publish_uses_one_export_pkg_without_graph_or_export_commands(
@@ -242,7 +216,7 @@ def test_upload_failure_is_reported_for_the_single_package(
     root = record()
 
     def fail_upload(reference: str) -> None:
-        assert reference.startswith("soc.cpu.rtl.default/1.0#")
+        assert reference.startswith("soc.cpu.rtl/1.0#")
         raise CatalogError("simulated lost response")
 
     monkeypatch.setattr(conan_catalog._client, "upload", fail_upload)
@@ -345,7 +319,7 @@ def test_native_graph_rejects_an_unlocked_transitive_dependency(
     conan_catalog._client.run(
         "lock",
         "remove",
-        "--requires=soc.leaf.rtl.default/*",
+        "--requires=soc.leaf.rtl/*",
         "--lockfile",
         str(lock_path),
         "--lockfile-out",

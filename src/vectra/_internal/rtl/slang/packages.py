@@ -1,22 +1,13 @@
-"""Put active SystemVerilog packages first within each File Set."""
+"""Diagnose references to packages declared later in the compilation unit."""
 
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import replace
 from functools import cached_property
-from itertools import groupby
 from typing import TYPE_CHECKING
 
-import networkx as nx  # type: ignore[import-untyped]
-
-from ....api.errors import InvalidPackage
-from ...log_sections import source_location
-from . import debug
 from .compilation import syntax_members
 from .diagnostics import RtlDiagnostic
-from .driver import compile_sources
-from .timing import timed
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator
@@ -27,14 +18,12 @@ if TYPE_CHECKING:
     from pyslang.parsing import Token
     from pyslang.syntax import (
         ClassDeclarationSyntax,
-        ModuleDeclarationSyntax,
         NameSyntax,
         PackageImportItemSyntax,
         ScopedNameSyntax,
         SyntaxNode,
     )
 
-    from ..model import SourceList
     from .compilation import CompiledInputs, InputLocation
 
 
@@ -141,19 +130,6 @@ def _design_members(compiled: CompiledInputs) -> Iterator[SyntaxNode]:
             yield from syntax_members(tree)
 
 
-def _declarations(compiled: CompiledInputs) -> dict[Path, list[ModuleDeclarationSyntax]]:
-    """Index active package declarations by their primary input, including textual includes."""
-    from pyslang.syntax import SyntaxKind
-
-    declarations: dict[Path, list[ModuleDeclarationSyntax]] = defaultdict(list)
-    for member in _design_members(compiled):
-        if member.kind != SyntaxKind.PackageDeclaration:
-            continue
-        if location := compiled.location(member.header.name.location):
-            declarations[location.owner].append(member)
-    return declarations
-
-
 def _early_uses(compiled: CompiledInputs) -> Iterator[tuple[Token, str, SourceLocation]]:
     """Check all consumers in compilation order, including manually placed headers."""
     from pyslang.syntax import SyntaxKind
@@ -203,88 +179,3 @@ def _order_hint(name: str, use: str, used: InputLocation, declared: InputLocatio
         f"at {declared.describe()}."
     )
     return f"{location} {declared.move_before(used, 'declaration')}"
-
-
-def _dependencies(
-    compiled: CompiledInputs, packages: dict[Path, list[ModuleDeclarationSyntax]]
-) -> nx.DiGraph:
-    graph = nx.DiGraph()
-    graph.add_nodes_from(packages)
-    providers = {
-        node.header.name.valueText: path for path, nodes in packages.items() for node in nodes
-    }
-    for path, nodes in packages.items():
-        for token, use in _PackageUses(compiled, providers).collect(nodes):
-            provider = providers.get(token.valueText)
-            if provider is None or provider == path or graph.has_edge(provider, path):
-                continue
-            location = compiled.location(token.location)
-            where = location.describe() if location else source_location(path)
-            graph.add_edge(
-                provider,
-                path,
-                reason=f"package {token.valueText} must precede its {use} at {where}",
-            )
-    return graph
-
-
-def _group_order(
-    files: tuple[Path, ...],
-    declarations: dict[Path, list[ModuleDeclarationSyntax]],
-    compiled: CompiledInputs,
-) -> Iterator[Path]:
-    packages = {path: declarations[path] for path in files if path in declarations}
-    ordinary = [path for path in files if path not in packages]
-    if len(packages) > 1:
-        with timed("dependency_graph"):
-            graph = _dependencies(compiled, packages)
-        positions = {path: i for i, path in enumerate(packages)}
-        try:
-            yield from nx.lexicographical_topological_sort(graph, key=positions.__getitem__)
-        except nx.NetworkXUnfeasible as error:
-            cycle = "\n".join(graph.edges[a, b]["reason"] for a, b in nx.find_cycle(graph))
-            raise InvalidPackage(
-                f"Cycle in package order\n{cycle}\n"
-                "Break the package dependency cycle or split files containing multiple packages."
-            ) from error
-    else:
-        yield from packages
-    yield from ordinary
-
-
-def _ordered_sources(
-    sources: SourceList, compiled: CompiledInputs, groups: dict[Path, int]
-) -> SourceList:
-    declarations = _declarations(compiled)
-    ordered: list[Path] = []
-    for group, paths in groupby(sources.files, key=groups.get):
-        if group is None:
-            ordered.extend(paths)
-        else:
-            ordered.extend(_group_order(tuple(paths), declarations, compiled))
-    return replace(
-        sources, files=tuple(ordered), package_files=tuple(p for p in ordered if p in declarations)
-    )
-
-
-def active_packages(sources: SourceList, compiled: CompiledInputs) -> SourceList:
-    """Reflect declarations active in the actual order, including textual includes."""
-    active = _declarations(compiled)
-    return replace(sources, package_files=tuple(p for p in sources.files if p in active))
-
-
-def prepare_packages(
-    sources: SourceList, groups: dict[Path, int]
-) -> tuple[SourceList, CompiledInputs, CompiledInputs]:
-    """Order by package edges alone. Return both parses for optional diagnostics."""
-    with timed("initial_compile"):
-        original = compile_sources(sources)
-    with timed("package_order"):
-        result = _ordered_sources(sources, original, groups)
-    debug.package_moves(sources.files, result)
-    if result.files == sources.files:
-        return result, original, original
-
-    with timed("recompile"):
-        final = compile_sources(result, original)
-        return active_packages(result, final), original, final

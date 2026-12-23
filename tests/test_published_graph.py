@@ -21,12 +21,12 @@ def test_published_graph_has_an_exact_root_without_a_consumer_node(catalog: Cata
     leaf = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0")),
+        PackageInput(Ref.from_fields("soc", "leaf", "rtl", None, "1.0")),
     )
     root = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0")),
+        PackageInput(Ref.from_fields("soc", "top", "rtl", None, "1.0")),
         dependencies=(leaf.ref,),
     )
     graph = Graph(catalog, root.ref.without_revision())
@@ -42,7 +42,7 @@ def test_published_graph_has_an_exact_root_without_a_consumer_node(catalog: Cata
     with pytest.raises(InvalidPackage, match="requirements come from"):
         Graph(catalog, root.ref, dependencies=(leaf.ref,))
     with pytest.raises(NotFound):
-        Graph(catalog, Ref.from_fields("soc", "missing", "rtl", "default", "1.0"))
+        Graph(catalog, Ref.from_fields("soc", "missing", "rtl", None, "1.0"))
 
 
 def test_published_tree_installs_root_and_dependencies_in_one_batch(
@@ -54,7 +54,7 @@ def test_published_tree_installs_root_and_dependencies_in_one_batch(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"),
+            Ref.from_fields("soc", "leaf", "rtl", None, "1.0"),
             source=checkout,
             files={"report": artifact},
         ),
@@ -63,7 +63,7 @@ def test_published_tree_installs_root_and_dependencies_in_one_batch(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref.from_fields("soc", "top", "rtl", "default", "1.0"),
+            Ref.from_fields("soc", "top", "rtl", None, "1.0"),
             source=checkout,
             files={"report": artifact},
         ),
@@ -92,7 +92,7 @@ def test_published_graph_and_lock_keep_the_root_revision(catalog: Catalog, tmp_p
     artifact = tmp_path / "report"
     artifact.write_text("first")
     local = PackageInput(
-        Ref.from_fields("soc", "top", "rtl", "default", "1.0"),
+        Ref.from_fields("soc", "top", "rtl", None, "1.0"),
         files={"report": artifact},
     )
     first = publish(catalog, FIXTURE_RECIPE, local)
@@ -115,7 +115,7 @@ def test_published_graph_and_lock_keep_the_root_revision(catalog: Catalog, tmp_p
 def test_recipe_changes_preserve_published_recipe_readability(
     catalog: Catalog, tmp_path: Path
 ) -> None:
-    local = PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0"))
+    local = PackageInput(Ref.from_fields("soc", "top", "rtl", None, "1.0"))
     first = publish(catalog, FIXTURE_RECIPE, local)
     recipe = tmp_path / "conanfile.py"
     recipe.write_text(FIXTURE_RECIPE.read_text() + "\n# Recipe documentation changed.\n")

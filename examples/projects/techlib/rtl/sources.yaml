@@ -1,0 +1,6 @@
+filesets:
+  rtl:
+    add: [stdcells.sv]
+
+targets:
+  default: {filesets: [rtl]}

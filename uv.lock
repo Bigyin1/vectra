@@ -669,6 +669,18 @@ wheels = [
 ]
 
 [[package]]
+name = "edalize"
+version = "0.6.8"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "jinja2" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5e/77/e7b0f6b96c6eafdb798a8b7a4c76c064522d94aecb7fc0ea442ff7d6291b/edalize-0.6.8.tar.gz", hash = "sha256:d1d2b9d441789c718e7480c9c4ce55fd39b463f2a7f0f328da1daed7179b1e72", size = 397573, upload-time = "2026-04-24T21:18:51.276Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/33/35/dc7aeba94c4514394ecd8528e271a6dcdf92c41106b4bc03c84b0f7f9dd9/edalize-0.6.8-py3-none-any.whl", hash = "sha256:e8d8287358dac914fa68d388c468dd62eb39f7d1402c95bdb89f85a73593c0ba", size = 179483, upload-time = "2026-04-24T21:18:48.557Z" },
+]
+
+[[package]]
 name = "exceptiongroup"
 version = "1.3.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1768,15 +1780,18 @@ dependencies = [
     { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pathspec" },
     { name = "pydantic" },
-    { name = "pyslang-py310" },
     { name = "pyyaml" },
+    { name = "rich" },
+    { name = "typer" },
     { name = "typing-extensions" },
 ]
 
 [package.optional-dependencies]
-cli = [
-    { name = "rich" },
-    { name = "typer" },
+edalize = [
+    { name = "edalize" },
+]
+slang = [
+    { name = "pyslang-py310" },
 ]
 testing = [
     { name = "conan-server" },
@@ -1786,8 +1801,10 @@ testing = [
 dev = [
     { name = "conan-server" },
     { name = "dulwich" },
+    { name = "edalize" },
     { name = "jinja2" },
     { name = "mypy" },
+    { name = "pyslang-py310" },
     { name = "pytest" },
     { name = "pytest-benchmark" },
     { name = "pytest-cov" },
@@ -1799,24 +1816,27 @@ dev = [
 requires-dist = [
     { name = "conan", specifier = ">=2.35,<2.36" },
     { name = "conan-server", marker = "extra == 'testing'", specifier = ">=2.35,<2.36" },
+    { name = "edalize", marker = "extra == 'edalize'", specifier = "==0.6.8" },
     { name = "frozendict", specifier = ">=2.4.7,<3" },
     { name = "networkx", specifier = ">=3.4.2,<4" },
     { name = "pathspec", specifier = ">=1.1,<2" },
     { name = "pydantic", specifier = ">=2.14,<3" },
-    { name = "pyslang-py310", specifier = "==12.2.0" },
+    { name = "pyslang-py310", marker = "extra == 'slang'", specifier = "==12.2.0" },
     { name = "pyyaml", specifier = ">=6,<7" },
-    { name = "rich", marker = "extra == 'cli'", specifier = ">=13.8,<16" },
-    { name = "typer", marker = "extra == 'cli'", specifier = ">=0.24,<1" },
+    { name = "rich", specifier = ">=13.8,<16" },
+    { name = "typer", specifier = ">=0.24,<1" },
     { name = "typing-extensions", specifier = ">=4.12,<5" },
 ]
-provides-extras = ["cli", "testing"]
+provides-extras = ["slang", "edalize", "testing"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "conan-server", specifier = ">=2.35,<2.36" },
     { name = "dulwich", specifier = ">=1.2.18,<2" },
+    { name = "edalize", specifier = "==0.6.8" },
     { name = "jinja2", specifier = ">=3.1,<4" },
     { name = "mypy", specifier = ">=1.18" },
+    { name = "pyslang-py310", specifier = "==12.2.0" },
     { name = "pytest", specifier = ">=8.4" },
     { name = "pytest-benchmark", specifier = ">=5.3,<6" },
     { name = "pytest-cov", specifier = ">=6" },

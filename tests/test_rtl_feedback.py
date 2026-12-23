@@ -150,8 +150,7 @@ def test_conan_colors_stay_in_terminal_only(tmp_path: Path) -> None:
     assert data["rollup"]["by_cause"][0]["message"] == data["order_errors"][0]["message"]
 
 
-@pytest.mark.parametrize("kind", ["blackbox", "encrypted"])
-def test_model_globs_match_only_unknown_module_names(tmp_path: Path, kind: str) -> None:
+def test_model_globs_match_only_unknown_module_names(tmp_path: Path) -> None:
     root = tmp_path / "project"
     write_files(
         root,
@@ -168,7 +167,7 @@ def test_model_globs_match_only_unknown_module_names(tmp_path: Path, kind: str) 
         filesets={
             "rtl": {"add": ["top.sv"]},
             "mem": {
-                kind: True,
+                "blackbox": True,
                 "modules": ["sram_*", "rom_?", "cell[1-4]", "fixed"],
                 "add": ["ram.v"],
                 "vlibs": ["lib", "vendor.v"],
@@ -185,8 +184,8 @@ def test_model_globs_match_only_unknown_module_names(tmp_path: Path, kind: str) 
     assert len(errors) == 4
     for name in ("SRAM_16x8", "rom_AB", "cell9", "not_fixed"):
         assert any(f"unknown module '{name}'" in item["message"] for item in errors)
-    assert report[f"{kind}_files"] == [str(root / "ram.v")]
-    assert report[f"{kind}_vlibs"] == report["vlibs"]
+    assert report["blackbox_files"] == [str(root / "ram.v")]
+    assert report["blackbox_vlibs"] == report["vlibs"]
     assert report["vlibs"] == [str(root / "lib"), str(root / "vendor.v")]
 
 
@@ -213,7 +212,7 @@ def test_blackbox_report_retains_all_selected_models(tmp_path: Path) -> None:
     assert report["blackbox_vlibs"] == [str(root / "cells")]
 
 
-def test_encrypted_fileset_visible_in_tool_inputs_and_check_report(tmp_path: Path) -> None:
+def test_blackbox_fileset_visible_in_tool_inputs_and_check_report(tmp_path: Path) -> None:
     write_files(
         tmp_path / "project",
         {"cells.v": "module bad; int a = ; endmodule\n", "bundle.v": "invalid"},
@@ -224,7 +223,7 @@ def test_encrypted_fileset_visible_in_tool_inputs_and_check_report(tmp_path: Pat
         filesets={
             "rtl": {"add": ["top.sv"]},
             "cells": {
-                "encrypted": True,
+                "blackbox": True,
                 "modules": ["vendor_cell"],
                 "add": ["cells.v"],
                 "vlibs": ["bundle.v"],
@@ -233,12 +232,11 @@ def test_encrypted_fileset_visible_in_tool_inputs_and_check_report(tmp_path: Pat
         settings="log_level: status\n",
     )
     assert result.exit_code == 0, result.stderr
-    assert " encrypted files=1, libraries=1" in result.stderr
     report = yaml.safe_load((tmp_path / "reports/slang.yaml").read_text())
     assert report["suppressed_modules"] == {"vendor_cell": "blackbox"}
-    assert report["encrypted_vlibs"] == report["vlibs"]
+    assert report["blackbox_vlibs"] == report["vlibs"]
     assert report["vlibs"] == [str(tmp_path / "project/bundle.v")]
-    assert report["encrypted_files"] == [str(tmp_path / "project/cells.v")]
+    assert report["blackbox_files"] == [str(tmp_path / "project/cells.v")]
 
 
 def test_base64_library_reports_one_limit_without_printing_data(tmp_path: Path) -> None:
@@ -253,7 +251,7 @@ def test_base64_library_reports_one_limit_without_printing_data(tmp_path: Path) 
     assert result.exit_code == 1, result.stderr
     assert "vendor.v" in result.stderr
     assert result.stderr.count("Possible encrypted model") == 1
-    assert "Base64" in result.stderr and "encrypted: true" in result.stderr
+    assert "Base64" in result.stderr and "blackbox: true" in result.stderr
     text = (tmp_path / "reports/slang.yaml").read_text()
     assert encoded[:48] not in result.stderr + text
     report = yaml.safe_load(text)
@@ -262,5 +260,5 @@ def test_base64_library_reports_one_limit_without_printing_data(tmp_path: Path) 
     assert issue["file"].endswith("vendor.v")
     assert issue["component"] == "demo.feedback/1.0"
     assert issue["occurrences"] == report["rollup"]["errors"] >= 50
-    assert "encrypted: true" in issue["hint"]
+    assert "blackbox: true" in issue["hint"]
     assert report["vlibs"] == [str(tmp_path / "project/vendor.v")]

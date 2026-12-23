@@ -13,7 +13,7 @@ from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
-from vectra.api.rtl import RtlPackage, source_list
+from vectra.api.rtl import source_list
 from vectra.api.rtl import testbench_sources as resolve_benches
 from vectra.api.slang import run_slang
 from vectra.api.workspace import Workspace
@@ -194,8 +194,7 @@ def test_discovery_retains_source_directory_for_a_local_header(tmp_path: Path) -
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    with pytest.raises(InvalidPackage, match="No RTL declarations"):
-        source_list(catalog, recipe)
+    assert run_slang(source_list(catalog, recipe)).failed
     native = source_list(catalog, recipe, config=VectraConfig(tool_cwd=None))
     assert not run_slang(native).diagnostics
     inputs = source_list(catalog, recipe, config=_AUTO)
@@ -220,7 +219,7 @@ def test_discovery_in_workspace_keeps_all_explicit_paths_first(
         },
     )
     root = tmp_path / "ip"
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.lib/1.0",)\n')
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.lib/1.0",)\n')
     write_files(
         root,
         {
@@ -248,7 +247,7 @@ def test_dependency_can_override_discovery_without_affecting_children(
         write_rtl_recipe(
             package,
             Ref(f"ip.{package.name}/1.0"),
-            f'    requires_packages = ("ip.{child.name}/1.0",)\n' if child else "",
+            f'    requires = ("ip.{child.name}/1.0",)\n' if child else "",
         )
         write_files(
             package,
@@ -298,6 +297,6 @@ def test_discovery_from_a_published_checkout(catalog: Catalog, tmp_path: Path) -
     )
     git_upstream(root, tmp_path / "library.git")
     record = locked_recipe(catalog, root / "conanfile.py", commit=True).publish(catalog)
-    inputs = RtlPackage(catalog.info(record.ref)).sources(catalog, config=_AUTO)
+    inputs = source_list(catalog, record.ref, config=_AUTO)
     assert inputs.incdirs[-1] == inputs.files[0].parent.parent / "platform"
     assert not run_slang(inputs).diagnostics

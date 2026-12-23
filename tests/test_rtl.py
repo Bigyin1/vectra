@@ -8,51 +8,15 @@ from unittest.mock import patch
 import pytest
 
 from tests.fixture_git import git_repository, git_upstream
-from tests.helpers import MANUAL_ORDER, locked_recipe, rtl_recipe, write_rtl_recipe
+from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.sandbox import Sandbox
 from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, InvalidPackage, NotFound
+from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe, RtlRecipe
-from vectra.api.records import JSON, ComponentKind, Record, Ref
-from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
+from vectra.api.records import ComponentKind, Ref
+from vectra.api.rtl import source_list
 from vectra.api.rtl import testbench_sources as resolve_benches
 from vectra.testing import LocalServer
-from vectra.testing.configuration import configured_home
-
-
-@pytest.mark.parametrize(
-    ("ref", "has_source"),
-    [("ip.cpu/1.0", False), ("ip.cpu.dft.output/1.0", True)],
-)
-def test_rtl_package_rejects_non_rtl_records(ref: str, has_source: bool) -> None:
-    with pytest.raises(InvalidPackage, match="is not an RTL source package"):
-        RtlPackage(Record(Ref(ref), has_source=has_source))
-
-
-@pytest.mark.parametrize("data", [{"top": ""}, None])
-def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
-    record = Record(Ref("ip.cpu/1.0"), {"rtl": data}, has_source=True)
-    with pytest.raises(InvalidPackage, match="RTL"):
-        RtlPackage(record)
-
-
-@pytest.mark.parametrize(
-    ("manifest", "message"),
-    [
-        ("targets: {synth: {tops: [macro]}, fpga: {tops: [other]}}\n", "exactly one"),
-        ("targets: {default: {tops: [macro]}, verif: {tops: [other]}}\n", "exactly one"),
-        ("targets: {synth: {}}\n", "exactly one"),
-        ("targets: {synth: {tops: [a, b]}}\n", "exactly one"),
-    ],
-)
-def test_rtl_recipe_validates_its_macro_top(tmp_path: Path, manifest: str, message: str) -> None:
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    path = write_rtl_recipe(
-        tmp_path, Ref("ip.dev/1.0"), "    component_kind = ComponentKind.HARD_MACRO\n"
-    )
-    (tmp_path / "sources.yaml").write_text(manifest)
-    with pytest.raises(CatalogError, match=message):
-        catalog.read_recipe(path)
 
 
 @pytest.mark.conan_remote
@@ -88,24 +52,15 @@ targets:
     assert local.tops == ("macro_tb",) and local.files == (macro / "tb.sv",)
     assert resolve_benches(catalog, recipe)["macro_tb"].files == (macro / "tb.sv",)
     published = recipe.publish(catalog)
-    rtl = RtlPackage(catalog.info(published.ref))
+    rtl = catalog.info(published.ref)
     assert rtl.ref == published.ref and rtl.source is None
     assert rtl.component_kind is ComponentKind.HARD_MACRO
-    assert rtl.metadata == RtlMetadata(top="macro")
-    assert published.payload == {
-        "stage": "rtl",
-        "rtl": {"top": "macro"},
-    }
-    assert rtl.sources(catalog, target="synth").files[0].name == "macro_impl.sv"
-    assert rtl.sources(catalog, target="verif").tops == ("macro",)
-    with pytest.raises(InvalidPackage, match="fixes RTL top"):
-        rtl.sources(catalog, "other", target="synth")
-    assert RtlPackage(catalog.get_with_sources(published.ref)).source is not None
+    assert source_list(catalog, rtl.ref, target="synth").files[0].name == "macro_impl.sv"
+    assert source_list(catalog, rtl.ref, "other", target="synth").tops == ("other",)
+    assert catalog.get_with_sources(published.ref).source is not None
 
     consumer = tmp_path / "consumer"
-    path = write_rtl_recipe(
-        consumer, Ref("ip.soc/1.0"), '    requires_packages = ("ip.macro/1.0",)\n'
-    )
+    path = write_rtl_recipe(consumer, Ref("ip.soc/1.0"), '    requires = ("ip.macro/1.0",)\n')
     (consumer / "soc.sv").write_text("module soc; macro u_macro(); endmodule\n")
     (consumer / "sources.yaml").write_text(
         "filesets: {rtl: {add: [soc.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
@@ -127,8 +82,7 @@ targets:
     (consumer / "sources.yaml").write_text(
         "filesets: {rtl: {add: [soc.sv]}}\ntargets: {synth: {filesets: [rtl], tops: [macro]}}\n"
     )
-    with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'macro'.*ip\.soc/1\.0"):
-        source_list(catalog, project, target="synth")
+    assert source_list(catalog, project, target="synth").tops == ("macro",)
 
 
 @pytest.mark.conan_remote
@@ -176,7 +130,7 @@ targets:
 
     consumer = tmp_path / "consumer"
     recipe_path = write_rtl_recipe(
-        consumer, Ref("ip.test/1.0"), '    requires_packages = ("ip.cpu/1.0", "ip.width/1.0")\n'
+        consumer, Ref("ip.test/1.0"), '    requires = ("ip.cpu/1.0", "ip.width/1.0")\n'
     )
     (consumer / "sources.yaml").write_text(
         """\
@@ -228,7 +182,7 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
         )
     )
     macro = env.package(
-        Ref("ip.macro.rtl.default/1.0"),
+        Ref("ip.macro.rtl/1.0"),
         sources={
             "sources.yaml": """\
 filesets: {rtl: {add: [macro.sv, private.sv]}}
@@ -245,9 +199,7 @@ targets:
     release = env.publish(macro, dependencies=(shared.ref,))
     consumer = tmp_path / "soc"
     dependencies = (str(release.ref), str(shared.ref))
-    path = write_rtl_recipe(
-        consumer, Ref("ip.soc/1.0"), f"    requires_packages = {dependencies!r}\n"
-    )
+    path = write_rtl_recipe(consumer, Ref("ip.soc/1.0"), f"    requires = {dependencies!r}\n")
     (consumer / "top.sv").write_text("module soc; macro m(); shared s(); endmodule\n")
     (consumer / "only_macro.sv").write_text("module only_macro; macro m(); endmodule\n")
     (consumer / "unrelated.sv").write_text("module unrelated; endmodule\n")
@@ -307,7 +259,7 @@ def test_root_target_does_not_restore_an_excluded_macro(
     )
     reader = env.new_catalog()
     physical = source_list(reader, project, "soc", exclude_macros=True)
-    assert physical.blackboxes == ("macro",)
+    assert not physical.blackboxes
     assert "macro.sv" not in {file.name for file in physical.files}
     assert not physical.defines
     with pytest.raises(InvalidPackage, match=r"Conflicting RTL targets for ip\.shared"):
@@ -318,58 +270,3 @@ def test_root_target_does_not_restore_an_excluded_macro(
     assert full.defines == ("MACRO_DETAIL",)
     assert "selects RTL target 'default' for ip.shared" in caplog.text
     assert "requested 'synth'" in caplog.text
-
-
-@pytest.mark.conan_remote
-def test_single_unit_only_tracks_excluded_macro_top(
-    macro_project: tuple[Sandbox, PackageRecipe, Ref],
-) -> None:
-    env, project, _ = macro_project
-    reader = env.new_catalog()
-    source = source_list(reader, project, "soc", exclude_macros=True, config=MANUAL_ORDER)
-    assert source.blackboxes == ("macro",)
-    full = source_list(reader, project, "soc", config=MANUAL_ORDER)
-    assert full.blackboxes == ()
-
-
-@pytest.mark.conan_remote
-def test_macro_artifacts_follow_exact_rtl_lineage_and_download_only_selected_binary(
-    macro_project: tuple[Sandbox, PackageRecipe, Ref],
-) -> None:
-    env, project, macro = macro_project
-    synth = _publish_macro_result(
-        env, Ref("ip.macro.be.netlist/1.0"), macro, (macro,), files={"heavy.v": "netlist"}
-    )
-    abstract = _publish_macro_result(
-        env,
-        Ref("ip.macro.be.lib-lef/1.0"),
-        macro,
-        (synth.ref,),
-        files={"macro.lib": "lib", "macro.lef": "lef"},
-    )
-    env.publish(env.package(Ref("ip.macro.be.lib-lef/2.0"), files={"wrong.lef": "another version"}))
-    reader = env.new_catalog()
-    sources = source_list(reader, project, "only_macro", exclude_macros=True, target="synth")
-    with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
-        (selected,) = sources.macros
-        artifact = reader.get_result(selected, abstract.ref.without_revision())
-    downloads = [
-        call.args[1]
-        for call in commands.call_args_list
-        if call.args[0] == "download" and "--only-recipe" not in call.args
-    ]
-    assert len(downloads) == 1 and downloads[0].startswith(f"{abstract.ref}:")
-    assert artifact.ref == abstract.ref
-    assert artifact.files["macro.lib"].read_text() == "lib"
-    assert artifact.files["macro.lef"].read_text() == "lef"
-    with pytest.raises(NotFound):
-        reader.get_result(macro, Ref("ip.macro.be.gds/1.0"))
-
-
-def _publish_macro_result(
-    env: Sandbox, ref: Ref, primary: Ref, dependencies: tuple[Ref, ...], *, files: dict[str, str]
-) -> Record:
-    result = env.package(ref, files=files)
-    result.primary_ref = primary
-    result.component_kind = ComponentKind.HARD_MACRO
-    return env.publish(result, dependencies=dependencies)
