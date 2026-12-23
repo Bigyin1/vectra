@@ -56,10 +56,10 @@ the recipe inside a materialized checkout, including a nested recipe.
 `source_variables(package, interface, directory)` calls the local recipe hook
 or the consumer's hook for a published format.
 
-Conan resolves recipes for the whole graph to enforce versions. During
-installation Vectra requests binaries for selected inputs and keeps
-indirect Vectra requirements as version constraints. Conan's default binary
-skipping must be enabled to avoid downloading unselected archives.
+Conan resolves recipes for the whole graph to enforce versions. Vectra
+uses the selected binary references with Conan’s download API. It requests Git
+checkouts separately through Conan’s source API. Materializing a subset keeps
+the original graph and its options, even if the workspace changes later.
 
 ## Ref
 

@@ -193,7 +193,7 @@ def _check_rtl_fetches(reader: Catalog, project: PackageRecipe, *, editable: boo
     assert cold.source_clones == 1
     assert warm.source_clones == warm.recipe_downloads == warm.package_downloads == 0
     for trace in (cold, warm):
-        assert [command[0] for command in trace.commands] == ["graph", "install"]
+        assert [command[0] for command in trace.commands] == ["graph"]
 
 
 @pytest.mark.conan_remote

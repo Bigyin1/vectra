@@ -24,6 +24,9 @@ class NativeReference(Protocol):
 
 class NativeBinaryReference(Protocol):
     @property
+    def revision(self) -> str | None: ...
+
+    @property
     def package_id(self) -> str: ...
 
     def repr_notime(self) -> str: ...
@@ -63,7 +66,14 @@ class NativeFolders(Protocol):
     def source_folder(self) -> str | None: ...
 
 
+class _Conf(Protocol):
+    def define(self, name: str, value: bool) -> None: ...
+
+
 class NativePackage(Protocol):
+    @property
+    def conf(self) -> _Conf: ...
+
     @property
     def conan_data(self) -> Mapping[str, object] | None: ...
 
@@ -122,6 +132,8 @@ class NativeGraph(Protocol):
     @property
     def options_conflicts(self) -> Mapping[str, Mapping[str, object]]: ...
 
+    def ordered_iterate(self) -> Iterable[NativeNode]: ...
+
     def report_graph_error(self) -> None: ...
 
 
@@ -179,7 +191,22 @@ class NativeProfiles(Protocol):
     def get_default_build(self) -> str: ...
 
 
+class _Installer(Protocol):
+    def install_sources(self, graph: NativeGraph, remotes: list[_Remote]) -> None: ...
+
+
+class _Downloader(Protocol):
+    def package(self, pref: NativeBinaryReference, remote: _Remote) -> bool: ...
+
+
+class _Cache(Protocol):
+    def package_path(self, pref: NativeBinaryReference) -> str: ...
+
+
 class NativeAPI(Protocol):
+    install: _Installer
+    download: _Downloader
+    cache: _Cache
     command: _Commands
     remotes: _Remotes
     workspace: _Workspace
@@ -214,15 +241,13 @@ def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:
     project = project_recipe(recipe)
     if project and project._inputs:
         return tuple(
-            item.ref
-            for item in project._inputs.values()
-            if item._active(root=True, dev=False) or item.pin
+            item.ref for item in project._inputs.values() if item._active(root=True, dev=False)
         )
     data = recipe.conan_data
     if data and "vectra" in data and "requires" in data:
-        from ..publication.binary import runtime_refs
+        from ..publication.binary import requirement_refs
 
-        return runtime_refs(data)
+        return requirement_refs(data)
     # Conan replaces instance.requires during resolution. The class retains the declaration.
     value = getattr(type(recipe), "requires", None)
     return (value,) if isinstance(value, str) else tuple(value or ())

@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar, get_args
 
+from frozendict import frozendict
+
 from .._internal.conan.types import InputScope
 from .._internal.packages.graph import Graph
 from .._internal.packages.metadata import InterfaceData, package_tags
@@ -52,30 +54,29 @@ def _check_context_type(value: type[Context], owner: str) -> None:
 
 @dataclass(frozen=True)
 class Input:
-    """One direct host package, its expected reader and when it is needed.
-
-    Build inputs carry their published pins only with inherit_pins=True.
-    Set pin=True to also fix this input's identity for later stages.
-    """
+    """A typed host requirement. Conan resolves its options and version."""
 
     ref: str
     result: type[Package]
     scope: InputScope
     group: str | None = field(default=None, kw_only=True)
-    inherit_pins: bool = field(default=False, kw_only=True)
-    pin: bool = field(default=False, kw_only=True)
+    options: Mapping[str, str | int | bool] = field(default_factory=frozendict, kw_only=True)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.options, Mapping) or any(
+            not isinstance(key, str) or not key or ":" in key or type(value) not in (str, int, bool)
+            for key, value in self.options.items()
+        ):
+            raise InvalidPackage(
+                f"Expected unscoped Conan options with scalar values for {self.ref}"
+            )
+        object.__setattr__(self, "options", frozendict(self.options))
         if self.group is not None and (
             not isinstance(self.group, str) or not self.group or self.group != self.group.strip()
         ):
             raise InvalidPackage(
                 f"Expected a non-empty input group without surrounding whitespace for {self.ref}"
             )
-        if not isinstance(self.inherit_pins, bool) or (self.inherit_pins and self.scope != "build"):
-            raise InvalidPackage(f"inherit_pins requires a build input for {self.ref}")
-        if not isinstance(self.pin, bool):
-            raise InvalidPackage(f"pin must be a boolean for {self.ref}")
         if self.scope not in get_args(InputScope):
             raise InvalidPackage(f"Unknown input scope {self.scope!r} for {self.ref}")
         if not isinstance(self.result, type) or not issubclass(self.result, Package):

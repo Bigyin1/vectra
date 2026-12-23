@@ -133,7 +133,7 @@ def test_query_checks_all_reader_versions_before_fetching_files(
         assert not lazy.commands
     with trace_operations() as retry:
         assert len(deps.topological(prefetch=True)) == 2
-    assert retry.installs == 1
+    assert retry.materializations == 1
     assert sorted(retry.downloaded_packages) == ["cell", "memory"]
 
 

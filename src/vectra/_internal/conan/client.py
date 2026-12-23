@@ -5,10 +5,22 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from ...api.errors import CatalogError, NotFound
+from conan.errors import ConanException  # type: ignore[import-untyped]
+
+from ...api.errors import CatalogError, InvalidPackage, NotFound
+from ..log_sections import error_detail
 from .commands import ConanCommands, command_graph
 from .lockfile import development_args
-from .types import NativeGraph, declared_requirements
+from .output import conan_output
+from .types import (
+    NativeAPI,
+    NativeGraph,
+    NativeNode,
+    NativePackage,
+    _Remote,
+    declared_requirements,
+    missing_binary,
+)
 
 
 def _require_args(references: tuple[str, ...]) -> tuple[str, ...]:
@@ -43,31 +55,32 @@ class ConanClient(ConanCommands):
 
     def graph(
         self,
-        path: Path | None = None,
+        consumer: Path | tuple[str, ...],
         *,
-        requires: tuple[str, ...] = (),
         lockfile: Path | None = None,
         update: bool = False,
         dev: bool = False,
+        pinned: bool = False,
     ) -> NativeGraph:
-        consumer = (str(path),) if path is not None else _require_args(requires)
+        args = (str(consumer),) if isinstance(consumer, Path) else _require_args(consumer)
+        arguments = (
+            "graph",
+            "info",
+            "--conf:host",
+            "*:tools.build:download_source=False",
+            *args,
+            *development_args(dev),
+            "--lockfile",
+            str(lockfile) if lockfile is not None else "",
+            *(("--update",) if update else ()),
+            *self.source_args,
+        )
         graph = command_graph(
-            self.run(
-                "graph",
-                "info",
-                "--conf:host",
-                "*:tools.build:download_source=False",
-                *consumer,
-                *development_args(dev),
-                "--lockfile",
-                str(lockfile) if lockfile is not None else "",
-                *(("--update",) if update else ()),
-                *self.source_args,
-            ),
+            self.run(*arguments, workspace=False) if pinned else self.run(*arguments)
         )
         if not update and lockfile is None and self.remote and self._floating_requirements(graph):
             # A pinned recipe can still depend on packages without a pinned revision.
-            return self.graph(path, requires=requires, update=True, dev=dev)
+            return self.graph(consumer, update=True, dev=dev, pinned=pinned)
         return graph
 
     def _floating_requirements(self, graph: NativeGraph) -> bool:
@@ -83,7 +96,6 @@ class ConanClient(ConanCommands):
         *,
         lockfile: Path | None = None,
         output: Path | None = None,
-        options: tuple[str, ...] = (),
     ) -> NativeGraph:
         return command_graph(
             self.run(
@@ -92,45 +104,55 @@ class ConanClient(ConanCommands):
                 *(("--output-folder", str(output)) if output is not None else ()),
                 "--test-folder=",
                 "--skip-binaries",
-                *(flag for option in options for flag in ("-o:h", option)),
                 "--lockfile",
                 str(lockfile) if lockfile is not None else "",
                 *self.source_args,
             ),
         )
 
-    def install(
+    def materialize(
         self,
-        requires: tuple[str, ...],
-        sources: Mapping[str, bool],
-        *,
-        lockfile: Path | None = None,
-        options: tuple[str, ...] = (),
-        pinned: bool = False,
-    ) -> NativeGraph:
-        """Install selected references without generating consumer files."""
-        source_args = tuple(
-            argument
-            for reference, enabled in sources.items()
-            for argument in ("--conf:host", f"{reference}:tools.build:download_source={enabled}")
-        )
-        arguments = (
-            "install",
-            *_require_args(requires),
-            "--lockfile",
-            str(lockfile) if lockfile is not None else "",
-            "--build=never",
-            "--conf:host",
-            "*:tools.build:download_source=False",
-            "--conf:host",
-            "*:user.vectra:direct_install=True",
-            *source_args,
-            "--envs-generation=false",
-            *(flag for option in options for flag in ("-o:h", option)),
-            *self.source_args,
-        )
-        output = self.run(*arguments, workspace=False) if pinned else self.run(*arguments)
-        return command_graph(output)
+        graph: NativeGraph,
+        archives: Mapping[str, NativeNode],
+        sources: tuple[NativePackage, ...],
+    ) -> dict[str, Path]:
+        """Obtain only selected binaries and checkouts from the original Conan graph."""
+        with conan_output():
+            api = self.api(configure=True)
+            remotes = api.remotes.list(self.remote) if self.remote else []
+            paths = {ref: _archive(api, node, remotes) for ref, node in archives.items()}
+            if sources:
+                _install_sources(api, graph, sources, remotes)
+            return paths
 
     def upload(self, reference: str) -> None:
         self.run("upload", reference, "--remote", self.require_remote(), "--confirm")
+
+
+def _archive(api: NativeAPI, node: NativeNode, remotes: list[_Remote]) -> Path:
+    pref = node.pref
+    if missing_binary(node) or not pref.revision:
+        raise InvalidPackage(f"Missing Conan binary for {pref.repr_notime()}")
+    try:
+        if remotes:
+            api.download.package(pref, remotes[0])
+        return Path(api.cache.package_path(pref))
+    except (ConanException, OSError) as exc:
+        raise CatalogError(
+            f"Could not retrieve package contents for {pref.repr_notime()}: {error_detail(exc)}"
+        ) from exc
+
+
+def _install_sources(
+    api: NativeAPI, graph: NativeGraph, sources: tuple[NativePackage, ...], remotes: list[_Remote]
+) -> None:
+    # graph info starts with download_source=False on every node.
+    for package in sources:
+        package.conf.define("tools.build:download_source", True)
+    try:
+        api.install.install_sources(graph, remotes)
+    except (ConanException, OSError) as exc:
+        raise CatalogError(f"Could not retrieve package sources: {error_detail(exc)}") from exc
+    finally:
+        for package in sources:
+            package.conf.define("tools.build:download_source", False)

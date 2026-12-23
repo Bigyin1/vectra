@@ -21,7 +21,7 @@ RTL and physical interfaces in recipes for memories and technology libraries.
 
 A standalone [synthesis recipe](docs/api/extensions.md#use-synthesis-without-a-flow)
 can run with the default context. A team can share the same tool and add
-its own naming, pinning and CLI conventions through a Python flow.
+its own naming, input validation and CLI conventions through a Python flow.
 
 The same flow can use published dependencies in CI and local Git checkouts
 during development, whether the recipes live in one repository or several.
@@ -73,12 +73,10 @@ Stub Flow expands `Netlist.own("1.0")` to `demo-cpu--synth/1.0` using the
 component name from the recipe. Each input has its own version.
 
 The PnR context exposes `ctx.netlist` and `ctx.scan`. Both come from
-the same `conan.lock`. Publishing PnR records the exact build inputs in
-its metadata. Consumers get the runtime inputs. A flow can also
-[carry a version constraint](docs/api/recipes.md#shared-constraints) through
-successive `build` inputs with `inherit_pins=True`. Stub Flow sets this for
-earlier stages of the same design. Its `component--stage` naming convention
-lives in the flow. Other flows can choose their own names and rules.
+the same `conan.lock`. Publishing PnR keeps direct build and runtime
+requirements in [one Conan graph](docs/api/recipes.md#shared-constraints).
+Conan checks shared versions and can skip the archives of earlier stages.
+Stub Flow owns its `component--stage` naming convention.
 All RTL models used in a shared simulation follow one Conan runtime graph.
 The flow checks relationships that matter to its tools. For example,
 the scan script must depend on the netlist chosen for PnR. A separate
@@ -123,9 +121,9 @@ A project can use CPU RTL for simulation and CPU physical views for synthesis
 and PnR. Each recipe declares exactly the inputs it needs. The RTL recipe
 can pair the two views for physical lint with
 `Macro("demo-cpu", rtl="1.0", pnr="1.0")`.
-The SoC pins that CPU layout for its own downstream stages. Vectra
-checks the selection across `demo-soc--` stages connected by build inputs.
-Other designs can choose a different CPU layout. Use
+The RTL release records the layout as a build input so Conan can detect
+a conflicting CPU layout in later stages. Synthesis and PnR still declare
+the layouts they read. Use
 `rtl.source("demo-cpu--rtl/1.0")` to develop RTL before selecting a layout.
 
 ```mermaid
@@ -139,7 +137,8 @@ flowchart LR
     end
     layout[CPU PnR] --> synth
     layout --> pnr
-    layout -. dev .-> lint
+    layout -->|build| rtl
+    layout --> lint
     ram --> pnr
     tech[Technology library] --> pnr
 ```

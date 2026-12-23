@@ -35,7 +35,7 @@ class RtlChecks:
         report = _source_report(sources)
         layouts: tuple[PhysicalModel, ...] = (
             (
-                *self.context.dev_inputs.group(Groups.MACROS).all(PhysicalModel),
+                *self.context.build_inputs.group(Groups.MACROS).all(PhysicalModel),
                 *self.context.dependencies.group(Groups.MEMORIES).all(PhysicalModel),
             )
             if physical

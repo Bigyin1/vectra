@@ -38,11 +38,11 @@ from tests.rtl_corpus.projects import materialize
 from tests.rtl_helpers import set_options
 from tests.sandbox import Sandbox
 from vectra._internal.conan.client import ConanClient
-from vectra._internal.packages.history import BuildInput, History
+from vectra._internal.conan.lockfile import create_lockfile
 from vectra._internal.packages.metadata import InterfaceData
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
+from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import Context, Result
 from vectra.api.workspace import Workspace
@@ -163,61 +163,51 @@ def test_hard_macro_recipes_select_their_own_contracts(tmp_path: Path) -> None:
     assert rtl_recipe.tags == (HARD_MACRO,)
     recipe = catalog.read_recipe(soc / "backend/pnr/conanfile.py")
     assert isinstance(recipe, hard_macro.PnRRecipe)
-    assert {
-        item.ref for item in recipe.resolve_inputs() if item.scope == "build" and item.inherit_pins
-    } == {
+    assert {item.ref for item in recipe.resolve_inputs() if item.scope == "build"} == {
         "demo-soc--synth/1.0",
         "demo-soc--scan-tcl/1.0",
-    }
-    physical = {item.ref for item in recipe.resolve_inputs() if item.pin}
-    assert physical == {
+        "backend-scripts/1.0",
         "demo-cpu--pnr/1.0",
         "techlib/1.0",
         *(f"{name}/1.0" for name in _SRAM_NAMES),
     }
     sim = catalog.read_recipe(soc / "dft/dft-sim/conanfile.py")
     (own_layout,) = sim.resolve_inputs()
-    assert own_layout.ref == "demo-soc--pnr/1.0" and not own_layout.pin
+    assert own_layout.ref == "demo-soc--pnr/1.0" and own_layout.scope == "build"
     assert recipe.version == "1.0"
     assert recipe.package_ref == Ref("demo-soc--pnr/1.0")
     assert recipe._package_payload() is None
 
 
 @pytest.mark.usefixtures("stub_clis")
-def test_stub_input_roles_choose_scope_and_pin() -> None:
+def test_stub_input_roles_choose_scope() -> None:
     roles = import_module("vectra_stub_flow.inputs")
     from vectra_stub_flow.inputs import build, rtl
 
     standalone = roles.tool_inputs((roles.Netlist("netlist/1.0"),), owner="layout")
-    assert not next(standalone).inherit_pins
+    assert next(standalone).scope == "build"
     runtime = list(
         roles.rtl_inputs(
             (
                 rtl.source("cpu--rtl/1.0"),
                 rtl.memory("sram/1.0"),
                 rtl.technology("cells/1.0"),
-                rtl.private_memory("local-sram/1.0"),
-                rtl.private_technology("local-cells/1.0"),
                 rtl.scripts("tools/1.0"),
             )
         )
     )
-    assert [item.scope for item in runtime] == ["runtime"] * 5 + ["dev"]
-    assert [item.pin for item in runtime] == [False, True, True, False, False, False]
+    assert [item.scope for item in runtime] == ["runtime"] * 3 + ["dev"]
     tools = list(
         roles.tool_inputs(
             (
                 roles.Rtl("cpu--rtl/1.0"),
                 build.memory("sram/1.0"),
                 build.technology("cells/1.0"),
-                build.private_memory("local-sram/1.0"),
-                build.private_technology("local-cells/1.0"),
                 build.scripts("tools/1.0"),
             )
         )
     )
     assert all(item.scope == "build" for item in tools)
-    assert [item.pin for item in tools] == [item.pin for item in runtime]
     with pytest.raises(InvalidPackage, match="Unsupported RTL input"):
         list(roles.rtl_inputs((roles.Netlist("cpu--synth/1.0"),)))
     with pytest.raises(InvalidPackage, match=r"Use build\.macro_pnr"):
@@ -246,6 +236,7 @@ def test_component_inputs_match_full_references() -> None:
         with pytest.raises(InvalidPackage, match="component--stage"):
             naming.component_name(name)
     assert list(roles.rtl_inputs((short,))) == list(roles.rtl_inputs((full,)))
+    assert [item.scope for item in short.rtl_inputs()] == ["runtime", "build"]
     assert build.macro_pnr(Ref("layout/3.2")).ref == "layout/3.2"
 
     inputs = (
@@ -534,8 +525,8 @@ def test_rtl_cli_names_the_failed_checkout_in_a_batch(
             ["--conan-home", str(catalog._client.home), "lint", "--recipe", str(recipe)],
         )
     assert result.exit_code == 1, (result.output, result.exception)
-    assert trace.installs == 1
-    assert "Could not retrieve package contents" in result.stderr
+    assert trace.materializations == 1
+    assert "Could not retrieve package sources" in result.stderr
     assert f"Git checkout failed for {broken.ref}" in result.stderr
     assert "demo.good" not in result.stderr
     assert "Requested packages:" not in result.stderr
@@ -894,7 +885,6 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         _call(apps["rtl"], home, "lint", None, "--recipe", str(rtl_recipe_path)),
         _SOC_SOURCES,
     )
-    _lock_development(apps["rtl"], home, rtl_recipe_path)
     physical = _call(
         apps["rtl"],
         home,
@@ -988,14 +978,15 @@ def _check_paired_views(catalog: Catalog, path: Path) -> None:
     expected = import_module("vectra_stub_flow").HardMacro.MacroContext
     ordinary = catalog.prepare(recipe, expected=expected).context
     assert not ordinary.dev_inputs
-    assert ordinary.macros[0].pnr is None
+    assert ordinary.macros[0].pnr is ordinary.build_inputs["demo-cpu--pnr"]
     dev = catalog.prepare(recipe, expected=expected, dev=True).context
     (macro,) = dev.macros
     assert macro.rtl.ref.package_name == "demo-cpu--rtl"
     assert macro.pnr.ref.package_name == "demo-cpu--pnr"
     assert isinstance(macro.pnr, import_module("vectra_stub_flow.rtl.packages").PhysicalModel)
     assert macro.pnr.physical.published_version == "1.0"
-    assert macro.pnr is dev.dev_inputs["demo-cpu--pnr"]
+    assert macro.pnr is dev.build_inputs["demo-cpu--pnr"]
+    assert "demo-cpu--pnr" not in dev.dev_inputs
     assert not hasattr(macro.pnr, "gds")
     assert dev.built_from(macro.pnr, macro.rtl)
     assert "demo-cpu--pnr" not in dev.dependencies
@@ -1097,16 +1088,17 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
 def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None:
     base = {"demo-soc--rtl", "stdlib", "irq-router", "techlib"}
     macros = {"demo-cpu--rtl", *_SRAM_NAMES}
-    for target, expected in (("sim", base | macros), ("synth", base)):
+    cpu_build = {f"demo-cpu--{stage}" for stage in ("pnr", "synth", "dft-rtl", "scan-tcl")}
+    for target, expected in (("sim", {"techlib", *_SRAM_NAMES}), ("synth", {"techlib"})):
         reader = Catalog(server.configure(root / f"downloads-{target}"))
         with trace_operations() as trace:
             sources = RtlSources(reader.info(ref)).sources(
                 reader, target=target, resolver=PHYSICAL_RTL if target == "synth" else RtlResolver()
             )
-        assert trace.recipe_downloads == len(base | macros)
+        assert trace.recipe_downloads == len(base | macros | cpu_build)
         assert sorted(trace.downloaded_packages) == sorted(expected)
         assert trace.source_clones == (5 if target == "sim" else 4)
-        assert trace.installs == 1
+        assert trace.materializations == 1
         assert {file.name for file in sources.files} >= (
             _SOC_SOURCES if target == "sim" else _SOC_PHYSICAL
         )
@@ -1128,8 +1120,8 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
             stop_at=is_physical_block,
         )
     assert {item.ref.package_name for item in packages} == base - {"demo-soc--rtl"}
-    assert sorted(physical.downloaded_packages) == sorted(base - {"demo-soc--rtl"})
-    assert physical.installs == 1
+    assert physical.downloaded_packages == ("techlib",)
+    assert physical.materializations == 1
 
 
 def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Ref]) -> None:
@@ -1152,7 +1144,9 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     }
     context = reader.context(soc["synth"])
     assert context.built_from(soc["synth"], cpu["pnr"])
-    assert "demo-cpu--pnr" not in reader.context(soc["rtl"]).dependencies
+    published = reader.context(soc["rtl"])
+    assert "demo-cpu--pnr" not in published.dependencies
+    assert published.build_dependencies(soc["rtl"]).one(physical.PnRResult).ref == cpu["pnr"]
     route = json.loads(physical.PnRResult(reader.get(soc["pnr"])).gds.read_text())
     assert route["tool_inputs"]["macro_gds"] == [
         f"{name}.gds" for name in ("demo-cpu", *_SRAM_NAMES)
@@ -1259,6 +1253,16 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
     _publish_alternative(stub_clis, projects, tools_home)
     _publish_direct_route(stub_clis, tools_home, projects / "cpu")
     _check_direct_history(reader, cpu)
+    _check_layout_conflict(reader, projects, tmp_path / "conanfile.py")
+
+
+def _check_layout_conflict(reader: Catalog, projects: Path, conflict: Path) -> None:
+    synth = (projects / "soc/backend/synth/conanfile.py").read_text()
+    conflict.write_text(
+        synth.replace('build.macro_pnr("demo-cpu/1.0")', 'build.macro_pnr("demo-cpu/4.0")')
+    )
+    with pytest.raises(Conflict, match="demo-cpu--pnr"):
+        create_lockfile(reader._client, conflict)
 
 
 def _check_incomplete_inputs(reader: Catalog, directory: Path, soc: Path) -> None:
@@ -1271,11 +1275,12 @@ def _check_incomplete_inputs(reader: Catalog, directory: Path, soc: Path) -> Non
             .replace('        build.memory("sram-256x32/1.0"),', "")
             .replace('        build.technology("techlib/1.0"),', "")
         )
-        with pytest.raises(InvalidPackage, match="pinned packages") as exc:
-            reader.prepare(locked_recipe(reader, recipe))
-        for name in ("demo-cpu--pnr", "sram-256x32", "techlib"):
-            assert name in str(exc.value)
-        assert "via demo-soc--" in str(exc.value)
+        if stage == "pnr":
+            with pytest.raises(InvalidPackage, match="direct macro input for demo-cpu--pnr"):
+                reader.prepare(locked_recipe(reader, recipe))
+        else:
+            inputs = reader.prepare(locked_recipe(reader, recipe)).context.build_inputs
+            assert set(inputs).isdisjoint({"demo-cpu--pnr", "sram-256x32", "techlib"})
     recipe.write_text(original.replace('Netlist.own("1.0")', 'Netlist("demo-cpu--synth/1.0")'))
     with pytest.raises(InvalidPackage, match=r"same component.*demo-cpu--synth"):
         reader.prepare(locked_recipe(reader, recipe))
@@ -1985,7 +1990,7 @@ def test_development_rtl_stays_out_of_compilation(
 
 @pytest.mark.conan_remote
 @pytest.mark.usefixtures("stub_clis")
-def test_mismatched_macro_views_rejected_before_publication(
+def test_mismatched_macro_views_conflict_in_release_graph(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "registry")
@@ -1997,10 +2002,7 @@ def test_mismatched_macro_views_rejected_before_publication(
         "vectra.physical.layout": InterfaceData(version="1.0"),
         "vectra.timing": InterfaceData(version="1.0"),
     }
-    previous = BuildInput(
-        ref=cpu.ref, package_id=env.catalog.resolve(cpu.ref).package_id(cpu.ref), direct=True
-    )
-    publish(env.catalog, FIXTURE_RECIPE, layout, history=History(build_inputs=(previous,)))
+    publish(env.catalog, FIXTURE_RECIPE, layout, build=(cpu.ref,))
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra_stub_flow import HardMacro
 from vectra_stub_flow.inputs import Macro
@@ -2011,15 +2013,8 @@ class Recipe(HardMacro.RtlRecipe):
     inputs = (Macro("cpu", rtl="2.0", pnr="1.0"),)
 """)
     (tmp_path / "sources.yaml").write_text("targets: {synth: {tops: [soc]}}")
-    recipe = locked_recipe(env.catalog, path)
-    with trace_operations() as trace:
-        for dev in (False, True):
-            with pytest.raises(
-                InvalidPackage, match=r"cpu--pnr/1.0 was not built from cpu--rtl/2.0"
-            ):
-                env.catalog.prepare(recipe, dev=dev)
-        with pytest.raises(InvalidPackage, match=r"cpu--pnr/1.0 was not built from cpu--rtl/2.0"):
-            source_list(env.catalog, recipe, target="synth")
+    with trace_operations() as trace, pytest.raises(Conflict, match="cpu--rtl"):
+        create_lockfile(env.catalog._client, path)
     assert trace.installs == trace.package_downloads == 0
 
 
@@ -2164,7 +2159,7 @@ class Recipe(HardMacro.SynthesisRecipe):
     reader = env.new_catalog()
     recipe = locked_recipe(reader, path)
     rtl, extra = recipe.resolve_inputs()
-    assert rtl.inherit_pins and not extra.inherit_pins
+    assert rtl.scope == extra.scope == "build"
     with trace_operations() as trace:
         ctx = reader.prepare(recipe).context
         assert tuple(ctx.build_inputs) == ("cpu--rtl", "cpu-sdc")

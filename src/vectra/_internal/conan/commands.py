@@ -73,9 +73,6 @@ class ConanCommands:
         except CatalogError:
             raise
         except Exception as exc:
-            # Conan wraps exceptions raised by a working recipe's validate() hook.
-            if arguments[0] in ("lock", "graph") and isinstance(exc.__context__, Conflict):
-                raise Conflict(_command_detail(arguments, str(exc.__context__))) from exc
             # Native commands can also report failures using regular Python exceptions.
             raise self._command_error(arguments, exc) from exc
 

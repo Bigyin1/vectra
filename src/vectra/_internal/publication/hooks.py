@@ -3,75 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
-from ...api.errors import Conflict
-from ..packages.history import ROOT, History, Pin, PinSources, PinStep
-from ..packages.metadata import PackageMetadata
-from ..packages.references import Ref
 from .binary import BinaryRecipe
 
 if TYPE_CHECKING:
     from ...api.recipes import Input
 
 
-@dataclass(frozen=True)
-class SelectedPin:
-    pin: Pin
-    steps: PinSources
-
-    @property
-    def root(self) -> PinStep:
-        return self.steps[ROOT]
-
-    @property
-    def source(self) -> str:
-        return ", ".join(self.root.via)
-
-    @classmethod
-    def inherited(cls, pin: Pin, parent: str, history: History) -> SelectedPin:
-        steps = history.pin_sources.get(pin.ref.package_name, {})
-        renamed = {parent if key == ROOT else key: step for key, step in steps.items()}
-        return cls(pin, {ROOT: PinStep(via=(parent,)), **renamed})
-
-    def describe(self, owner: str) -> str:
-        """Show each edge once, including both branches of a diamond."""
-        edges = []
-        for key, step in self.steps.items():
-            label = owner if key == ROOT else key
-            if step.declared:
-                edges.append(f"{label} [declared here]")
-            if step.via:
-                edges.append(f"{label} via {', '.join(step.via)}")
-        return " | ".join(edges)
-
-    def merged(self, other: SelectedPin) -> SelectedPin:
-        left, right = self.root, other.root
-        root = PinStep(
-            declared=left.declared or right.declared,
-            via=tuple(sorted(set(left.via + right.via))),
-        )
-        return SelectedPin(self.pin, {**self.steps, **other.steps, ROOT: root})
-
-
-def _add_pin(pins: dict[str, SelectedPin], incoming: SelectedPin, owner: str) -> None:
-    name = incoming.pin.ref.package_name
-    previous = pins.get(name)
-    if previous is None:
-        pins[name] = incoming
-    elif previous.pin != incoming.pin:
-        raise Conflict(
-            f"Conflicting upstream pin for {name}: {previous.describe(owner)} requires "
-            f"{previous.pin}, but {incoming.describe(owner)} selects {incoming.pin}"
-        )
-    else:
-        pins[name] = previous.merged(incoming)
+INPUT_MODE = "full_mode"
 
 
 class ConanHooks(BinaryRecipe):
     _inputs: ClassVar[Mapping[str, Input]] = {}
-    _pins: tuple[SelectedPin, ...] = ()
 
     def init(self) -> None:
         """Expose metadata and local paths for an editable Conan project."""
@@ -87,65 +31,10 @@ class ConanHooks(BinaryRecipe):
         dev = consumer and self.conf.get("user.vectra:dev", default=False, check_type=bool)
         for item in self._inputs.values():
             if item._active(root=consumer, dev=dev):
-                self.requires(item.ref)
-            elif consumer and item.pin:
-                self._require_pin(item.ref)
-
-    def validate(self) -> None:
-        """Check the resolved choices before Conan writes a lock or starts a tool."""
-        if self._conan_node.recipe != "Consumer" or not self._inputs:
-            return
-        pins = self._inherited_pins()
-        selected = {name for name, item in self._inputs.items() if item.pin}
-        # A visible runtime dependency can select a pinned package transitively.
-        for package in self.dependencies.host.values():
-            name = package.ref.name
-            if name not in pins and name not in selected:
-                continue
-            if not package.ref.revision:
-                self._check_editable_pin(Ref(str(package.ref)), pins.get(name))
-                continue
-            metadata = PackageMetadata.read(package.conan_data or {})
-            pin = Pin(
-                ref=Ref(package.ref.repr_notime()),
-                package_id=package.pref.package_id,
-                interfaces=tuple(sorted(metadata.interfaces)),
-            )
-            if name in selected or pin != pins[name].pin:
-                local = SelectedPin(pin, {ROOT: PinStep(declared=True)})
-                _add_pin(pins, local, str(self.ref))
-        self._pins = tuple(pins[name] for name in sorted(pins))
-
-    def _check_editable_pin(self, ref: Ref, selection: SelectedPin | None) -> None:
-        if selection and selection.pin.ref.without_revision() != ref:
-            raise Conflict(
-                f"Conflicting upstream pin for {ref.package_name}: "
-                f"{selection.describe(str(self.ref))} requires {selection.pin}, "
-                f"but {self.ref} selects {ref}"
-            )
-        self.output.warning(
-            f"{self.ref}: editable {ref} has no published revision. "
-            "Only its version can be checked against inherited pins."
-        )
-
-    def _inherited_pins(self) -> dict[str, SelectedPin]:
-        pins: dict[str, SelectedPin] = {}
-        for package in self.dependencies.direct_host.values():
-            item = self._inputs[package.ref.name]
-            if not item.inherit_pins:
-                continue
-            if not package.ref.revision:
-                self.output.warning(
-                    f"{self.ref}: cannot inherit pins from editable build input {package.ref}. "
-                    "Use the published package to check the full chain."
+                # The working root consumes all its active inputs directly.
+                self._require(
+                    item.ref, build=item.scope == "build", options=item.options, mode=INPUT_MODE
                 )
-                continue
-            ref = Ref(package.ref.repr_notime())
-            history = History.read(package.conan_data or {}, ref)
-            parent = f"{ref}:{package.pref.package_id}"
-            for pin in history.pins:
-                _add_pin(pins, SelectedPin.inherited(pin, parent, history), str(self.ref))
-        return pins
 
     def layout(self) -> None:
         """Expose project sources through Conan's editable layout."""

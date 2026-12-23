@@ -343,7 +343,7 @@ class Producer(PackageRecipe):
 
     @classmethod
     def resolve_inputs(cls):
-        yield Input("support/1.0", Package, "runtime", pin=True)
+        yield Input("support/1.0", Package, "runtime")
         yield Input("netlist/1.0", Package, "build")
 """)
     declaration = """from publisher_flow import Producer
@@ -367,17 +367,22 @@ class Cpu(Producer):
     assert path.read_text() == declaration
     stored = catalog._stored_recipe(published.ref)
     assert "publisher_flow" not in (stored.directory / "conanfile.py").read_text()
-    assert stored.data["pins"] == [{"ref": str(lib.ref), "package_id": lib.package_id}]
-    assert stored.data["build_inputs"] == [
-        {"ref": str(netlist.ref), "package_id": netlist.package_id, "direct": True}
-    ]
+    assert stored.data["build"] == [str(netlist.ref)]
+    assert "pins" not in stored.data
+    assert catalog.context(published.ref).built_from(published.ref, netlist.ref)
 
     _check_standalone_install(
-        conan_server.configure(tmp_path / "cold"), tmp_path, published.ref, lib.ref
+        conan_server.configure(tmp_path / "cold"),
+        tmp_path,
+        published.ref,
+        lib.ref,
+        build=netlist.ref,
     )
 
 
-def _check_standalone_install(cache: Path, tmp_path: Path, published: Ref, runtime: Ref) -> None:
+def _check_standalone_install(
+    cache: Path, tmp_path: Path, published: Ref, runtime: Ref, *, build: Ref
+) -> None:
     args = ("--requires", str(published))
     output = tmp_path / "consumer.json"
     _native(
@@ -391,7 +396,12 @@ def _check_standalone_install(cache: Path, tmp_path: Path, published: Ref, runti
         standalone=True,
     )
     nodes = json.loads(output.read_text())["graph"]["nodes"].values()
-    assert {node["ref"] for node in nodes if node["name"]} == {str(runtime), str(published)}
+    assert {node["ref"] for node in nodes if node["name"]} == {
+        str(runtime),
+        str(published),
+        str(build),
+    }
+    assert next(node["binary"] for node in nodes if node["ref"] == str(build)) == "Skip"
     _native(cache, tmp_path, "install", *args, "--build=never", standalone=True)
     assert Catalog(cache).get(published).files["lef"].read_text() == "macro"
 

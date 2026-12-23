@@ -453,7 +453,7 @@ class Consumer(PackageRecipe):
             for package in deps.all(GitDocument):
                 assert package.sources is not None
                 assert (package.sources / "label").read_text() == package.ref.package_name
-        assert trace.installs == 1
+        assert trace.materializations == 1
         with trace_operations() as repeat:
             metadata = deps.topological(metadata_only=True, interface=GitDocument)
             assert all(item.has_source and isinstance(item, GitDocument) for item in metadata)
@@ -540,6 +540,16 @@ class Consumer(PackageRecipe):
     assert published.dependencies["blocks"].ref == original.ref
 
 
+def _check_published_inputs(consumer: Context, tools: Ref) -> None:
+    assert consumer.built_from(consumer.ref, tools)
+    assert consumer.built_from(consumer.ref, tools.without_revision())
+    history = consumer.build_dependencies(consumer.ref)
+    assert tuple(history) == ("tools",)
+    assert [p.ref for p in history.all(IdentityPackage)] == [tools]
+    assert [p.ref for p in history.topological()] == [tools]
+    assert not history.group("scripts")
+
+
 @pytest.mark.conan_remote
 def test_scoped_inputs_share_a_graph_and_publish_only_runtime(
     conan_server: LocalServer, tmp_path: Path
@@ -570,6 +580,8 @@ class Recipe(PackageRecipe):
         assert ctx.dev_inputs.direct() == ()
         assert tuple(ctx.dependencies) == ("base",)
         assert tuple(ctx.build_inputs) == ("tools",)
+        with pytest.raises(InvalidPackage, match="working recipe"):
+            ctx.build_dependencies(ctx.ref)
         assert [p.ref for p in ctx.build_inputs.direct(metadata_only=True)] == [tools.ref]
         assert trace.package_downloads == 0
         assert trace.installs == 0
@@ -593,10 +605,8 @@ class Recipe(PackageRecipe):
         consumer = reader.context(release.ref)
         assert tuple(consumer.dependencies) == ("base",)
         assert not consumer.build_inputs and not consumer.dev_inputs
-        assert consumer.built_from(release.ref, tools.ref)
-        with pytest.raises(InvalidPackage, match="exact revision"):
-            consumer.built_from(release.ref, tools.ref.without_revision())
-        assert trace.recipe_downloads == 2
+        _check_published_inputs(consumer, tools.ref)
+        assert trace.recipe_downloads == 3
         assert trace.installs == trace.package_downloads == 0
 
 
@@ -634,6 +644,9 @@ class Design(PackageRecipe):
     with pytest.raises(InvalidPackage, match="package ID"):
         outside.built_from(design.ref, Package(catalog.info(seven.ref)))
     assert outside.built_from(design.ref, seven.ref)
+    assert outside.build_dependencies(design.ref)["cells"].package_id == seven.package_id
+    with pytest.raises(InvalidPackage, match="different package ID"):
+        outside.build_dependencies(design.ref).subgraph(nine)
     for direct in (True, False):
         assert outside.built_from(design.ref, seven, direct=direct)
         assert not outside.built_from(design.ref, nine, direct=direct)
@@ -645,11 +658,15 @@ class Consumer(PackageRecipe):
     requires = ("design/1.0", "cells/1.0")
     default_options = {{"cells/*:tracks": "{tracks}"}}
 """)
-        ctx = catalog.prepare(locked_recipe(catalog, path)).context
-        assert ctx.built_from(design.ref, library.ref) == (tracks == "7")
-        assert ctx.built_from(design.ref, seven) == (tracks == "7")
-        assert not ctx.built_from(design.ref, nine)
-        assert not ctx.built_from(design.ref, Ref("cells/1.0#other"))
+        if tracks == "9":
+            with pytest.raises(InvalidPackage, match="Missing Conan binary for design"):
+                _ = catalog.prepare(locked_recipe(catalog, path)).context.dependencies
+            continue
+        outside = catalog.prepare(locked_recipe(catalog, path)).context
+        assert outside.built_from(design.ref, library.ref)
+        assert outside.built_from(design.ref, seven)
+        assert not outside.built_from(design.ref, nine)
+        assert not outside.built_from(design.ref, Ref("cells/1.0#other"))
 
 
 @pytest.mark.conan_remote

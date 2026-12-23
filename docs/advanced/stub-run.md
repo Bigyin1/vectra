@@ -94,7 +94,7 @@ the Vectra repository root. The command reads the SoC RTL recipe, selects
 the `lint` target, and uses the design top declared for that target.
 
 ```sh
-vectra-stub-rtl --conan-home path/to/conan-home lock examples/stub-flow/projects/soc/rtl/conanfile.py --dev
+vectra-stub-rtl --conan-home path/to/conan-home lock examples/stub-flow/projects/soc/rtl/conanfile.py
 vectra-stub-rtl --conan-home path/to/conan-home lint \
     --recipe examples/stub-flow/projects/soc/rtl/conanfile.py soc --physical
 ```

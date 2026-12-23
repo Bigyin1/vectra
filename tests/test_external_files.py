@@ -84,7 +84,7 @@ def test_mixed_package_resolves_both_paths_and_installs_only_embedded_files(
     assert set(result.files) == {"gds", "run.log"}
     assert result.files["gds"] == layout
     assert result.files["run.log"].read_text() == "backend log"
-    assert trace.installs == trace.package_downloads == 1
+    assert trace.materializations == trace.package_downloads == 1
 
 
 def test_external_path_changes_require_a_new_version(

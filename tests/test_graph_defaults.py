@@ -49,7 +49,7 @@ def test_default_retrieval_batches_the_tree_and_preserves_snapshot(
         assert graph.get() == ready
         assert graph.get(with_sources=True) == ready
         assert graph.get((leaf.ref.without_revision(),))[0] is ready[0]
-        assert [call.args[0] for call in commands.call_args_list] == ["install"]
+        commands.assert_not_called()
 
 
 def test_empty_local_graph_defaults_do_not_run_conan(catalog: Catalog) -> None:

@@ -22,7 +22,7 @@ from ..conan.types import (
     project_recipe,
     resolved_options,
 )
-from .history import History
+from ..publication.binary import requirement_refs
 from .recipe import StoredRecipe
 from .store import PackageStore
 
@@ -30,7 +30,6 @@ if TYPE_CHECKING:
     from ...api.catalog import Catalog
     from ...api.recipes import Input, PackageRecipe
     from ...api.runtime import Context
-    from ..publication.hooks import SelectedPin
 
 
 log = logging.getLogger(__name__)
@@ -59,6 +58,7 @@ class _View:
     recipes: Mapping[str, StoredRecipe]
     direct: Mapping[str, type[Package]]
     project: PackageRecipe | None = None
+    build_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -99,7 +99,7 @@ class Graph:
         log.info("Resolving Conan dependencies for %s", ref)
         if recipe_file is None:
             update = ref.revision is None and lockfile is None and client.remote is not None
-            graph = client.graph(requires=(str(ref),), lockfile=lockfile, update=update)
+            graph = client.graph((str(ref),), lockfile=lockfile, update=update)
             (root,) = graph.root.conanfile.dependencies.direct_host.values()
             ref = Ref(root.ref.repr_notime())
         else:
@@ -108,7 +108,6 @@ class Graph:
             catalog,
             ref,
             ResolvedConanGraph(graph),
-            lockfile=lockfile,
             mode="published" if recipe_file is None else ("dev" if dev else "working"),
         )
 
@@ -131,7 +130,6 @@ class Graph:
         ref: Ref,
         native: ResolvedConanGraph,
         *,
-        lockfile: Path | None,
         mode: Literal["working", "dev", "published"],
     ) -> None:
         working = mode != "published"
@@ -142,7 +140,7 @@ class Graph:
         inputs = project._inputs if project else {}
         direct = frozendict({name: item.result for name, item in inputs.items()})
         self._view = _View(ref, working, mode == "dev", recipes, direct, project)
-        self._store = PackageStore(catalog._client, native, recipes, lockfile)
+        self._store = PackageStore(catalog._client, native, recipes)
 
     def _new_view(self, view: _View) -> Graph:
         """Share only the resolved storage. Never rerun Conan to construct a view."""
@@ -168,6 +166,12 @@ class Graph:
         """Reuse the tool's lazy Conan resolution and downloaded files in an extension."""
         return context._graph
 
+    def _history_record(self, ref: Ref) -> Record:
+        """A previous history query may have returned a skipped package."""
+        if ref._logical in self._view.recipes:
+            return self.info(ref)
+        return self._store.build_recipe(ref).record
+
     def for_package(self, package: Package | Ref) -> Graph:
         """Scope the graph to one package, preserving its reader and the shared files."""
         selection = _Selection.of(package)
@@ -191,6 +195,24 @@ class Graph:
                 recipes,
                 frozendict({**self._view.direct, root.package_name: reader}),
             )
+        )
+
+    @property
+    def _build_only(self) -> bool:
+        return self._view.build_only
+
+    def _build_view(self, package: Package | Ref) -> Graph:
+        """Select published build edges without exposing them as runtime inputs."""
+        selection = _Selection.of(package)
+        if self._view.working and selection.ref == self.root_ref:
+            raise InvalidPackage("Use build_inputs for the working recipe")
+        selected = self._history_record(selection.ref)
+        if not selection.matches(selected):
+            raise InvalidPackage(f"{selected.ref} has a different package ID in this graph")
+        if selected.is_editable:
+            raise InvalidPackage(f"Editable package {selected.ref} has no published build inputs")
+        return self._new_view(
+            _View(selected.ref, False, False, self._view.recipes, {}, build_only=True)
         )
 
     @property
@@ -233,12 +255,6 @@ class Graph:
         item = self._declarations.get(name)
         return item.group if item else None
 
-    def _selected_pins(self) -> tuple[SelectedPin, ...]:
-        return self._view.project._pins if self._view.project else ()
-
-    def _inherited_pins(self) -> tuple[SelectedPin, ...]:
-        return tuple(item for item in self._selected_pins() if item.root.via)
-
     def _check_publication_binaries(self) -> None:
         """Reject unavailable archives without downloading the resolved packages."""
         for ref, node in self._resolved.nodes.items():
@@ -249,17 +265,15 @@ class Graph:
                     "Publish this configuration or change the selected profile and options."
                 )
 
-    def _history(self, ref: Ref) -> History:
-        return self._recipe(ref).history
-
     def _built_from(self, result: Package | Ref, source: Package | Ref, *, direct: bool) -> bool:
         target = _Selection.of(result)
-        if target.reader and not self._matches_selection(target):
+        selected = self._history_record(target.ref)
+        if not target.matches(selected):
             return False
         origin = _Selection.of(source)
         ref, package_id = origin.ref, origin.package_id
         if ref._logical in self._view.recipes:
-            if not self._matches_selection(origin):
+            if not origin.matches(self.info(ref.without_revision())):
                 return False
             ref = self.resolve_ref(ref)
             package_id = self.package_id(ref)
@@ -269,10 +283,39 @@ class Graph:
             raise InvalidPackage(
                 f"No package ID selected for {ref}. Pass an exact Ref to check only the revision."
             )
-        return self._history(target.ref).contains(ref, package_id, direct=direct)
+        return any(
+            package.ref.repr_notime() == str(ref)
+            and (package_id is None or package.pref.package_id == package_id)
+            for package in self._build_ancestors(selected.ref, direct=direct)
+        )
 
-    def _matches_selection(self, value: _Selection) -> bool:
-        return value.matches(self.info(value.ref.without_revision()))
+    @staticmethod
+    def _direct_build(parent: NativePackage) -> Iterable[NativePackage]:
+        data = parent.conan_data or {}
+        if "vectra" not in data:
+            return
+        selected = {dep.ref.repr_notime(): dep for dep in parent.dependencies.direct_host.values()}
+        for key in requirement_refs(data, "build"):
+            if key not in selected:
+                raise InvalidPackage(
+                    f"Cannot verify build input {key} of {parent.ref.repr_notime()}"
+                )
+            yield selected[key]
+
+    def _build_ancestors(self, ref: Ref, *, direct: bool) -> Iterable[NativePackage]:
+        """Follow only published build edges, including Conan's skipped binaries."""
+        pending = [self._resolved.hosts[str(ref)].conanfile]
+        seen: set[str] = set()
+        while pending:
+            parent = pending.pop()
+            for dep in self._direct_build(parent):
+                key = dep.ref.repr_notime()
+                if key in seen:
+                    continue
+                seen.add(key)
+                yield dep
+                if not direct:
+                    pending.append(dep)
 
     def _selected_ref(self, package: Package) -> Ref:
         selection = _Selection.of(package)
@@ -298,6 +341,14 @@ class Graph:
     ) -> tuple[Record, ...]:
         """Get direct inputs. Scoped queries preserve the flow's declaration order."""
         target = self.root_ref if ref is None else ref
+        if self._build_only:
+            parent = self._resolved.hosts[str(target)].conanfile
+            return tuple(
+                self.info(Ref(dep.ref.repr_notime())) for dep in self._direct_build(parent)
+            )
+        return self._visible_inputs(target, scope)
+
+    def _visible_inputs(self, target: Ref, scope: InputScope | None) -> tuple[Record, ...]:
         package = self.loaded_recipe(target)
         root = self._view.working and target == self.root_ref
         if scope == "dev" and not (root and self.dev):
@@ -307,6 +358,9 @@ class Graph:
             for item in package.dependencies.direct_host.values()
         }
         inputs = self._declarations if root else self._recipe(target).inputs
+        if not root and not self._recipe(target).native:
+            for build_ref in requirement_refs(self._recipe(target).data, "build"):
+                selected.pop(Ref(build_ref).package_name, None)
         if not root and inputs:
             # Editable packages only expose their runtime inputs.
             selected = {
@@ -345,6 +399,8 @@ class Graph:
 
     @property
     def consumers_first(self) -> tuple[Ref, ...]:
+        if self._build_only:
+            return tuple(reversed(self._store.host_order))
         return tuple(dict.fromkeys((self.root_ref, *reversed(self.topological_refs))))
 
     @property
@@ -373,6 +429,8 @@ class Graph:
 
     def _recipe(self, ref: Ref) -> StoredRecipe:
         recipe = self._view.recipes.get(ref._logical)
+        if recipe is None and self._build_only:
+            return self._store.build_recipe(ref)
         if recipe is None:
             raise InvalidPackage(f"Unknown reference in dependency graph: {ref}")
         if ref.revision is not None and recipe.record.ref != ref:

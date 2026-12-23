@@ -23,6 +23,7 @@ from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.rtl_helpers import set_options
 from vectra import get_logger, timed
+from vectra._internal.conan.lockfile import create_lockfile
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
@@ -848,7 +849,7 @@ def test_custom_bench_patterns_match_cli_and_completion(
         assert _complete(app, (*args, "")) == expected
 
 
-def test_tree_shows_scopes_and_pin_sources(catalog: Catalog, tmp_path: Path) -> None:
+def test_tree_shows_active_scopes(catalog: Catalog, tmp_path: Path) -> None:
     for name in ("cpu--pnr", "helper"):
         publish(catalog, FIXTURE_RECIPE, PackageInput(Ref(f"{name}/1.0")))
     path = tmp_path / "conanfile.py"
@@ -865,11 +866,13 @@ class Recipe(PackageRecipe):
     path.write_text(
         base
         + """
-        yield Input("cpu--pnr/1.0", Package, "dev", pin=True)
+        yield Input("cpu--pnr/1.0", Package, "dev")
         yield Input("helper/1.0", Package, "runtime", group="utilities")
 """
     )
     catalog.prepare(locked_recipe(catalog, path)).publish()
+
+    create_lockfile(catalog._client, path, dev=True)
     app = typer.Typer(callback=lambda: None)
     add_tree_command(app, catalog_factory=lambda _: catalog)
     args = ["tree", "--recipe", str(path)]
@@ -878,17 +881,16 @@ class Recipe(PackageRecipe):
         dev = runner.invoke(app, [*args, "--dev"])
     assert trace.installs == trace.package_downloads == 0
     assert "helper/1.0 [runtime] [group=utilities]" in ordinary.stdout
-    assert "cpu--pnr/1.0 [dev, pinned, constraint only]" in ordinary.stdout
-    assert "cpu--pnr/1.0 [dev, pinned]" in dev.stdout
+    assert "cpu--pnr/1.0" not in ordinary.stdout
+    assert "cpu--pnr/1.0 [dev]" in dev.stdout
     path.write_text(
         base.replace("soc--rtl", "soc--synth")
         + """
-        yield Input("soc--rtl/1.0", Package, "build",inherit_pins=True)
+        yield Input("soc--rtl/1.0", Package, "build")
 """
     )
     locked_recipe(catalog, path)
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
     assert "soc--rtl/1.0 [build]" in result.stdout
-    assert "Inherited pins" in result.stdout
-    assert "cpu--pnr/1.0 via soc--rtl/1.0" in result.stdout
+    assert "cpu--pnr/1.0" not in result.stdout

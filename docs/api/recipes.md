@@ -69,7 +69,7 @@ Use `Execution.publish()` to publish prepared artifacts. Vectra stages a
 temporary `conanfile.py` for `conan export-pkg`, reuses the project lock and
 keeps Git coordinates relative to the original checkout. The generated recipe
 preserves the name, version, declarative `options`, `default_options` and
-`package_type`. The pinned runtime graph, shared constraints, build history
+`package_type`. The exact direct requirements, their build roles, input options
 and artifact metadata travel in `conandata.yml`.
 
 With a registry configured, `conan install --requires=demo-cpu--pnr/1.0 --build=never`
@@ -93,7 +93,7 @@ changed artifacts if all exported metadata and binary options stay the same.
 ## Typed inputs
 
 Set `inputs` to a tuple or list of `Input(ref, result, scope, *, group=None,
-pin=False, inherit_pins=False)` declarations. For one input use `(item,)` or `[item]`.
+options=...)` declarations. For one input use `(item,)` or `[item]`.
 An extension can provide a [function returning an Input](extensions.md#write-a-standalone-extension).
 Declaration order determines the order of direct queries. Conan determines topological order.
 
@@ -111,7 +111,8 @@ class Design(PackageRecipe):
     inputs = (
         Input("demo-cpu--rtl/1.0", RtlSources, "runtime"),
         Input("scripts/1.0", Package, "build", group="scripts"),
-        Input("demo-cpu--pnr/1.0", PhysicalLayout, "dev", pin=True),
+        Input("demo-cpu--pnr/1.0", PhysicalLayout, "build"),
+        Input("editor/1.0", Package, "dev"),
     )
 ```
 
@@ -138,109 +139,67 @@ objects. Vectra validates and indexes the expanded inputs when the recipe
 class is defined. Later changes to the list or mapping do not update that
 index. Each package name can occur once, and the recipe cannot depend on itself.
 
-| Scope | Working context | Publication by default |
+| Scope | Working context | Published recipe |
 | --- | --- | --- |
-| `runtime` | `ctx.dependencies` | Pinned Conan requirement |
-| `build` | `ctx.build_inputs` | Build history in `conandata.yml` |
-| `dev` | `ctx.dev_inputs` with `dev=True` | Omitted unless pinned |
+| `runtime` | `ctx.dependencies` | Host requirement available to consumers |
+| `build` | `ctx.build_inputs` | Host requirement used to produce this package |
+| `dev` | `ctx.dev_inputs` with `dev=True` | Omitted |
 
-`scope` controls visibility. An optional `group` records why this recipe
-selected the input. The consumer above can call
-`ctx.build_inputs.group("scripts").direct()`. Group names belong to the
-flow. They have no effect on Conan resolution, pin inheritance or published
-metadata. See [group queries](runtime.md#query-a-group-and-its-graph).
+An optional `group` records why this recipe chose the input. For example,
+`ctx.build_inputs.group("scripts").direct()` selects the scripts. Group names
+are local to the flow. See [group queries](runtime.md#query-a-group-and-its-graph).
 
-All three scopes use the same host graph and profile. A `build` input supplies data
-to the working recipe. Executable toolchains in Conan's build context
-(`tool_requires`) remain unsupported. `lock` includes runtime and build
-inputs. `lock --dev` adds the development inputs of the working root.
-Preparing a typed recipe checks the requested interface IDs and versions against
-each active input's [reader](runtime.md#consumer-defined-readers) before
-invoking the flow's validation hook. Pinned dev inputs also undergo this
-check in ordinary runs. See the
-[Stub Flow declarations](../../examples/stub-flow/src/vectra_stub_flow/inputs/).
+All scopes use one Conan host profile. Here `build` describes design data
+such as a netlist. The recipe uses `transitive_headers=False`,
+`transitive_libs=False` and `run=False` on this edge. Conan sees the version
+and can skip the archive when installing the finished design. A second
+runtime path to the same package can still require its files. Executable
+toolchains in Conan's build context (`tool_requires`) remain unsupported.
+
+Run `lock` for a release or `lock --dev` for tools that need the root
+recipe's development inputs. Vectra checks the requested interface IDs and
+versions against each active input's [reader](runtime.md#consumer-defined-readers)
+before invoking the flow's validation hook.
 
 ## Shared constraints
 
-Each recipe owns a Conan name, version and lock. Choose constraints on
-each input independently.
-
-- `pin=True` fixes the selected dependency itself for later consumers.
-  A pinned dev input can constrain a release without exposing its files.
-- `inherit_pins=True` forwards pins published by a direct build input.
-  It is valid only for build inputs. Both switches default to false.
-
-Stub Flow sets the second switch for earlier stages of the same component.
-The core attaches no meaning to the separator in `component--stage`.
-
-For example, DFT forwards the CPU layout pin without fetching the layout.
-Synthesis requests the layout explicitly, so its choice must match.
+Declare the inputs each stage actually reads. Conan resolves shared names
+once across the host graph, including the build inputs of published packages.
+Conflicting versions stop resolution even when the binary can be skipped.
+If a layout is part of RTL validation for release, declare it as `build`.
+If a developer only needs it for local experiments, `dev` leaves it out
+of the published graph. A later stage that reads layout files declares
+that layout explicitly in either case.
 
 ```python
-# demo-top--dft-rtl/1.0
-dft_inputs = (Input("demo-top--rtl/1.0", RtlSources, "build", inherit_pins=True),)
+from vectra.api.recipes import Input
+from vectra_physical import Netlist, TimingModels
 
-# demo-top--synth/2.0
-synthesis_inputs = (
-    Input("demo-top--dft-rtl/1.0", DftRtl, "build", inherit_pins=True),
-    Input("demo-cpu--pnr/1.0", PnRResult, "build"),
+inputs = (
+    Input("cells/1.0", TimingModels, "runtime", options={"tracks": 9}),
+    Input("controller--synth/2.0", Netlist, "build"),
 )
 ```
 
-Vectra stores each pin with its recipe revision, package ID and
-published interface IDs. A flow can check [required build inputs](runtime.md#validate-inputs)
-without fetching inherited packages.
-Incompatible inherited pins or a
-different choice in the visible host graph, including transitive inputs,
-fail during lock creation or preparation. Editable packages have no
-published pins. Vectra checks known versions and warns when it cannot
-verify a revision. Publication requires published inputs.
+`options` takes unscoped option names for that input. Conan applies its
+normal option precedence. Typed inputs use Conan's `full_mode` so both the
+recipe revision and binary package ID contribute to the consumer's package
+ID. A different binary revision (PREV) under the same package ID does
+not change that ID. Plain `requires` keeps Conan's default modes. The lockfile fixes recipe
+revisions. Keep the host profile and options to reproduce a binary.
 
-Conan resolves all runtime requirements together, regardless of `pin`.
-A pinned direct runtime input also participates in the producer's binary
-ID through Conan's `full_mode`. Reuse the host profile and options with
-the Conan lock to reproduce a particular binary.
+### Build ancestry
 
-### Build history in `conandata.yml`
+The standalone recipe declares the exact direct references in `requires`.
+The `build` list identifies which of those references supplied build
+inputs. Use [build ancestry queries](runtime.md#check-build-ancestry)
+to list those inputs or test a specific relationship in the selected graph.
+This describes declared relationships. It cannot tell which files a tool
+actually opened. The graph needs access to upstream recipes, even for
+packages whose binaries are skipped.
 
-`pins` records choices that constrain later stages of this component.
-`build_inputs` records the inputs used to build this particular result.
-Each list is omitted when empty. A build input that is also reachable
-through another input has a single entry with `direct: true`.
-
-```yaml
-pins:
-  - ref: "demo-cpu--pnr/1.0#abc123"
-    package_id: "c1d2"
-    interfaces: [vectra.physical.routed-design, vectra.physical.layout, vectra.timing]
-pin_sources:
-  demo-cpu--pnr:
-    ".":
-      via: ["demo-top--synth/2.0#def456:a1b2"]
-    "demo-top--synth/2.0#def456:a1b2":
-      via: ["demo-top--rtl/1.0#abc123:a3b4"]
-    "demo-top--rtl/1.0#abc123:a3b4":
-      declared: true
-build_inputs:
-  - ref: "demo-top--synth/2.0#def456"
-    package_id: "a1b2"
-    direct: true
-  - ref: "demo-top--rtl/1.0#abc123"
-    package_id: "a3b4"
-    direct: false
-```
-
-`pin_sources` explains each pin. The current recipe uses `.` until it
-has a published revision. Each `via` entry identifies an input by recipe
-revision and package ID. A stage can declare the same pin and inherit it
-from multiple inputs. Shared ancestors appear once per pin. When an older
-package supplies `pins` without `pin_sources`, the pins still apply and
-[`tree --explain-pins`](../cli.md) stops at that package.
-
-**Migration.** Republish packages with the former build history or pin
-fields in dependency order. Refresh the consumer's `conan.lock` after
-publishing each input. Vectra identifies obsolete data by package reference
-and stops. Packages without history or pins remain readable.
+Republish older packages that used Vectra's pin or build history fields in
+dependency order and refresh their consumers' `conan.lock` files.
 
 ## Runtime-only recipes
 

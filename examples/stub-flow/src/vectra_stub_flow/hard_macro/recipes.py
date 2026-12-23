@@ -1,4 +1,4 @@
-"""Macro RTL and its optional physical view for development tools."""
+"""Macro RTL and the physical layouts used to validate it."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -21,7 +21,7 @@ from ..rtl.policy import HARD_MACRO
 @dataclass(frozen=True)
 class MacroViews:
     rtl: RtlSources
-    pnr: PhysicalModel | None
+    pnr: PhysicalModel
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -49,9 +49,7 @@ class MacroContext(RtlContext):
         return tuple(
             MacroViews(
                 self.dependencies.one(RtlSources, name=Ref(macro.rtl).package_name),
-                self.dev_inputs.one(PhysicalModel, name=Ref(macro.pnr).package_name)
-                if self.dev
-                else None,
+                self.build_inputs.one(PhysicalModel, name=Ref(macro.pnr).package_name),
             )
             for macro in self.declarations
         )

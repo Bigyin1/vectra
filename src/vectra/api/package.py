@@ -15,7 +15,6 @@ from .fields import Artifact, Metadata
 if TYPE_CHECKING:
     from pydantic import BaseModel, JsonValue
 
-    from .._internal.packages.history import Pin
     from .._internal.packages.metadata import InterfaceData
     from .records import JSON, Record, Ref
 
@@ -220,7 +219,7 @@ class Package:
         return None
 
     @classmethod
-    def _matches(cls, record: Record | Pin) -> bool:
+    def _matches(cls, record: Record) -> bool:
         return cls._ids().issubset(record.interfaces)
 
     @classmethod

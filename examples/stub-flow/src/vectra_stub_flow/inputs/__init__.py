@@ -16,7 +16,7 @@ from vectra.api.recipes import Input
 from vectra.api.records import Ref
 from vectra.api.runtime import Package
 
-from ..naming import component_name, inherits_pins, stage_ref
+from ..naming import component_name, stage_ref
 from ..rtl.packages import PhysicalModel
 
 
@@ -34,7 +34,7 @@ class Groups(str, Enum):
 
 
 class _FlowInput(Input):
-    """An input whose group and pin settings were supplied by Stub Flow."""
+    """An input whose group and scope were supplied by Stub Flow."""
 
 
 def _check_input(item: Input, *, build: bool) -> None:
@@ -67,7 +67,7 @@ class Macro:
 
     def rtl_inputs(self) -> Iterator[Input]:
         yield Input(self.rtl, RtlSources, "runtime", group=Groups.MACROS)
-        yield Input(self.pnr, PhysicalModel, "dev", pin=True, group=Groups.MACROS)
+        yield Input(self.pnr, PhysicalModel, "build", group=Groups.MACROS)
 
 
 @dataclass(frozen=True)
@@ -92,9 +92,7 @@ class StageInput:
                     f"{type(self).__name__}.own() requires a component--stage recipe"
                 )
             ref = str(stage_ref(component, self.stage, self.ref))
-        return Input(
-            ref, self.reader, "build", inherit_pins=inherits_pins(component, ref), group=self.group
-        )
+        return Input(ref, self.reader, "build", group=self.group)
 
 
 class Rtl(StageInput):
