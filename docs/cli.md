@@ -29,7 +29,7 @@ Only the working recipe contributes [`test_requires`](recipes.md#dependency-scop
 | Commands | Development inputs |
 | --- | --- |
 | `install`, `rtl sources`, `tree`, `slang` | Off by default. Add `--dev`. |
-| `icarus run`, `xcelium sim`, `xcelium elab`, `xcelium gui` | On by default. Add `--no-dev` to skip. |
+| `xcelium sim`, `xcelium elab`, `xcelium gui` | On by default. Add `--no-dev` to skip. |
 | `lock` | Included. Conan checks version conflicts. |
 | `publish` | Excluded from resolution and `conandata.yml` requirements. |
 
@@ -51,10 +51,9 @@ without active editables.
 ## Simulation
 
 Install `vectra[edalize]` to generate simulation projects. Running them
-also requires Make and either Cadence Xcelium (`xrun`) or Icarus Verilog
-(`iverilog` and `vvp`).
+also requires Make and Cadence Xcelium (`xrun`).
 
-Both simulators select the `sim` target by default. Pass `-t NAME` to change
+Xcelium selects the `sim` target by default. Pass `-t NAME` to change
 the target. A positional top selects one testbench. Omit it to run each
 declared top in order. Add `--generate-only` to prepare the project without
 running Make or the simulator.
@@ -64,10 +63,9 @@ running Make or the simulator.
 | `vectra xcelium sim soc_tb` | Compile, elaborate and run the snapshot. |
 | `vectra xcelium elab soc_tb` | Stop after compilation and elaboration. |
 | `vectra xcelium gui soc_tb` | Compile, elaborate and run the snapshot with the GUI. |
-| `vectra icarus run soc_tb` | Compile and run with Icarus Verilog. |
 
 Vectra saves the resolved inputs as `edam.json`. Edalize generates the
-Makefile in `.vectra/icarus/<top>/` or `.vectra/xcelium/<top>/<mode>/`.
+Makefile in `.vectra/xcelium/<top>/<mode>/`.
 Xcelium requires `single_unit: true`. Its Makefile lists the RTL files
 in compilation order and reads the top, defines, include directories
 and libraries from `xrun.f`.

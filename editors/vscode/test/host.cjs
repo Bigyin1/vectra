@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const { join } = require('node:path');
 const vscode = require('vscode');
 const { Client } = require('../out/client');
+const { recipeItems } = require('../out/views');
 
 exports.run = async () => {
     const folder = vscode.workspace.workspaceFolders[0];
@@ -39,7 +40,15 @@ exports.run = async () => {
     await execute('vectra.dependencies.focus');
     await execute('vectra.dev');
     const client = new Client(folder, file);
-    assert.equal((await client.tree(false, signal)).recipe, 'rtl');
+    const rtl = await client.tree(false, signal);
+    assert.equal(rtl.recipe, 'rtl');
+    const commands = recipeItems(file, [], rtl).find(item => item.label === 'Commands');
+    const group = commands.children.find(item => item.label === 'RTL');
+    const xcelium = group.children.find(item => item.label === 'Xcelium');
+    assert.equal(xcelium.collapsibleState, vscode.TreeItemCollapsibleState.Collapsed);
+    assert.deepEqual(xcelium.children.map(item => item.command.arguments), [
+        ['RTL', 'Xcelium', 'Sim'], ['RTL', 'Xcelium', 'Elab'], ['RTL', 'Xcelium', 'GUI'],
+    ]);
     assert.ok(Array.isArray(await client.remotes(signal)));
     assert.ok(Array.isArray(await client.versions('lab.*/*', undefined, signal)));
     await execute('vectra.packages.focus');

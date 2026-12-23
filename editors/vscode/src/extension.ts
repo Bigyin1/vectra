@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { Client } from './client';
-import { RecipeTree, packagePattern, recipeActions } from './model';
+import { CommandEntry, RecipeTree, packagePattern, recipeActions, rtlInputs } from './model';
 import { Item, Panel, dependencyItem, packageItems, recipeItems } from './views';
 
 const { workspace, window, commands } = vscode;
@@ -44,7 +44,7 @@ class Explorer {
             register('copy', async (item: Item) => {
                 if (item.ref) { await vscode.env.clipboard.writeText(item.ref); }
             }),
-            register('run', (label?: string) => this.run(label)),
+            register('run', (...args: unknown[]) => this.run(args.filter((arg): arg is string => typeof arg === 'string'))),
             register('log', async () => this.log.show()),
             workspace.onDidChangeConfiguration(event => {
                 if (event.affectsConfiguration('vectra')) { void this.refresh(); }
@@ -187,19 +187,18 @@ class Explorer {
         }
     }
 
-    private async run(label?: string) {
+    private async run(path: string[]) {
         if (!this.selected) { return this.select(); }
         const selected = this.selected;
         const tree = this.tree;
         const client = this.client();
-        const actions = recipeActions(tree);
-        const action = label ? actions.find(a => a.label === label)
-            : await window.showQuickPick(actions, { title: 'Run in ' + workspace.asRelativePath(this.selected) });
+        const title = 'Run in ' + workspace.asRelativePath(selected);
+        const action = await chooseAction(recipeActions(tree), path, title);
         if (!action) { return; }
         const args = [...action.args];
         const tool = args[0];
         if (tool === 'rtl' && tree?.recipe === 'package') {
-            const names = tree.root.children.filter(n => n.kind && n.scope !== 'tool').map(n => n.ref.split('/')[0]);
+            const names = rtlInputs(tree);
             if (!names.length) { throw new Error('No direct inputs in this recipe.'); }
             const input = await window.showQuickPick(names, { title: 'Choose a direct RTL input' });
             if (!input) { return; }
@@ -219,7 +218,21 @@ class Explorer {
             args.push('-o', file.fsPath);
         }
         if (['install', 'rtl', 'slang'].includes(tool) && this.dev) { args.push('--dev'); }
-        if (selected === this.selected) { await client.run(action.label, args); }
+        if (selected === this.selected) { await client.run(action.args.join(' '), args); }
+    }
+}
+
+async function chooseAction(entries: CommandEntry[], path: string[], title: string) {
+    // Tree clicks supply a complete path. The title button walks the same menu interactively.
+    const interactive = !path.length;
+    while (entries.length) {
+        const selected = interactive
+            ? await window.showQuickPick(entries, { title })
+            : entries.find(entry => entry.label === path[0]);
+        if (!selected || 'args' in selected) { return selected; }
+        title += ' › ' + selected.label;
+        entries = selected.children;
+        path = path.slice(1);
     }
 }
 

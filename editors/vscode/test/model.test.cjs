@@ -21,12 +21,20 @@ test('versions keep distinct references and sort numerically within each package
 });
 
 test('actions follow the selected recipe and distinguish RTL from tool inputs', () => {
-    const commands = (recipe, children = []) =>
-        recipeActions({recipe, root: {children}}).map(a => a.args.join(' '));
-    assert.deepEqual(commands('package', [{scope: 'tool', kind: 'soft-ip'}]), ['install', 'lock']);
-    assert.deepEqual(commands('package', [{scope: 'build', kind: 'hard-macro'}]),
-        ['install', 'lock', 'rtl sources']);
-    assert.ok(commands('rtl').includes('xcelium sim'));
+    const commands = (recipe, children = []) => recipeActions({recipe, root: {children}});
+    const labels = entries => entries.map(entry => entry.label);
+    assert.deepEqual(labels(commands('package', [{scope: 'tool', kind: 'soft-ip'}])),
+        ['Install inputs', 'Refresh lockfile']);
+    const consumer = commands('package', [{ref: 'lab.cpu/1.0', scope: 'build', kind: 'hard-macro'}]);
+    assert.deepEqual(consumer[2].children.map(entry => entry.args), [['rtl', 'sources']]);
+    const rtl = commands('rtl');
+    assert.deepEqual(labels(rtl), ['Install inputs', 'Refresh lockfile', 'RTL']);
+    const tools = rtl[2].children;
+    assert.deepEqual(labels(tools), ['Export file list', 'Slang', 'Xcelium']);
+    assert.deepEqual(tools[1].args, ['slang']);
+    assert.deepEqual(tools[2].children.map(entry => entry.args), [
+        ['xcelium', 'sim'], ['xcelium', 'elab'], ['xcelium', 'gui'],
+    ]);
     assert.equal(packageDetails({scope:'dev', editable:true, repeated:true, options:{width:'32'}}),
         'dev · editable · shared · width=32');
 });

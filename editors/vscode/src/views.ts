@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { Dependency, RecipeTree, packageDetails, recipeActions } from './model';
+import { CommandEntry, Dependency, RecipeTree, packageDetails, recipeActions } from './model';
 
 const State = vscode.TreeItemCollapsibleState;
 
@@ -46,6 +46,19 @@ export function dependencyItem(node: Dependency): Item {
     return item;
 }
 
+function commandItem(entry: CommandEntry, parents: string[]): Item {
+    const path = [...parents, entry.label];
+    if ('children' in entry) {
+        const children = entry.children.map(child => commandItem(child, path));
+        const group = new Item(entry.label, entry.icon, children);
+        group.id = path.join('/');
+        return group;
+    }
+    const item = new Item(entry.label, entry.icon).onClick('vectra.run', ...path);
+    item.tooltip = 'vectra ' + entry.args.join(' ');
+    return item;
+}
+
 export function recipeItems(recipe: vscode.Uri, files: string[], tree?: RecipeTree) {
     const relative = vscode.workspace.asRelativePath(recipe, true);
     const heading = new Item(tree?.root.ref ?? 'conanfile.py', 'file-code').onClick('vscode.open', recipe);
@@ -65,8 +78,7 @@ export function recipeItems(recipe: vscode.Uri, files: string[], tree?: RecipeTr
         items.push(new Item(name, name === 'conan.lock' ? 'lock' : 'file')
             .onClick('vscode.open', uri));
     }
-    const actions = recipeActions(tree).map(action =>
-        new Item(action.label, action.icon).onClick('vectra.run', action.label));
+    const actions = recipeActions(tree).map(entry => commandItem(entry, []));
     const commands = new Item('Commands', 'terminal', actions);
     commands.collapsibleState = State.Expanded;
     return [...items, commands];

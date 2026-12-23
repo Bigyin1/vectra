@@ -144,12 +144,11 @@ def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
     assert sorted(files) == ["helper.sv", "shared.sv", "top.sv", "vip.sv"]
     assert files.index("helper.sv") < files.index("vip.sv") < files.index("top.sv")
     assert "passed" in _command(reader, top, "slang", "--dev")
-    for tool in ("xcelium", "icarus"):
-        args = (tool, "sim" if tool == "xcelium" else "run", "--generate-only")
-        folder = Path(_command(reader, top, *args))
-        assert "vip.sv" in (folder / "edam.json").read_text()
-        _command(reader, top, *args, "--no-dev")
-        assert "vip.sv" not in (folder / "edam.json").read_text()
+    args = ("xcelium", "sim", "--generate-only")
+    folder = Path(_command(reader, top, *args))
+    assert "vip.sv" in (folder / "edam.json").read_text()
+    _command(reader, top, *args, "--no-dev")
+    assert "vip.sv" not in (folder / "edam.json").read_text()
 
 
 def test_private_edges_of_editable_dependency_stay_private(

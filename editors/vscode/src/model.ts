@@ -64,24 +64,37 @@ export function packageDetails(node: Dependency) {
         .filter(Boolean).join(' · ');
 }
 
-export const actions = [
-    { label: 'Install inputs', icon: 'cloud-download', args: ['install'] },
-    { label: 'Refresh lockfile', icon: 'lock', args: ['lock'] },
-    { label: 'Export RTL file list', icon: 'list-ordered', args: ['rtl', 'sources'] },
-    { label: 'Run Slang', icon: 'checklist', args: ['slang'] },
-    { label: 'Run Icarus', icon: 'play', args: ['icarus', 'run'] },
-    { label: 'Simulate with Xcelium', icon: 'play', args: ['xcelium', 'sim'] },
-    { label: 'Elaborate with Xcelium', icon: 'circuit-board', args: ['xcelium', 'elab'] },
-    { label: 'Open Xcelium GUI', icon: 'window', args: ['xcelium', 'gui'] },
-];
+export type CommandEntry = { label: string; icon: string } & (
+    { args: string[] } | { children: CommandEntry[] }
+);
 
-export function recipeActions(tree?: RecipeTree) {
-    return actions.filter(({ args }) => {
-        switch (args[0]) {
-            case 'lock':
-            case 'install': return true;
-            case 'rtl': return tree?.recipe === 'rtl' || !!tree?.root.children.some(n => n.kind && n.scope !== 'tool');
-            default: return tree?.recipe === 'rtl';
-        }
-    });
+export function rtlInputs(tree: RecipeTree) {
+    return tree.root.children.filter(n => n.kind && n.scope !== 'tool').map(n => n.ref.split('/')[0]);
+}
+
+export function recipeActions(tree?: RecipeTree): CommandEntry[] {
+    const commands: CommandEntry[] = [
+        { label: 'Install inputs', icon: 'cloud-download', args: ['install'] },
+        { label: 'Refresh lockfile', icon: 'lock', args: ['lock'] },
+    ];
+    if (!tree || (tree.recipe !== 'rtl' && !rtlInputs(tree).length)) {
+        return commands;
+    }
+    const rtl: CommandEntry[] = [
+        { label: 'Export file list', icon: 'list-ordered', args: ['rtl', 'sources'] },
+    ];
+    if (tree.recipe === 'rtl') {
+        rtl.push(
+            { label: 'Slang', icon: 'checklist', args: ['slang'] },
+            {
+                label: 'Xcelium', icon: 'circuit-board', children: [
+                    { label: 'Sim', icon: 'play', args: ['xcelium', 'sim'] },
+                    { label: 'Elab', icon: 'tools', args: ['xcelium', 'elab'] },
+                    { label: 'GUI', icon: 'window', args: ['xcelium', 'gui'] },
+                ],
+            },
+        );
+    }
+    commands.push({ label: 'RTL', icon: 'code', children: rtl });
+    return commands;
 }
