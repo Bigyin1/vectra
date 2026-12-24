@@ -409,8 +409,7 @@ def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.Mon
         first = Path(_cli(catalog, tmp_path, *args, "first"))
         assert first == Path(folders[0])
         elaborate, *simulate = (first / "actual-args").read_text().splitlines()
-        assert elaborate.startswith("-elaborate -f xrun.f ")
-        assert elaborate.endswith(str(tmp_path / "bench.sv"))
+        assert elaborate == f"-elaborate -f xrun.f {tmp_path / 'bench.sv'}"
         assert simulate == runs
         assert not (Path(folders[1]) / "actual-args").exists()
 
@@ -419,7 +418,7 @@ def _check_xcelium_project(folder: Path, root: Path, top: str) -> None:
     edam = json.loads((folder / "edam.json").read_text())
     assert edam["toplevel"] == top
     assert edam["flow_options"]["tool"] == "xcelium"
-    assert (folder / "Makefile").is_file()
+    assert "-enable_cmdline_define_redefinition" not in (folder / "Makefile").read_text()
     assert not (folder / "run.sh").exists()
     assert not (folder / "sources.f").exists()
     assert (folder / "xrun.f").read_text().splitlines() == [
