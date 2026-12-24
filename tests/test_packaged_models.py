@@ -18,6 +18,7 @@ from vectra._internal.packages.install import install
 from vectra._internal.packages.records import Ref
 from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
+from vectra._internal.rtl.formats import file_list
 from vectra._internal.rtl.inputs import source_list
 from vectra.api.recipes import PackageRecipe
 from vectra.testing import LocalServer
@@ -366,39 +367,53 @@ targets:
     assert source_list(reader, published.ref, target="synth").tops == ("memory",)
 
 
-@pytest.mark.conan_remote
-def test_thin_verilog_library_prepares_its_own_path_variables(
-    catalog: Catalog, conan_server: LocalServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ref = Ref("demo.designware/1.0")
+def _publish_designware(catalog: Catalog, directory: Path, *, track_sources: bool) -> None:
     path = write_rtl_recipe(
-        tmp_path / "designware",
-        ref,
-        """    track_sources = False
-
+        directory,
+        Ref("demo.designware/1.0"),
+        f"    track_sources = {track_sources}\n"
+        """
     def source_variables_hook(self, root):
         from subprocess import check_output
         from sys import executable
 
+        if not (root / "sources.yaml").is_file():
+            raise ValueError(f"Wrong manifest directory: {root}")
         command = "import os; print(os.environ['VECTRA_TEST_DC_HOME'])"
         home = check_output([executable, "-c", command], text=True).strip()
         return {"VECTRA_TEST_EDA_HOME": home}
 """,
     )
-    monkeypatch.delenv("VECTRA_TEST_DC_HOME", raising=False)
+    manifest = "sources.yaml" if track_sources else "rtl/sources.yaml"
     write_files(
-        path.parent,
+        directory,
         {
-            "rtl/sources.yaml": (
+            manifest: (
                 "filesets:\n  rtl:\n    vlibs: ['${VECTRA_TEST_EDA_HOME}/models']\n"
                 "targets: {synth: {filesets: [rtl]}}\n"
             )
         },
     )
-    published = catalog.publish(locked_recipe(catalog, path))
-    assert published.file_names == ("rtl/sources.yaml",)
-    assert not published.has_source
+    recipe = locked_recipe(catalog, path)
+    if track_sources:
+        git_upstream(git_repository(directory), directory.parent / "designware.git")
+    published = catalog.publish(recipe)
+    assert published.has_source is track_sources
+    assert published.file_names == (() if track_sources else ("rtl/sources.yaml",))
 
+
+@pytest.mark.conan_remote
+@pytest.mark.parametrize("track_sources", [True, False], ids=["git", "package"])
+def test_thin_verilog_library_prepares_its_own_path_variables(
+    catalog: Catalog,
+    conan_server: LocalServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    track_sources: bool,
+) -> None:
+    monkeypatch.delenv("VECTRA_TEST_DC_HOME", raising=False)
+    _publish_designware(catalog, tmp_path / "designware", track_sources=track_sources)
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     root = tmp_path / "consumer"
     path = write_rtl_recipe(root, Ref("demo.soc/1.0"), '    requires = ("demo.designware/1.0",)\n')
@@ -416,6 +431,12 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
     )
     monkeypatch.setenv("VECTRA_TEST_EDA_HOME", str(root))
     recipe = locked_recipe(reader, path)
+    with trace_operations() as trace:
+        (dw,) = yaml.safe_load(install(reader, recipe).read_text())["inputs"]["rtl"]
+    assert trace.source_clones == int(track_sources)
+    assert (Path(dw["source"]) / "sources.yaml").is_file()
+    assert not (Path(dw["source"]) / "models").exists()
+
     for worker in ("worker-a", "worker-b"):
         installation = tmp_path / worker
         write_files(installation, {"models/leaf.v": "module leaf; endmodule\n"})
@@ -424,6 +445,8 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
         assert sources.files == (root / "top.sv",)
         assert sources.vlibs == (installation / "models", root / "models")
         assert sources.package_files == ()
+        selected = source_list(reader, recipe, input_name="demo.designware", target="synth")
+        assert file_list(selected) == f"-y {installation}/models\n"
 
     workspace = Workspace(reader, tmp_path / "workspace/conanws.yml")
     workspace.add(tmp_path / "designware")
