@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { Client } from './client';
 import { CommandEntry, RecipeTree, packagePattern, packageSources, recipeActions, rtlInputs } from './model';
+import { UpdateStatus, checkUpdates, dependencyRefs } from './revisions';
 import { packageSource } from './packages';
 import { Item, Panel, dependencyItem, recipeItems } from './views';
 
@@ -19,6 +20,7 @@ class Explorer {
     private tree?: RecipeTree;
     private loading?: AbortController;
     private searching?: AbortController;
+    private checking?: AbortController;
     private dev: boolean;
 
     constructor(private readonly context: vscode.ExtensionContext) {
@@ -35,6 +37,7 @@ class Explorer {
             this.log,
             register('select', (uri?: vscode.Uri) => this.select(uri)),
             register('refresh', () => this.refresh()),
+            register('updates', () => this.updates()),
             register('dev', async () => {
                 this.dev = !this.dev;
                 await context.workspaceState.update('dev', this.dev);
@@ -61,7 +64,7 @@ class Explorer {
                     void this.refresh();
                 }
             }),
-            { dispose: () => { this.loading?.abort(); this.searching?.abort(); } },
+            { dispose: () => { this.loading?.abort(); this.searching?.abort(); this.checking?.abort(); } },
         );
     }
 
@@ -119,6 +122,7 @@ class Explorer {
 
     private async refresh() {
         this.loading?.abort();
+        this.checking?.abort();
         const recipe = this.selected;
         this.tree = undefined;
         this.deps.view.description = this.dev ? 'Including dev' : 'Excluding dev';
@@ -145,11 +149,57 @@ class Explorer {
             if (signal.aborted) { return; }
             this.tree = tree;
             this.recipe.show(recipeItems(recipe, present, tree));
-            const root = dependencyItem(tree.root);
-            if (root.children.length) { root.collapsibleState = vscode.TreeItemCollapsibleState.Expanded; }
-            this.deps.show([root]);
+            this.showDependencies(tree);
         } catch (error) {
             if (!signal.aborted) { this.failure(this.deps, error); }
+        }
+    }
+
+    private showDependencies(tree: RecipeTree, statuses?: Map<string, UpdateStatus>) {
+        const root = dependencyItem(tree.root, statuses);
+        if (root.children.length) { root.collapsibleState = vscode.TreeItemCollapsibleState.Expanded; }
+        this.deps.show([root]);
+    }
+
+    private async updates() {
+        const tree = this.tree;
+        if (!tree) { return window.showInformationMessage('Select a resolved recipe first.'); }
+        const refs = dependencyRefs(tree.root);
+        if (!refs.size) { return window.showInformationMessage('No published dependencies to check.'); }
+        this.checking?.abort();
+        const controller = this.checking = new AbortController();
+        const { signal } = controller;
+        const client = this.client();
+        try {
+            const choices = packageSources(await client.remotes(signal));
+            if (signal.aborted) { return; }
+            const source = choices.length === 1 ? choices[0] : await window.showQuickPick(choices, {
+                title: 'Check Dependency Updates', placeHolder: 'Choose a cache or remote to check',
+            });
+            if (!source || signal.aborted) { return; }
+            const results = await window.withProgress({
+                location: vscode.ProgressLocation.Notification, cancellable: true,
+                title: 'Vectra · Checking ' + source.label,
+            }, async (progress, token) => {
+                const cancel = token.onCancellationRequested(() => controller.abort());
+                try {
+                    return await checkUpdates(refs, signal,
+                        ref => client.updateStatus(ref, source.remote, signal),
+                        ref => progress.report({message: ref.split('#')[0], increment: 100 / refs.size}),
+                        reason => this.log.appendLine(source.label + ' · ' + reason));
+                } finally { cancel.dispose(); }
+            });
+            if (signal.aborted) { return; }
+            this.showDependencies(tree, results);
+            const counts = {available: 0, current: 0, unknown: 0, error: 0};
+            for (const status of results.values()) { counts[status.kind]++; }
+            this.deps.view.description = [
+                this.dev ? 'Including dev' : 'Excluding dev', source.label,
+                counts.available + (counts.available === 1 ? ' update' : ' updates'),
+                counts.unknown && counts.unknown + ' unknown', counts.error && counts.error + ' failed',
+            ].filter(Boolean).join(' · ');
+        } catch (error) {
+            if (!signal.aborted) { throw error; }
         }
     }
 
@@ -177,8 +227,10 @@ class Explorer {
             }) : choices;
             if (signal.aborted) { return; }
             if (!picked?.length) { this.packages.show([search()]); return; }
+            const selected = this.tree ? dependencyRefs(this.tree.root) : new Set<string>();
+            if (ref) { selected.add(ref); }
             const sources = picked.map(({ remote }) =>
-                packageSource(client, pattern, remote, signal, this.log, ref));
+                packageSource(client, pattern, remote, signal, this.log, selected));
             this.packages.show(sources, remotes.length ? undefined : 'No enabled Conan remotes. Searching the local cache.');
             await commands.executeCommand('vectra.packages.focus');
         } catch (error) {
