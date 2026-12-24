@@ -24,8 +24,7 @@ _MANIFEST = """\
 filesets:
   rtl: {add: ["rtl/*.sv"], incdirs: [manual]}
 targets:
-  default: {filesets: [rtl], tops: [top]}
-  sim: {filesets: [rtl], tops: [top]}
+  synth: {filesets: [rtl], tops: [top]}
 """
 
 
@@ -39,7 +38,7 @@ def test_header_discovery_shares_tree_scans_but_refreshes_each_call(tmp_path: Pa
 filesets:
   rtl: {add: [.], exclude: [skipped]}
   other: {add: [rtl, skipped]}
-targets: {default: {filesets: [rtl], tops: [top]}}
+targets: {synth: {filesets: [rtl], tops: [top]}}
 """,
             "rtl/top.sv": "module top; endmodule\n",
             "skipped/spare.sv": "module unused; endmodule\n",
@@ -65,7 +64,7 @@ def test_guarded_includes_keep_all_discovered_directories(tmp_path: Path) -> Non
         root,
         {
             "sources.yaml": "filesets: {rtl: {add: [top.sv]}}\n"
-            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "targets: {synth: {filesets: [rtl], tops: [top]}}\n",
             "top.sv": '`include "width.svh"\n`include "width.svh"\nmodule top; endmodule\n',
             "a/width.svh": "`ifndef W\n`define W 1\n`endif\n",
             "b/width.svh": "",
@@ -118,7 +117,10 @@ def test_discovery_scans_the_package_without_compiling_headers(tmp_path: Path) -
         root / name for name in ("manual", "board/nested", "config", "misc", "types")
     )
     assert run_slang(inputs)
-    assert resolve_benches(catalog, recipe, config=_AUTO)["top"].incdirs == inputs.incdirs
+    assert (
+        resolve_benches(catalog, recipe, target="synth", config=_AUTO)["top"].incdirs
+        == inputs.incdirs
+    )
 
 
 @pytest.mark.parametrize("use_cwd", [False, True])
@@ -212,7 +214,7 @@ def test_discovery_in_workspace_keeps_all_explicit_paths_first(
         dep,
         {
             "sources.yaml": "filesets: {rtl: {add: [lib.sv]}}\n"
-            "targets: {default: {filesets: [rtl]}}\n",
+            "targets: {synth: {filesets: [rtl]}}\n",
             "lib.sv": '`include "dep.vh"\nmodule lib; endmodule\n',
             "bits/dep.vh": "`define ENABLED\n",
             "bits/type.h": "`define TYPE wrong_type\n",
@@ -253,7 +255,7 @@ def test_dependency_can_override_discovery_without_affecting_children(
             package,
             {
                 "sources.yaml": "filesets: {rtl: {add: [unit.sv], incdirs: [manual]}}\n"
-                "targets: {default: {filesets: [rtl]}}\n",
+                "targets: {synth: {filesets: [rtl]}}\n",
                 "unit.sv": f"module {package.name}; endmodule\n",
                 "manual/type.h": "",
                 "extra/other.svh": "",

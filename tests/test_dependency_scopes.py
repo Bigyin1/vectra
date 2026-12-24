@@ -20,7 +20,11 @@ from vectra.testing import LocalServer
 from vectra.tools.main import app
 
 pytestmark = pytest.mark.conan_remote
-_MANIFEST = "filesets: {rtl: {add: ['*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
+_MANIFEST = """\
+filesets: {rtl: {add: ['*.sv']}}
+targets:
+  verif: {filesets: [rtl]}
+"""
 
 
 def _command(catalog: Catalog, project: Path, *args: str) -> str:
@@ -234,7 +238,7 @@ def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
         "        self.test_requires('demo.vip/1.0')\n",
     )
     (tmp_path / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [top.sv]}}\ntargets: {default: {filesets: [rtl], tops: [top]}}\n"
+        "filesets: {rtl: {add: [top.sv]}}\ntargets: {sim: {filesets: [rtl], tops: [top]}}\n"
     )
     (tmp_path / "top.sv").write_text("module top; vip dut(); endmodule\n")
     create_lockfile(env.catalog._client, top)

@@ -18,7 +18,6 @@ from ..packages.records import Ref
 class RtlTarget(str, Enum):
     """Standard RTL target names and their dependency selection conventions."""
 
-    DEFAULT = "default"
     LINT = "lint"
     SYNTH = "synth"
     FPGA = "fpga"
@@ -74,7 +73,6 @@ class TargetOverride:
     requested_by: str
     requested: str
     root_target: str
-    selected: str
 
 
 @dataclass(frozen=True, kw_only=True)

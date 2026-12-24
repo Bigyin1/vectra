@@ -24,23 +24,18 @@ filesets:
   #   add: [tb]
 
 targets:
-  # By default, lint, synth, fpga and verif request the same target from dependencies.
-  # sim requests verif. Custom targets and default request default.
-  # A missing standard target falls back to default locally but still forwards the request.
-  # An explicit dependency_targets entry in the root wins on every path to that
-  # package, including transitive dependencies. Vectra warns about conflicts.
-  default:
+  # With multiple targets, pass -t NAME to rtl sources and slang.
+  # Each dependency must declare the same target, except sim requests verif.
+  # Override by package name below. Root overrides also apply transitively.
+  synth:
     filesets: [rtl]
     # tops: [counter]
+    # defines: [SYNTHESIS]
+    # dependency_targets:
+    #   demo.cells: model
 
-  # List all File Sets for each target.
-  # synth:
-  #   filesets: [rtl]
-  #   tops: [counter]
-  #   defines: [SYNTHESIS]
-  #   dependency_targets:
-  #     demo.stdlib: default
-  #     demo.cells: fpga
+  # For consumers that simulate this IP, expose the design without its testbench.
+  # verif: {filesets: [rtl]}
 
   # Enable the testbench File Set above before using sim.
   # List testbench modules explicitly.

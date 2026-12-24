@@ -138,7 +138,18 @@ def _check_dft_inputs(client: Catalog, dft: Path) -> None:
     assert "team" not in rtl[0] and "type" not in rtl[0]
     with trace_operations() as trace:
         result = yaml.safe_load(
-            _cli(client, dft, "rtl", "sources", "--input", "demo.soc", "--format", "yaml")
+            _cli(
+                client,
+                dft,
+                "rtl",
+                "sources",
+                "--input",
+                "demo.soc",
+                "-t",
+                "synth",
+                "--format",
+                "yaml",
+            )
         )
     assert [cmd[0] for cmd in trace.commands] == ["install"]
     with pytest.raises(InvalidPackage, match=r"direct RTL input named demo\.cpu"):
@@ -203,7 +214,7 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
         _cli(catalog, tmp_path, "rtl", "sources", "-t", "sim", "--format", "yaml")
     )
     assert not data["tops"]
-    assert _cli(catalog, tmp_path, "rtl", "sources", "-t", "sim") == data["files"][0]
+    assert _cli(catalog, tmp_path, "rtl", "sources") == data["files"][0]
     args = ("sim", "bench", "--generate-only")
     folder = Path(_cli(catalog, tmp_path, "xcelium", *args))
     assert "-top\nbench\n" in (folder / "xrun.f").read_text()
@@ -212,6 +223,13 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
         manifest.read_text().replace("filesets: [rtl]", "filesets: [rtl], tops: [bench]")
     )
     _check_icarus(catalog, tmp_path, ("bench",))
+
+    manifest.write_text("targets: {smoke: {}, synth: {}}\n")
+    result = CliRunner().invoke(
+        app, ["--conan-home", str(catalog._client.home), "rtl", "sources", "--recipe", str(path)]
+    )
+    assert result.exit_code == 1
+    assert "Select an RTL target with -t: smoke, synth" in result.stderr
 
 
 def test_icarus_is_not_a_cli_command() -> None:
@@ -293,7 +311,7 @@ def test_slang_config_only_affects_explicit_check(
     (tmp_path / "sources.yaml").write_text(
         f"slang: {{{setting}}}\n"
         "filesets: {rtl: {add: [a.sv, b.svh, c.svh]}, vendor: {blackbox: true, add: [device.sv]}}\n"
-        "targets: {default: {filesets: [rtl, vendor]}}\n"
+        "targets: {synth: {filesets: [rtl, vendor]}}\n"
     )
     (tmp_path / "a.sv").write_text("module a; endmodule")
     (tmp_path / "b.svh").write_text("package b; import c::*; endpackage")

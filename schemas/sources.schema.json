@@ -279,6 +279,7 @@
       "type": "boolean"
     },
     "targets": {
+      "minProperties": 1,
       "patternProperties": {
         "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$": {
           "$ref": "#/$defs/Target"
@@ -301,6 +302,9 @@
       "title": "Tool Cwd"
     }
   },
+  "required": [
+    "targets"
+  ],
   "title": "Vectra RTL sources",
   "type": "object"
 }

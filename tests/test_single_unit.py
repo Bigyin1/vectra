@@ -107,7 +107,7 @@ def test_single_unit_uses_cross_file_macros_packages_and_includes(tmp_path: Path
     include = _write(tmp_path, "include_first.svh", '`include "params.svh"')
     sources = SourceList(
         (include, macro, package, top),
-        "default",
+        "synth",
         incdirs=(tmp_path / "include width",),
         defines=("BUILD_WIDTH=4",),
         tops=("top",),
@@ -119,7 +119,7 @@ def test_single_unit_uses_cross_file_macros_packages_and_includes(tmp_path: Path
 def test_single_unit_preserves_all_files_without_a_selected_top(tmp_path: Path) -> None:
     top = _write(tmp_path, "top.sv", "module top; endmodule")
     unused = _write(tmp_path, "unused.sv", "module unused; endmodule")
-    sources = SourceList((top, unused), "default")
+    sources = SourceList((top, unused), "synth")
     with pytest.raises(InvalidPackage, match="requires a top"):
         run_slang(sources)
     assert sort_packages(sources) == sources
@@ -131,12 +131,12 @@ def test_single_unit_preserves_all_files_without_a_selected_top(tmp_path: Path) 
 def test_single_unit_does_not_expand_a_literal_wildcard(tmp_path: Path) -> None:
     path = tmp_path / "top*.sv"
     with pytest.raises(InvalidPackage, match="cannot pass this path literally"):
-        run_slang(SourceList((path,), "default", tops=("top",)))
+        run_slang(SourceList((path,), "synth", tops=("top",)))
 
 
 def test_single_unit_requires_sources() -> None:
     with pytest.raises(InvalidPackage, match="requires RTL files"):
-        run_slang(SourceList((), "default", tops=("top",)))
+        run_slang(SourceList((), "synth", tops=("top",)))
 
 
 def test_single_unit_explains_binding_import_error(
@@ -145,7 +145,7 @@ def test_single_unit_explains_binding_import_error(
     top = _write(tmp_path, "top.sv", "module top; endmodule")
     monkeypatch.setitem(modules, "pyslang.driver", None)
     with pytest.raises(InvalidPackage, match=r"Install vectra\[slang\]"):
-        run_slang(SourceList((top,), "default", tops=("top",)))
+        run_slang(SourceList((top,), "synth", tops=("top",)))
 
 
 def test_native_error_limit(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:

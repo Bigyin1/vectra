@@ -232,7 +232,7 @@ def _publish_benchmark_dependencies(
             filesets["tracing"] = {"add": ["common/local/util/instr_tracer.sv"]}
         manifest = {
             "filesets": filesets,
-            "targets": {"default": {"filesets": ["rtl"]}},
+            "targets": {"synth": {"filesets": ["rtl"]}},
         }
         (directory / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
         git_repository(directory)

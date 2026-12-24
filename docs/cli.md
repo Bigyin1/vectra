@@ -6,6 +6,11 @@ Put global options before the command. For example,
 logs the preparation and elaboration steps. Use `--file-links` or
 `--no-file-links` to override automatic file URLs when logging to a file.
 
+For `rtl sources` and `slang`, use `-t NAME` when the selected RTL input
+declares multiple targets. A single target is selected automatically.
+Shell completion lists only targets declared in the local source manifest.
+With `--input` it skips target and top suggestions to avoid fetching dependencies.
+
 | Command | Result |
 | --- | --- |
 | `vectra rtl init demo.counter.rtl` | Create missing RTL templates and update `.gitignore`. |

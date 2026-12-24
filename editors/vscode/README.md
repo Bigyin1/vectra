@@ -24,7 +24,8 @@ checkout as the extension.
   **Install inputs** runs Vectra in a VS Code task. Expand **Commands → RTL**
   to export a file list or run Slang. Expand **Xcelium** there for **Sim**,
   **Elab** and **GUI**. The play button follows the same menu. Enter a target
-  or leave it empty for the CLI default. Other recipes can export a list
+  for file list export and Slang when several are declared. Xcelium uses
+  `sim` if left empty. Other recipes can export a list
   from a direct RTL input. The recipe and its input types determine the
   available commands, regardless of package names.
 - **Dependencies** shows the selected recipe and its resolved tree.

@@ -24,9 +24,9 @@ from ..model import (
     SourceOrderBlock,
     TargetOverride,
 )
-from ..sources.fileset import FileInputs, FileSet, resolve_fileset
+from ..sources.fileset import FileInputs, resolve_fileset
 from ..sources.manifest import SelectedTarget, SourcesManifest
-from ..sources.paths import HDL_SUFFIXES, SourcePaths
+from ..sources.paths import SourcePaths
 
 if TYPE_CHECKING:
     from ....api import PackageRecipe
@@ -35,18 +35,16 @@ log = logging.getLogger(__name__)
 
 
 def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSources:
-    models: tuple[Path, ...]
     if recipe.track_sources:
         root = Path(recipe.recipe_folder).resolve()
-        manifest, models = SourcesManifest.load(root), ()
+        manifest = SourcesManifest.load(root)
     else:
         local = recipe._publication_input()
-        root, manifest, models = _packaged_sources(local.ref, local.files)
+        root, manifest = _packaged_sources(local.ref, local.files)
     return ComponentSources(
         root,
         manifest,
         target,
-        models,
         recipe if isinstance(recipe, RtlRecipe) else None,
     )
 
@@ -62,15 +60,14 @@ def declared_sources(
             recipe.track_sources if recipe is not None else not is_rtl_model_package(record)
         )
     if not from_checkout:
-        root, manifest, models = _packaged_sources(record.ref, record.files, dependency=not is_root)
+        root, manifest = _packaged_sources(record.ref, record.files, dependency=not is_root)
     else:
         root = graph.dependency(record.ref).recipe_source_directory()
-        manifest, models = SourcesManifest.load(root, dependency=not is_root), ()
+        manifest = SourcesManifest.load(root, dependency=not is_root)
     return ComponentSources(
         root,
         manifest,
         target,
-        models,
         recipe,
         auto_incdirs=(
             manifest.auto_incdirs
@@ -85,7 +82,6 @@ class ComponentSources:
     root: Path
     manifest: SourcesManifest
     target: str | None
-    models: tuple[Path, ...]
     recipe: RtlRecipe | None
     fixed_top: str | None = None
     overrides: tuple[TargetOverride, ...] = ()
@@ -164,9 +160,6 @@ class ComponentSources:
         options: Mapping[str, str],
         context: BuildContext,
     ) -> dict[str, FileInputs]:
-        if self.models:
-            models = FileSet(add=list(map(str, self.models)))
-            return {"rtl": resolve_fileset(paths, models, ())}
         result = {}
         for name in self.configuration.filesets:
             with section(log, "Resolving File Set %r in %s", name, ref):
@@ -189,17 +182,9 @@ def _packaged_sources(
     files: Mapping[str, Path],
     *,
     dependency: bool = False,
-) -> tuple[Path, SourcesManifest, tuple[Path, ...]]:
-    if manifest := files.get(PACKAGED_SOURCES_MANIFEST):
-        root = manifest.parent.resolve()
-        return root, SourcesManifest.load(root, manifest_path=manifest, dependency=dependency), ()
-    models = tuple(
-        path.resolve()
-        for name, path in files.items()
-        if name.startswith("rtl/") and path.suffix.lower() in HDL_SUFFIXES
-    )
-    if not models:
-        raise InvalidPackage(f"RTL component {ref} has no models under rtl/")
-    if missing := next((path for path in models if not path.is_file()), None):
-        raise InvalidPackage(f"Missing RTL model {missing} for {ref}")
-    return models[0].parent, SourcesManifest(), models
+) -> tuple[Path, SourcesManifest]:
+    manifest = files.get(PACKAGED_SOURCES_MANIFEST)
+    if manifest is None:
+        raise InvalidPackage(f"RTL component {ref} requires {PACKAGED_SOURCES_MANIFEST}")
+    root = manifest.parent.resolve()
+    return root, SourcesManifest.load(root, manifest_path=manifest, dependency=dependency)

@@ -3,4 +3,7 @@ filesets:
     add: [stdcells.sv]
 
 targets:
-  default: {filesets: [rtl]}
+  verif: {filesets: [rtl]}
+  lint: {filesets: [rtl]}
+  fpga: {filesets: [rtl]}
+  synth: {filesets: [rtl]}

@@ -15,15 +15,18 @@ filesets:
   testbench: {add: [tb]}
 
 targets:
-  default: {filesets: [rtl], tops: [soc]}
+  synth: {filesets: [rtl], tops: [soc]}
   sim:
     filesets: [rtl, testbench]
     defines: [SIMULATION]
     tops: [soc_tb]
 ```
 
-- `vectra rtl sources` selects `default`. Use `-t sim` to include the testbench.
-  Add [`--dev`](cli.md#development-dependencies) for verification packages.
+- Declare only the targets you use. With one target, `vectra rtl sources`
+  and `vectra slang` select it automatically. With several, pass `-t NAME`.
+  Xcelium requests `sim` unless you pass another target.
+- Use `-t sim` in this example to include the testbench. Add
+  [`--dev`](cli.md#development-dependencies) for verification packages.
 - **List tops explicitly.** Simulation and Slang need a top. A positional
   top overrides `tops` for one run. File list export works without one.
 - Each target is complete. A target with no `filesets` adds no local files.
@@ -62,17 +65,20 @@ Packaged models use `rtl/sources.yaml`. Keep logging options on the
 | Current target | Target requested from RTL dependencies |
 | --- | --- |
 | `sim` | `verif` |
-| `lint`, `synth`, `fpga`, `verif` | Same target |
-| `default` or a custom target | `default` |
+| Any other name, including a custom target | Same name |
 
-A missing standard target falls back to the local `default` or contributes
-no local inputs if that is also missing. **The original request still
-determines the next dependency target.** Unknown custom targets fail.
+Every RTL dependency must declare the requested target, even if it has
+only one target. Use an empty target such as `synth: {}` to forward a request
+without contributing local files. When migrating from `targets.default`,
+declare each name that consumers request or map it with `dependency_targets`.
+The name `default` has no special meaning in `targets`. The `default` case
+in a build context selector still works.
 
 ### Root overrides
 
 Set `dependency_targets` by Conan package name. For example, this target
-requests `trace-model` from the interrupt router and `default` elsewhere.
+requests `trace-model` from the interrupt router, `verif` from the CPU
+and `sim-trace` from any other direct RTL dependency.
 
 ```yaml
 filesets:
@@ -84,6 +90,7 @@ targets:
     tops: [soc_tb]
     dependency_targets:
       demo.irq-router: trace-model
+      demo.cpu: verif
 ```
 
 The root can override direct or transitive RTL dependencies on every path.
@@ -118,7 +125,7 @@ filesets:
     vlibs: [rom.v, banks]
     modules: ["SRAM_*", fixed_ram]
 targets:
-  default: {filesets: [memories]}
+  verif: {filesets: [memories]}
 ```
 
 Use `blackbox: true` for self-contained or encrypted models. Simulators

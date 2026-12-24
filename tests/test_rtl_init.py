@@ -35,6 +35,7 @@ def test_init_rtl_project_keeps_existing_files(app: Typer, tmp_path: Path) -> No
     assert "conan.lock" not in ignore.read_text()
     assert not (root / "vectra.yaml").exists()
     manifest = SourcesManifest.load(root)
+    assert manifest.select().name == "synth"
     assert manifest.model_fields_set == {"filesets", "targets"}
     assert manifest.single_unit and manifest.sort_packages
     assert manifest.tool_cwd == Path(".")

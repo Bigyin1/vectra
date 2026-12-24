@@ -24,7 +24,7 @@ def test_slang_can_require_explicit_timescales(tmp_path: Path) -> None:
         recipe.parent,
         {
             "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
-            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "targets: {synth: {filesets: [rtl], tops: [top]}}\n",
             "a.sv": "module leaf; endmodule\n",
             "top.sv": "`timescale 10ns/1ns\nmodule top; leaf child(); endmodule\n",
         },
@@ -48,7 +48,7 @@ def test_compilation_mode_survives_package_moves(tmp_path: Path) -> None:
         root,
         {
             "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
-            "targets: {default: {filesets: [rtl], tops: [top], defines: [BUILD]}}\n",
+            "targets: {synth: {filesets: [rtl], tops: [top], defines: [BUILD]}}\n",
             "defs.sv": "`define LOCAL_ONLY\n",
             "top.sv": "`ifdef BUILD\nmodule top; import words::*; word_t word;\n"
             "`ifdef LOCAL_ONLY\nmissing_cell leaked();\n`endif\nendmodule\n`endif\n",
@@ -75,7 +75,7 @@ def _width_check(tmp_path: Path) -> list[str]:
         path.parent,
         {
             "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
-            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "targets: {synth: {filesets: [rtl], tops: [top]}}\n",
             "top.sv": "module top; logic [3:0] a,b; logic [7:0] c;"
             " assign a=c; assign b=c; endmodule\n",
         },
@@ -139,7 +139,7 @@ def test_cli_source_log_and_recipe_directory(
     manifest = path.parent / "sources.yaml"
     manifest.write_text(
         "single_unit: false\nfilesets: {rtl: {add: [top.sv]}}\n"
-        "targets: {default: {filesets: [rtl], tops: [top]}}\n"
+        "targets: {synth: {filesets: [rtl], tops: [top]}}\n"
     )
     (path.parent / "top.sv").write_text("module top; endmodule\n")
     locked_recipe(catalog, path)

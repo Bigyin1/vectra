@@ -6,9 +6,6 @@ filesets:
     add: [soc_tb.sv, soc_trace_tb.sv]
 
 targets:
-  default:
-    filesets: [rtl]
-    tops: [soc]
   lint:
     filesets: [rtl]
     tops: [soc]
@@ -31,3 +28,8 @@ targets:
     tops: [soc_trace_tb]
     dependency_targets:
       demo.irq-router: trace-model
+      demo.cpu: verif
+      demo.stdlib: verif
+      demo.sram-256x32.mem.result: verif
+      demo.sram-512x64.mem.result: verif
+      demo.techlib.tech.library: verif

@@ -91,7 +91,7 @@ def test_editable_workspace_uses_the_existing_release_lock(
     write_rtl_recipe(editable, Ref("demo.dep/1.0"))
     (editable / "editable.sv").write_text("module editable; endmodule\n")
     (editable / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [editable.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+        "filesets: {rtl: {add: [editable.sv]}}\ntargets: {synth: {filesets: [rtl]}}\n"
     )
     workspace.add(editable)
 
@@ -100,6 +100,7 @@ def test_editable_workspace_uses_the_existing_release_lock(
     assert "Conan editable packages are active: demo.dep/1.0" in result.stderr
     assert lockfile.read_bytes() == original
 
+    Path("sources.yaml").write_text("targets: {synth: {}}\n")
     result = runner.invoke(app, ["rtl", "sources", "-o", "inputs.f"])
     assert result.exit_code == 0, result.output
     assert "editable.sv" in Path("inputs.f").read_text()

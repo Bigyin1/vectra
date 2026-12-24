@@ -204,7 +204,8 @@ class Explorer {
             args.push('--input', input);
         }
         if (tool !== 'lock' && tool !== 'install') {
-            const target = await window.showInputBox({ title: action.label, prompt: 'Target (empty for CLI default)' });
+            const prompt = tool === 'xcelium' ? 'Target (empty for sim)' : 'Target (required if several are declared)';
+            const target = await window.showInputBox({ title: action.label, prompt });
             if (target === undefined) { return; }
             if (target.trim()) { args.push('--target', target.trim()); }
         }

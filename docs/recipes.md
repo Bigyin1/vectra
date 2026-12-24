@@ -187,7 +187,8 @@ inputs:
 
 The list matches `vectra rtl sources --input demo.soc -t synth`. It includes
 the selected transitive RTL, including nested macros and memories.
-The usual [target fallback](sources-yaml.md#dependency-targets) applies.
+The macro must declare `synth`. Its RTL inputs must declare the
+[requested dependency targets](sources-yaml.md#dependency-targets).
 The list uses absolute paths into the current cache, workspace and shared
 storage. Run `vectra install` again after changing the file selection or
 moving to another machine. The published package stays unchanged.

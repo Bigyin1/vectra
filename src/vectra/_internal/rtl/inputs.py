@@ -39,9 +39,9 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     """Generate the source list of a local recipe or published RTL package.
 
     Set input_name to select a direct RTL dependency with the consumer's Conan options.
-    Working recipes require their checked-in lockfile. Omitting the target or
-    requesting an undeclared standard target uses the component's ``default``.
-    The requested mode still determines which targets to select in dependencies.
+    Working recipes require their checked-in lockfile. Omit the target only if
+    the root declares exactly one. Dependencies must declare the requested
+    target. Simulation requests verif unless explicitly overridden.
     An explicit top overrides the suggested tops.
 
     With ``exclude_macros``, macro branches contribute their exact references.
