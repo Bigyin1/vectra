@@ -29,16 +29,13 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"),
-            files={"cpu.lib": artifact},
+            Ref("soc.cpu.be.lib-lef/1.0"), files={"cpu.lib": artifact}, types=("fixture",)
         ),
     )
     parent = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(
-            Ref.from_fields("soc", "parent", "rtl", None, "1.0"),
-        ),
+        PackageInput(Ref("soc.parent.rtl/1.0"), types=("fixture",)),
         dependencies=(leaf.ref,),
     )
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
@@ -51,7 +48,7 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         assert Graph(reader, Ref.from_fields(**parent.ref.to_dict())).dependencies() == (metadata,)
         graph = Graph(
             reader,
-            PackageInput(Ref.from_fields("soc", "top", "rtl", None, "1.0")),
+            PackageInput(Ref("soc.top.rtl/1.0"), types=("fixture",)),
             dependencies=(parent.ref,),
         )
         assert metadata in graph.records
@@ -74,11 +71,15 @@ def test_native_binary_identity_and_immutable_recipe_revision(
 ) -> None:
     artifact = tmp_path / "artifact.bin"
     artifact.write_bytes(contents)
-    ref = Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0")
-    first = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, files={"result.bin": artifact}))
+    ref = Ref("soc.cpu.be.lib-lef/1.0")
+    first = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(ref, files={"result.bin": artifact}, types=("fixture",)),
+    )
     folder = catalog._package(first.ref).recipe().directory
     metadata = yaml.safe_load((folder / "conandata.yml").read_text())["vectra"]
-    assert metadata == {"files": ["result.bin"], "payload": None}
+    assert metadata == {"files": ["result.bin"], "payload": None, "types": ["fixture"]}
     assert not (folder / "record.json").exists()
     assert not (folder / "artifacts").exists()
     assert first.binary_ref is not None
@@ -88,20 +89,29 @@ def test_native_binary_identity_and_immutable_recipe_revision(
     relocated.write_bytes(artifact.read_bytes())
     assert (
         publish(
-            catalog, FIXTURE_RECIPE, PackageInput(ref, files={"result.bin": relocated})
+            catalog,
+            FIXTURE_RECIPE,
+            PackageInput(ref, files={"result.bin": relocated}, types=("fixture",)),
         ).binary_ref
         == first.binary_ref
     )
     relocated.write_bytes(b"new contents")
     with pytest.raises(Conflict, match="different release is already published"):
-        publish(catalog, FIXTURE_RECIPE, PackageInput(ref, files={"result.bin": relocated}))
+        publish(
+            catalog,
+            FIXTURE_RECIPE,
+            PackageInput(ref, files={"result.bin": relocated}, types=("fixture",)),
+        )
     assert catalog.get(first.ref).binary_ref == first.binary_ref
     assert catalog.get(first.ref).files["result.bin"].read_bytes() == contents
     second = publish(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref("soc.cpu.be.lib-lef/2.0"), {"generation": 2}, files={"result.bin": relocated}
+            Ref("soc.cpu.be.lib-lef/2.0"),
+            {"generation": 2},
+            files={"result.bin": relocated},
+            types=("fixture",),
         ),
     )
     assert first.ref != second.ref
@@ -117,10 +127,7 @@ def test_source_presence_and_source_readiness_are_distinct(
     record = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(
-            Ref.from_fields("soc", "cpu", "rtl", None, "1.0"),
-            source=checkout,
-        ),
+        PackageInput(Ref("soc.cpu.rtl/1.0"), source=checkout, types=("fixture",)),
     )
     metadata = catalog.info(record.ref)
     assert type(metadata) is Record and metadata.has_source
@@ -131,7 +138,7 @@ def test_source_presence_and_source_readiness_are_distinct(
     empty = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc", "empty", "be", "lib-lef", "1.0")),
+        PackageInput(Ref("soc.empty.be.lib-lef/1.0"), types=("fixture",)),
     )
     assert not empty.has_source and empty.source is None
     output = json.loads(json.dumps(fetched.to_dict()))
@@ -146,10 +153,7 @@ def test_missing_package_file_is_not_reported_as_installed(
     record = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(
-            Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"),
-            files={"file": artifact},
-        ),
+        PackageInput(Ref("soc.cpu.be.lib-lef/1.0"), files={"file": artifact}, types=("fixture",)),
     )
     record.files["file"].unlink()
     assert catalog.info(record.ref).file_names == ("file",)
@@ -163,7 +167,7 @@ def test_missing_package_file_is_not_reported_as_installed(
     "attribute", ["ref", "payload", "file_names", "has_source", "files", "source"]
 )
 def test_metadata_and_installed_fields_are_read_only(attribute: str) -> None:
-    metadata = Record(Ref.from_fields("soc", "cpu", "rtl", None, "1.0"), {"value": [1]})
+    metadata = Record(Ref("soc.cpu.rtl/1.0"), {"value": [1]}, types=("fixture",))
     ready = metadata._with_contents()
     if attribute in ("ref", "payload", "file_names", "has_source"):
         with pytest.raises(AttributeError):
@@ -174,16 +178,16 @@ def test_metadata_and_installed_fields_are_read_only(attribute: str) -> None:
 
 
 def test_installed_record_requires_the_declared_contents() -> None:
-    ref = Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0")
+    ref = Ref("soc.cpu.be.lib-lef/1.0")
     with pytest.raises(ValueError, match="declared file names"):
-        Record(ref, file_names=("missing",))._with_contents()
+        Record(ref, file_names=("missing",), types=("fixture",))._with_contents()
     with pytest.raises(ValueError, match="no SCM source"):
-        Record(ref)._with_contents(source=Path("/source"))
+        Record(ref, types=("fixture",))._with_contents(source=Path("/source"))
 
 
 def test_installation_reuses_the_immutable_payload() -> None:
     payload: JSON = {"nested": [1, 2]}
-    metadata = Record(Ref.from_fields("soc", "cpu", "rtl", None, "1.0"), payload)
+    metadata = Record(Ref("soc.cpu.rtl/1.0"), payload, types=("fixture",))
     ready = metadata._with_contents()
     assert ready.payload is metadata.payload
 
@@ -211,8 +215,7 @@ def test_incomplete_package_is_rejected_before_upload(
                 catalog,
                 FIXTURE_RECIPE,
                 PackageInput(
-                    Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"),
-                    files={"result": artifact},
+                    Ref("soc.cpu.be.lib-lef/1.0"), files={"result": artifact}, types=("fixture",)
                 ),
             )
         upload.assert_not_called()

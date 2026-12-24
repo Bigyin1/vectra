@@ -83,6 +83,7 @@ def requirements(
                         "ref": recipe.reference,
                         "requires": refs,
                         "artifacts": recipe.artifacts,
+                        "types": recipe.record.types,
                     }
                 )
             )
@@ -99,7 +100,7 @@ def install_command(
     output_dir: Path | None = None,
     dev: DevOption = False,
 ) -> None:
-    """Install dependencies and write direct inputs to inputs.yaml."""
+    """Install dependencies and group inputs by type in inputs.yaml."""
     with command_errors():
         catalog = catalog_for_context(ctx)
         path = install(catalog, catalog.read_recipe(recipe), output_dir=output_dir, dev=dev)

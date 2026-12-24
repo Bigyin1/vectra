@@ -49,7 +49,7 @@ def add_init_rtl_project_command(
     def init_rtl_project(
         package: Annotated[
             str | None,
-            typer.Argument(help="namespace.component[.rtl] (default local.<directory>)."),
+            typer.Argument(help="Conan package name (default directory name in lowercase)."),
         ] = None,
         *,
         version: Annotated[str, typer.Option(help="Initial Conan version.")] = "0.1.0",

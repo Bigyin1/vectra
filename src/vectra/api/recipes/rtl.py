@@ -7,16 +7,19 @@ from pathlib import Path
 
 from ..._internal import PACKAGED_SOURCES_MANIFEST
 from ..._internal.errors import InvalidPackage
-from ..._internal.packages.records import ComponentKind
+from ..._internal.packages.records import package_types
 from ..._internal.publication.inputs import PackageInput
 from .package import PackageRecipe
 
 
 class RtlRecipe(PackageRecipe):
-    """Publish a Git-backed RTL project with optional typed RTL metadata."""
+    """Add the rtl type to declared groups and track Git sources by default."""
 
     track_sources = True
-    component_kind = ComponentKind.SOFT_IP
+
+    @property
+    def _package_types(self) -> tuple[str, ...]:
+        return package_types(self.types, rtl=True)
 
     def source_variables_hook(self, _root: Path) -> Mapping[str, str]:
         """Provide path variable overrides for this component's source manifest.

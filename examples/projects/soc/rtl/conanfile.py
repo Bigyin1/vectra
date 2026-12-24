@@ -1,10 +1,10 @@
-from vectra.api import ComponentKind, RtlRecipe
+from vectra.api import RtlRecipe
 
 
 class Recipe(RtlRecipe):
     name = "demo.soc"
     version = "1.0"
-    component_kind = ComponentKind.HARD_MACRO
+    types = ("hard-macro",)
     # Optional CPU layout for local physical checks.
     test_requires = "demo.cpu.be.result/3.0"
     requires = (

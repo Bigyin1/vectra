@@ -26,8 +26,8 @@ async function checkPackageSearch() {
         requirements: async (ref, remote) => {
             calls.push([ref, remote]);
             return ref === 'lab.board/1.0'
-                ? {ref: 'lab.board/1.0#aaa', requires: ['lab.child/1.0#bbb'], artifacts}
-                : {ref, requires: [], artifacts: {}};
+                ? {ref: 'lab.board/1.0#aaa', types: ['pnr'], requires: ['lab.child/1.0#bbb'], artifacts}
+                : {ref, types: ['rtl'], requires: [], artifacts: {}};
         },
     };
     const source = remote => packageSource(stub, 'lab.*/*', remote, controller.signal,
@@ -40,13 +40,14 @@ async function checkPackageSearch() {
     assert.equal(calls.length, 0);
     const [schema, child] = await version.getChildren();
     assert.equal(schema.label, 'Artifacts');
+    assert.match(version.tooltip, /pnr/);
     const [library, reports, models, optional] = schema.children;
     assert.equal(library.description, 'external · /nfs/lib/cells.lib');
     assert.deepEqual((await reports.getChildren()).map(file => file.label), ['a.txt', 'b.txt']);
     assert.equal(calls.length, 1);
     assert.equal(models.description, 'rtl/');
     assert.equal(optional.description, 'No files');
-    const dependency = dependencyItem({ref: 'lab.board/1.0#aaa', artifacts, children: [], options: {}});
+    const dependency = dependencyItem({ref: 'lab.board/1.0#aaa', types: ['pnr'], artifacts, children: [], options: {}});
     assert.equal(dependency.children[0].label, 'Artifacts');
     assert.equal(child.ref, 'lab.child/1.0#bbb');
     assert.equal((await child.getChildren())[0].label, 'No published dependencies');
@@ -74,6 +75,7 @@ exports.run = async () => {
     fs.writeFileSync(join(nested, 'conanfile.py'), [
         'from vectra.api import PackageRecipe',
         'class Report(PackageRecipe):',
+        '    types = ("report",)',
         '    name = "lab.board.reports.summary"',
         '    version = "2.0"',
         '    outputs = "deliverables.yml"',
@@ -94,6 +96,7 @@ exports.run = async () => {
     const client = new Client(folder, file);
     const rtl = await client.tree(false, signal);
     assert.equal(rtl.recipe, 'rtl');
+    assert.deepEqual(rtl.root.types, ['rtl', 'soft-ip']);
     const commands = recipeItems(file, [], rtl).find(item => item.label === 'Commands');
     const group = commands.children.find(item => item.label === 'RTL');
     const xcelium = group.children.find(item => item.label === 'Xcelium');
@@ -110,6 +113,7 @@ exports.run = async () => {
     await execute('vectra.select', report);
     const data = await new Client(folder, report).tree(false, signal);
     assert.equal(data.recipe, 'package');
+    assert.deepEqual(data.root.types, ['report']);
     assert.equal(data.output_manifest, 'deliverables.yml');
     const done = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('Task timeout')), 20000);

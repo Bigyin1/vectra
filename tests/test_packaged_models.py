@@ -19,7 +19,6 @@ from vectra._internal.packages.records import Ref
 from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
 from vectra._internal.rtl.inputs import source_list
-from vectra.api import ComponentKind
 from vectra.api.recipes import PackageRecipe
 from vectra.testing import LocalServer
 
@@ -31,7 +30,7 @@ def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
         directory,
         _TECH,
         "    track_sources = False\n"
-        "    component_kind = ComponentKind.TECHLIB\n"
+        "    types = ('techlib',)\n"
         "    outputs = {\n"
         "        'support': 'rtl/support.sv',\n"
         f"        'rtl': {{'path': '{shared / 'stdcells.sv'}', 'external': True}},\n"
@@ -79,13 +78,13 @@ def test_external_library_models_participate_in_the_source_list(
     )
     project = locked_recipe(reader, path)
     package = reader.get(techlib)
-    assert package.component_kind is ComponentKind.TECHLIB
+    assert package.types == ("rtl", "techlib")
     assert package.source is None
     assert package.files["rtl/0/stdcells.sv"] == shared / "stdcells.sv"
     assert package.files["gds/0/stdcells.gds"] == shared / "stdcells.gds"
 
     assert install(reader, project, output_dir=tmp_path) == tmp_path / "inputs.yaml"
-    (entry,) = yaml.safe_load((tmp_path / "inputs.yaml").read_text())["inputs"]["tech.library"]
+    (entry,) = yaml.safe_load((tmp_path / "inputs.yaml").read_text())["inputs"]["techlib"]
     assert entry["artifacts"] == {
         "support": [str(package.files["rtl/support.sv"])],
         "rtl": [str(shared / "stdcells.sv")],
@@ -128,7 +127,7 @@ def test_rtl_batches_git_sources_and_packaged_models(
             "rtl/sources.yaml": fileset % "cells.sv",
         },
     )
-    library.component_kind = ComponentKind.TECHLIB
+    library.types = ("rtl", "techlib")
     env.publish(library)
 
     requirements: tuple[str, ...] = (str(soft.ref.without_revision()), str(_TECH))
@@ -176,7 +175,7 @@ def test_technology_library_models_can_come_from_git(
     path = write_rtl_recipe(
         directory,
         _TECH,
-        "    component_kind = ComponentKind.TECHLIB\n"
+        "    types = ('techlib',)\n"
         "    outputs = {'timing': 'timing.lib', "
         f"'layout': {{'path': '{gds}', 'external': True}}}}\n",
     )
@@ -219,12 +218,12 @@ def test_technology_library_models_can_come_from_git(
     [
         pytest.param(
             "demo.soc/1.0",
-            "    component_kind = ComponentKind.HARD_MACRO\n",
+            "    types = ('hard-macro',)\n",
             id="rtl",
         ),
         pytest.param(
             "demo.sram.mem.result/1.0",
-            "    track_sources = False\n    component_kind = ComponentKind.COMPILED_MEMORY\n",
+            "    track_sources = False\n    types = ('compiled-memory',)\n",
             id="memory",
         ),
     ],
@@ -246,9 +245,7 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     recipe = locked_recipe(catalog, path)
     if recipe.track_sources:
         git_upstream(git_repository(path.parent), tmp_path / "origin.git")
-    library = PackageInput(
-        Ref("demo.techlib.tech.library/2.0"), component_kind=ComponentKind.TECHLIB
-    )
+    library = PackageInput(Ref("demo.techlib.tech.library/2.0"), types=("rtl", "techlib"))
     newer = publish(catalog, FIXTURE_RECIPE, library).ref
     assert original != newer
 
@@ -258,7 +255,7 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     with pytest.raises(Conflict):
         Graph(
             catalog,
-            PackageInput(Ref("demo.consumer/1.0")),
+            PackageInput(Ref("demo.consumer/1.0"), types=("fixture",)),
             dependencies=(primary.ref, newer),
         )
 
@@ -277,7 +274,7 @@ def test_external_memory_model_with_a_manifest(
         tmp_path / "memory",
         Ref("demo.memory.mem.result/1.0"),
         "    track_sources = False\n"
-        "    component_kind = ComponentKind.COMPILED_MEMORY\n"
+        "    types = ('compiled-memory',)\n"
         '    outputs = "output.yaml"\n',
     )
     (path.parent / "rtl").mkdir()
@@ -311,7 +308,7 @@ targets:
         tmp_path / "consumer", Ref("demo.top/1.0"), '    requires = "demo.memory.mem.result/1.0"\n'
     )
     inputs = install(reader, locked_recipe(reader, top))
-    assert yaml.safe_load(inputs.read_text())["inputs"]["mem.result"][0]["artifacts"] == {
+    assert yaml.safe_load(inputs.read_text())["inputs"]["compiled-memory"][0]["artifacts"] == {
         "rtl": [str(model)]
     }
     sources = source_list(reader, published.ref, target="synth")

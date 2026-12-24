@@ -13,13 +13,14 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 from ..._internal.errors import InvalidPackage
 from ..._internal.log_sections import error_detail
-from ..._internal.packages.records import JSON, ComponentKind, Ref
+from ..._internal.packages.records import JSON, Ref, package_types
 from ..._internal.publication.inputs import PackageInput, publication_for, require_publication
 
 
 class PackageRecipe(ConanFile):  # type: ignore[misc]
     """Declare one Vectra package in a checked-in ``conanfile.py``.
 
+    Declare one or more string types to group installed inputs.
     Each recipe owns its version. Use Conan requires to declare dependencies.
     Set outputs to a mapping of artifact names or the path to a YAML manifest.
     """
@@ -27,11 +28,18 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     outputs: ClassVar[str | Mapping[str, str | Mapping[str, str | bool]] | None] = None
     payload: ClassVar[JSON] = None
     track_sources: ClassVar[bool] = False
-    component_kind: ClassVar[ComponentKind | None] = None
+    types: ClassVar[tuple[str, ...] | list[str]] = ()
 
     name: str | None
     version: str | None
     conan_data: dict[str, object] | None
+
+    @property
+    def _package_types(self) -> tuple[str, ...]:
+        types = package_types(self.types)
+        if "rtl" in types:
+            raise InvalidPackage("Use RtlRecipe for packages with type 'rtl'")
+        return types
 
     def build_input(self, ref: str) -> None:
         """Declare a private host dependency in requirements()."""
@@ -54,7 +62,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             self._package_ref,
             self.payload,
             source=root if self.track_sources else None,
-            component_kind=self.component_kind,
+            types=self._package_types,
         )
         if self.outputs is not None:
             from ..._internal.publication.outputs import collect_outputs

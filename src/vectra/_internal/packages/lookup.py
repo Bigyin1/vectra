@@ -37,7 +37,7 @@ class StoredPackage:
         if not candidates:
             raise NotFound(self.ref)
         recipe = self._load_recipe(next(iter(candidates)))
-        if multiple and not recipe.record._is_rtl:
+        if multiple and not recipe.record._allows_recipe_revisions:
             raise Conflict(f"Multiple published recipe revisions for {self.ref}")
         return recipe
 

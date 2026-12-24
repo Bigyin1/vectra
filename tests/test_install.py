@@ -89,21 +89,24 @@ def _check_rtl_manifest(client: Catalog, project: Path) -> None:
     assert [cmd[0] for cmd in trace.commands] == ["install"]
     assert manifest == project / ".vectra/inputs.yaml"
     groups = yaml.safe_load(manifest.read_text())["inputs"]
-    (backend,) = groups.pop("be.result")
+    (backend,) = groups.pop("pnr")
     assert backend["scope"] == "dev"
-    assert backend["namespace"] == "demo" and backend["component"] == "cpu"
-    assert backend["team"] == "be" and backend["type"] == "result"
+    assert backend["name"] == "demo.cpu.be.result"
+    assert backend["types"] == ["pnr"] and backend["direct"]
     assert backend["version"] == "3.0"
     assert backend["ref"] == f"demo.cpu.be.result/3.0#{backend['revision']}"
     assert Path(backend["artifacts"]["gds"][0]).is_file()
 
-    assert set(groups) == {"rtl", "mem.result", "tech.library"}
-    assert [entry["component"] for entry in groups["rtl"]] == ["cpu", "irq-router", "stdlib"]
-    cpu = groups["rtl"][0]
+    assert set(groups) == {"rtl", "soft-ip", "hard-macro", "compiled-memory", "techlib"}
+    names = [entry["name"] for entry in groups["rtl"]]
+    assert len(set(names)) == len(names) == 6
+    assert names.index("demo.stdlib") < names.index("demo.cpu")
+    (cpu,) = groups["hard-macro"]
+    assert cpu in groups["rtl"] and cpu["direct"]
     assert cpu["scope"] == "runtime" and cpu["artifacts"] == {}
     assert (Path(cpu["source"]) / "cpu.sv").is_file()
-    assert len(groups["mem.result"]) == 2
-    for group in ("mem.result", "tech.library"):
+    assert len(groups["compiled-memory"]) == 2
+    for group in ("compiled-memory", "techlib"):
         for entry in groups[group]:
             assert entry["scope"] == "runtime"
             assert set(entry["artifacts"]) == {"rtl", "gds", "liberty", "lef"}
@@ -120,7 +123,11 @@ def _check_dft_inputs(client: Catalog, dft: Path) -> None:
         manifest = Path(_cli(client, dft, "install"))
     assert [cmd[0] for cmd in installation.commands] == ["install"]
     rtl = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
-    (folder,) = rtl[0]["artifacts"]["synth_rtl"]
+    (soc,) = [item for item in rtl if item["direct"]]
+    assert soc == rtl[-1] and soc["name"] == "demo.soc"
+    assert len(rtl) == 7
+    assert all("synth_rtl" not in entry["artifacts"] for entry in rtl[:-1])
+    (folder,) = soc["artifacts"]["synth_rtl"]
     assert Path(folder) == manifest.parent / "rtl/demo.soc"
     listing = (Path(folder) / "sources.f").read_text().strip()
     assert listing == _cli(client, dft, "rtl", "sources", "--input", "demo.soc", "-t", "synth")
@@ -133,9 +140,8 @@ def _check_dft_inputs(client: Catalog, dft: Path) -> None:
             cwd=folder,
             check=True,
         )
-    assert len(rtl) == 1 and (Path(rtl[0]["source"]) / "soc.sv").is_file()
-    assert rtl[0]["namespace"] == "demo" and rtl[0]["component"] == "soc"
-    assert "team" not in rtl[0] and "type" not in rtl[0]
+    assert (Path(soc["source"]) / "soc.sv").is_file()
+    assert not {"team", "type", "component", "namespace"}.intersection(soc)
     with trace_operations() as trace:
         result = yaml.safe_load(
             _cli(
@@ -184,11 +190,11 @@ def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> 
         assert "demo.cpu.be.result/3.0 [dev]" in _cli(client, soc / "rtl", "tree", "--dev")
         manifest = Path(_cli(client, soc / "backend/synth", "install"))
         groups = yaml.safe_load(manifest.read_text())["inputs"]
-        assert set(groups) == {"be.result", "dft.output", "mem.result", "tech.library", "packages"}
-        assert len(groups["mem.result"]) == 2
+        assert set(groups) == {"pnr", "dft-rtl", "compiled-memory", "techlib", "scripts", "rtl"}
+        assert len(groups["compiled-memory"]) == 2
         assert all(item["scope"] == "build" for group in groups.values() for item in group)
-        assert groups["be.result"][0]["ref"].startswith("demo.cpu.be.result/3.0#")
-        (output,) = groups.pop("dft.output")
+        assert groups["pnr"][0]["ref"].startswith("demo.cpu.be.result/3.0#")
+        (output,) = groups.pop("dft-rtl")
         _check_dft_output(output)
         assert all(
             Path(path).is_file()
@@ -250,7 +256,8 @@ def _publish_layout(catalog: Catalog, directory: Path, shared: Path, *, inline: 
     declaration = outputs if inline else "release.yaml"
     path.write_text(
         "from vectra.api import PackageRecipe\n"
-        'class Layout(PackageRecipe):\n    name = "demo.foo.be.result"\n'
+        'class Layout(PackageRecipe):\n    types = ("layout",)\n'
+        '    name = "demo.foo.be.result"\n'
         f'    version = "2.0"\n    outputs = {declaration!r}\n'
     )
     recipe = locked_recipe(catalog, path)
@@ -280,13 +287,13 @@ def test_external_and_optional_outputs(
     consumer = tmp_path / "conanfile.py"
     consumer.write_text(
         "from vectra.api.recipes import PackageRecipe\n"
-        'class Top(PackageRecipe):\n    name = "demo.top.be"\n'
+        'class Top(PackageRecipe):\n    types = ("consumer",)\n    name = "demo.top.be"\n'
         '    version = "1.0"\n    requires = "demo.foo.be.result/2.0"\n'
     )
     project = locked_recipe(client, consumer)
     output = install(client, project, output_dir=tmp_path)
     assert output == tmp_path / "inputs.yaml"
-    (entry,) = yaml.safe_load(output.read_text())["inputs"]["be.result"]
+    (entry,) = yaml.safe_load(output.read_text())["inputs"]["layout"]
     artifacts = entry["artifacts"]
     assert [Path(file).read_text() for file in artifacts.pop("liberty")] == ["fast.lib", "slow.lib"]
     (models,) = artifacts.pop("models")
@@ -392,14 +399,16 @@ def test_outputs_reject_bad_selections(tmp_path: Path, spec: str) -> None:
         (tmp_path / name).touch()
     (tmp_path / "output.yaml").write_text(spec)
     with pytest.raises(InvalidPackage):
-        collect_outputs(PackageInput(Ref("demo.block.be/1.0")), tmp_path, "output.yaml")
+        collect_outputs(
+            PackageInput(Ref("demo.block.be/1.0"), types=("fixture",)), tmp_path, "output.yaml"
+        )
 
 
 def test_directory_must_supply_packaged_files(tmp_path: Path) -> None:
     from vectra._internal.publication import PackageInput
     from vectra._internal.publication.outputs import collect_outputs
 
-    record = PackageInput(Ref("demo.block.dft.output/1.0"))
+    record = PackageInput(Ref("demo.block.dft.output/1.0"), types=("fixture",))
     outputs = {"dft_rtl": {"directory": "rtl"}}
     rtl = tmp_path / "rtl"
     with pytest.raises(InvalidPackage, match=r"Missing required directory.*dft_rtl"):

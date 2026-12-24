@@ -97,7 +97,7 @@ function commandItem(entry: CommandEntry, parents: string[]): Item {
 export function recipeItems(recipe: vscode.Uri, files: string[], tree?: RecipeTree) {
     const relative = vscode.workspace.asRelativePath(recipe, true);
     const heading = new Item(tree?.root.ref ?? 'conanfile.py', 'file-code').onClick('vscode.open', recipe);
-    heading.description = tree?.root.kind || tree?.recipe || relative;
+    heading.description = tree?.root.types.join(', ') || tree?.recipe || relative;
     heading.tooltip = recipe.fsPath;
     const items = [heading];
     if (tree) {

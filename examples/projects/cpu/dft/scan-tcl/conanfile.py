@@ -3,6 +3,7 @@ from vectra.api import PackageRecipe
 
 class Recipe(PackageRecipe):
     name = "demo.cpu.dft.scan"
+    types = ("scan-tcl",)
     version = "1.2"
     outputs = "output.yaml"
 

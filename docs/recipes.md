@@ -2,7 +2,34 @@
 
 Give each package its own directory, `conanfile.py` and `conan.lock`.
 Related packages can share a repository and have independent versions.
-The name prefix `demo.soc` alone creates no dependency.
+Use any valid Conan name. Dots in a package name have no special meaning.
+
+## Package types
+
+Declare one or more types on each `PackageRecipe`. Types are distinct,
+nonempty strings without surrounding spaces. Each type names one group
+in [`inputs.yaml`](#dependency-installation). Dots are optional and have no
+special meaning.
+
+```python
+from vectra.api import PackageRecipe
+
+
+class Layout(PackageRecipe):
+    name = "cpu-layout"
+    version = "2.0"
+    types = ("pnr", "physical")
+    outputs = "output.yaml"
+```
+
+This package appears in both `inputs.pnr` and `inputs.physical`.
+`RtlRecipe` adds `rtl` automatically. Declare additional types such as
+`soft-ip`, `hard-macro`, `compiled-memory` or `techlib` as needed.
+
+When migrating, replace `component_kind` and any groups inferred from names
+with explicit types. Republish packages that lack `vectra.types` in
+`conandata.yml` and refresh consumer lockfiles. Scripts should read
+`name` instead of `namespace`, `component`, `team` and `type`.
 
 ## Dependency scopes
 
@@ -26,19 +53,19 @@ Git checkouts.
 ## RTL checkout
 
 ```python
-from vectra.api import ComponentKind, RtlRecipe
+from vectra.api import RtlRecipe
 
 
 class Controller(RtlRecipe):
     name = "demo.controller.rtl"
     version = "1.1"
-    component_kind = ComponentKind.HARD_MACRO
+    types = ("hard-macro",)
     requires = ("demo.stdlib/1.0", "demo.cpu/1.0")
 ```
 
-- `RtlRecipe` defaults to `SOFT_IP` and tracks Git sources. Publish from a
+- `RtlRecipe` tracks Git sources by default. Publish from a
   clean checkout with the commit available at the configured origin.
-- `vectra rtl sources --exclude-macros` skips `HARD_MACRO` and `COMPILED_MEMORY`
+- `vectra rtl sources --exclude-macros` skips `hard-macro` and `compiled-memory`
   branches after installation. Shared inputs reached elsewhere remain.
 - Set `track_sources = False` to package models and `rtl/sources.yaml`
   alongside physical files. See [memory](../examples/projects/sram-256x32)
@@ -62,6 +89,7 @@ from vectra.api import PackageRecipe
 class Dft(PackageRecipe):
     name = "demo.soc.dft.output"
     version = "1.3"
+    types = ("dft-rtl",)
     outputs = "output.yaml"
 
     def requirements(self):
@@ -126,7 +154,7 @@ nested files and reject symlinks. Keep logs and temporary files elsewhere.
    if the recipe revision changes or a binary for the same package ID changes.
 
 The exported recipe contains `conanfile.py` and `conandata.yml`. The latter
-records direct host dependencies with recipe revisions, relative file names,
+records package types, direct host dependencies with recipe revisions, relative file names,
 artifact roles, external paths and optional `payload` metadata. The `dft_rtl`
 role records only `directory: rtl`. The binary preserves the directory tree
 under `artifacts/rtl/`. For example, `rtl/lib/scan_pkg.sv` becomes
@@ -144,13 +172,12 @@ gets this entry in its own `inputs.yaml` (abbreviated).
 
 ```yaml
 inputs:
-  dft.output:
+  dft-rtl:
     - ref: "demo.soc.dft.output/1.3#abc123"
-      namespace: demo
-      component: soc
+      name: demo.soc.dft.output
+      types: [dft-rtl]
       version: "1.3"
-      team: dft
-      type: output
+      direct: true
       revision: abc123
       scope: build
       artifacts:
@@ -160,10 +187,20 @@ inputs:
 Run the consuming tool with the `dft_rtl` directory as its working directory
 and pass `-f sources.f`. The list works across Conan caches and local workspaces.
 
-**Only direct inputs appear.** The group is the suffix after `namespace.component`,
-or `rtl` for unsuffixed RTL packages and `packages` for other unsuffixed packages.
-Use the parsed fields directly in scripts. Vectra omits absent `team`, `type`
-and `revision` fields. Entries may include `source` and `binary_ref`.
+Each group lists dependencies before consumers, with each package appearing
+once per type. Shared dependencies retain their order even when intermediate
+packages have different types. The root recipe itself is excluded.
+
+Direct inputs include runtime and private build requirements, plus development
+requirements with `--dev`. Below each direct input Vectra follows only runtime
+edges. If CPU uses SRAM privately during its build, a consumer of CPU gets no
+SRAM entry through that edge. If CPU requires SRAM at runtime, the consumer
+gets SRAM in every group declared by SRAM.
+
+Use `direct` to select the project's own inputs. `scope` reflects Conan's
+effective requirement for the current project. Entries may include
+`revision`, `source` and `binary_ref`. The RTL source list follows only RTL
+branches and applies the [selected target](sources-yaml.md#dependency-targets).
 
 Paths are local to the installation. Each successful `vectra install`
 rewrites the manifest, even when the selection is empty (`inputs: {}`).
@@ -171,14 +208,16 @@ rewrites the manifest, even when the selection is empty (`inputs: {}`).
 ## Synthesis inputs
 
 When a DFT or synthesis project uses `PackageRecipe` and directly requires
-the RTL of a `HARD_MACRO`, `vectra install` prepares a local `sources.f`
+the RTL of a `hard-macro`, `vectra install` prepares a local `sources.f`
 for that input. For example, the [DFT recipe](../examples/projects/soc/dft/dft-rtl/conanfile.py)
 gets this entry in `inputs.yaml` (abbreviated).
 
 ```yaml
 inputs:
   rtl:
-    - component: soc
+    - name: demo.soc
+      types: [rtl, hard-macro]
+      direct: true
       scope: build
       source: /cache/soc/source
       artifacts:

@@ -14,7 +14,6 @@ from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
 from vectra._internal.rtl.inputs import source_list
 from vectra._internal.rtl.inputs import testbench_sources as resolve_benches
-from vectra.api import ComponentKind
 from vectra.api.recipes import PackageRecipe, RtlRecipe
 from vectra.testing import LocalServer
 
@@ -26,9 +25,7 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
     macro = git_repository(
         tmp_path / "macro",
         {
-            "conanfile.py": rtl_recipe(
-                Ref("ip.macro/1.0"), "    component_kind = ComponentKind.HARD_MACRO\n"
-            ),
+            "conanfile.py": rtl_recipe(Ref("ip.macro/1.0"), "    types = ('hard-macro',)\n"),
             "sources.yaml": """\
 filesets: {rtl: {add: [rtl]}, testbench: {add: [tb.sv]}}
 targets:
@@ -55,7 +52,7 @@ targets:
     published = catalog.publish(recipe)
     rtl = catalog.info(published.ref)
     assert rtl.ref == published.ref and rtl.source is None
-    assert rtl.component_kind is ComponentKind.HARD_MACRO
+    assert rtl.types == ("rtl", "hard-macro")
     assert source_list(catalog, rtl.ref, target="synth").files[0].name == "macro_impl.sv"
     assert source_list(catalog, rtl.ref, "other", target="synth").tops == ("other",)
     assert catalog.get_with_sources(published.ref).source is not None
@@ -99,7 +96,7 @@ def test_macro_model_and_parameterized_soft_ip_under_consumer_mode_flags(
         {
             "conanfile.py": rtl_recipe(
                 Ref("ip.cpu/1.0"),
-                "    component_kind = ComponentKind.HARD_MACRO\n",
+                "    types = ('hard-macro',)\n",
             ),
             "model.sv": "module cpu(output wire ready); assign ready = 1'b1; endmodule\n",
             "test_model.sv": "module cpu(output wire ready); assign ready = 1'b0; endmodule\n",
@@ -197,7 +194,7 @@ targets:
             "private.sv": "module private; endmodule\n",
         },
     )
-    macro.component_kind = ComponentKind.HARD_MACRO
+    macro.types = ("rtl", "hard-macro")
     macro.payload = {"rtl": {"top": "macro"}}
     release = env.publish(macro, dependencies=(shared.ref,))
     consumer = tmp_path / "soc"

@@ -25,11 +25,11 @@ With `--input` it skips target and top suggestions to avoid fetching dependencie
 The [VS Code extension](../editors/vscode/README.md) uses `vectra tree --json`
 from the selected recipe directory. The result contains `recipe` (`rtl` or
 `package`), `output_manifest` (a declared filename or null) and a `root` node.
-Nodes expose `ref`, `kind`, `options`, `scope`, `editable`, `repeated`, `artifacts` and
+Nodes expose `ref`, `types`, `options`, `scope`, `editable`, `repeated`, `artifacts` and
 `children`. Shared subtrees appear once. Add `--dev` to include test inputs.
 
 `vectra requirements REF --json` returns the resolved recipe `ref`, its
-published `requires` list and `artifacts`. Pass a reference with a revision to follow a
+published `types`, `requires` and `artifacts`. Pass a reference with a revision to follow a
 specific dependency. The command reads Vectra metadata without running
 the recipe or installing binaries. An empty list means no recorded direct
 dependencies. A missing recipe or missing metadata produces an error.

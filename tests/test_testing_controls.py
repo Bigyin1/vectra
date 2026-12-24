@@ -98,7 +98,9 @@ def test_context_reaps_restarted_server_after_caller_failure(tmp_path: Path) -> 
 def test_public_test_environment_supports_two_independent_clients(tmp_path: Path) -> None:
     with environment(tmp_path) as env:
         writer = env.catalog
-        release = publish(writer, FIXTURE_RECIPE, PackageInput(Ref("demo.test/1.0")))
+        release = publish(
+            writer, FIXTURE_RECIPE, PackageInput(Ref("demo.test/1.0"), types=("fixture",))
+        )
         reader = env.new_catalog()
         assert reader._client.home != writer._client.home
         assert reader.info(release.ref) == release

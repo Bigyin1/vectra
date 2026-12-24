@@ -3,6 +3,7 @@ from vectra.api import RtlRecipe
 
 class Recipe(RtlRecipe):
     # A Git-backed soft IP. Keep the same name when publishing new versions.
+    types = ("soft-ip",)
     name = "$name"
     version = "$version"
 

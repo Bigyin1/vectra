@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -54,7 +55,7 @@ class Dependency:
 
 
 class Graph:
-    """Index the Vectra metadata needed for RTL traversal in Conan host order."""
+    """Index installed inputs and RTL metadata in Conan host order."""
 
     def __init__(
         self,
@@ -68,12 +69,14 @@ class Graph:
             validate_graph(native)
         self._dependencies: dict[str, Dependency] = {}
         self._local = local
-        for _, node in host_nodes(native):
+        self._scopes: dict[Ref, str] = {}
+        for scope, node in host_nodes(native):
             dep = Dependency.load(catalog, node, installed=installed)
             key = dep.record.ref._logical
             if key in self._dependencies:
                 raise InvalidPackage(f"Conan selected multiple revisions for {key}")
             self._dependencies[key] = dep
+            self._scopes[dep.record.ref] = scope
 
         if local is None:
             (direct,) = native.root.conanfile.dependencies.direct_host.values()
@@ -135,6 +138,18 @@ class Graph:
                 key=lambda record: record.ref,
             )
         )
+
+    def installation_inputs(self) -> Iterator[tuple[Dependency, str, bool]]:
+        """Keep all direct inputs, following only public runtime edges below them."""
+        direct = {record.ref for record in self.dependencies()}
+        reachable = direct.copy()
+        for ref in self.consumers_first:
+            if ref in reachable:
+                reachable.update(record.ref for record in self.dependencies(ref))
+        for dep in self._dependencies.values():
+            ref = dep.record.ref
+            if ref in reachable:
+                yield dep, self._scopes[ref], ref in direct
 
     @property
     def consumers_first(self) -> tuple[Ref, ...]:

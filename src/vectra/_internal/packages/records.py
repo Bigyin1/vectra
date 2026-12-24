@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping
 from copy import copy
-from enum import Enum
 from pathlib import Path
 from typing import TypeAlias
 
@@ -29,18 +28,19 @@ class DirectoryRole(TypedDict):
 ArtifactRoles: TypeAlias = dict[str, list[str] | DirectoryRole]
 
 
-class ComponentKind(str, Enum):
-    """Kinds of RTL inputs."""
-
-    SOFT_IP = "soft-ip"
-    HARD_MACRO = "hard-macro"
-    TECHLIB = "techlib"
-    COMPILED_MEMORY = "compiled-memory"
-
-    @property
-    def is_macro(self) -> bool:
-        """Whether the component supplies a fixed physical implementation."""
-        return self in (ComponentKind.HARD_MACRO, ComponentKind.COMPILED_MEMORY)
+def package_types(value: object, *, rtl: bool = False) -> tuple[str, ...]:
+    """Normalize recipe declarations and published type lists in declaration order."""
+    if not isinstance(value, (list, tuple)):
+        raise InvalidPackage("Expected types to be a list or tuple of strings")
+    if any(not isinstance(item, str) or not item or item != item.strip() for item in value):
+        raise InvalidPackage("Package types must be nonempty strings without surrounding spaces")
+    if len(value) != len(set(value)):
+        raise InvalidPackage("Duplicate package types")
+    if rtl and "rtl" not in value:
+        return ("rtl", *value)
+    if not value:
+        raise InvalidPackage("Declare at least one package type in types")
+    return tuple(value)
 
 
 def _validate_packaged_name(name: str) -> None:
@@ -70,13 +70,11 @@ class Record:
         *,
         file_names: tuple[str, ...] = (),
         has_source: bool = False,
-        component_kind: ComponentKind | None = None,
+        types: tuple[str, ...],
         _external_files: Mapping[str, Path] | None = None,
         _is_editable: bool = False,
     ) -> None:
-        if component_kind is not None and not isinstance(component_kind, ComponentKind):
-            raise InvalidPackage("Expected a ComponentKind")
-        self._component_kind = component_kind
+        self._types = types
         self._ref = ref
         self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
         self._packaged_names = tuple(sorted(file_names))
@@ -98,16 +96,14 @@ class Record:
         return self._payload
 
     @property
-    def component_kind(self) -> ComponentKind | None:
-        """Kind of the component that owns this package, when declared."""
-        return self._component_kind
+    def types(self) -> tuple[str, ...]:
+        """Groups this package contributes to in inputs.yaml."""
+        return self._types
 
     @property
-    def _is_rtl(self) -> bool:
-        return self.component_kind in (
-            ComponentKind.SOFT_IP,
-            ComponentKind.HARD_MACRO,
-        )
+    def _allows_recipe_revisions(self) -> bool:
+        """Only RTL design releases allow multiple recipe revisions per version."""
+        return "rtl" in self.types and not {"compiled-memory", "techlib"}.intersection(self.types)
 
     @property
     def file_names(self) -> tuple[str, ...]:
@@ -122,14 +118,14 @@ class Record:
 
     def _identity(
         self,
-    ) -> tuple[Ref, JSON, tuple[str, ...], bool, Mapping[str, Path], ComponentKind | None]:
+    ) -> tuple[Ref, JSON, tuple[str, ...], bool, Mapping[str, Path], tuple[str, ...]]:
         return (
             self.ref,
             self.payload,
             self.file_names,
             self.has_source,
             self._external_files,
-            self.component_kind,
+            self.types,
         )
 
     def __eq__(self, other: object) -> bool:
@@ -184,11 +180,10 @@ class Record:
         result: dict[str, JSON] = {
             "ref": self.ref.to_dict(),
             "payload": self.payload,
+            "types": self.types,
             "file_names": self.file_names,
             "has_source": self.has_source,
         }
-        if self.component_kind is not None:
-            result["component_kind"] = self.component_kind.value
         if self._files is not None:
             result["files"] = {name: str(path) for name, path in self._files.items()}
             result["is_editable"] = self.is_editable
@@ -201,7 +196,6 @@ class Record:
 
 __all__ = [
     "JSON",
-    "ComponentKind",
     "Record",
     "Ref",
 ]

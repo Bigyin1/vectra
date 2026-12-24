@@ -1,12 +1,11 @@
 """Install one working recipe's dependencies for local tools."""
 
+from copy import deepcopy
 from pathlib import Path
 
 import yaml  # type: ignore[import-untyped]
 
-from ...api import ComponentKind, PackageRecipe, RtlRecipe
-from ..conan.graph import host_nodes
-from ..conan.types import NativeNode
+from ...api import PackageRecipe, RtlRecipe
 from ..errors import InvalidPackage
 from ..rtl.formats import file_list
 from ..rtl.metadata import has_rtl_inputs
@@ -14,7 +13,6 @@ from ..rtl.model import RtlTarget
 from .catalog import Catalog
 from .graph import Dependency, Graph
 from .records import Record
-from .references import from_conan_reference
 
 
 def _artifact(record: Record, role: str, name: str) -> Path:
@@ -39,11 +37,6 @@ def _artifacts(dep: Dependency) -> dict[str, list[str]]:
     return artifacts
 
 
-def _is_macro(node: NativeNode) -> bool:
-    recipe = node.conanfile
-    return isinstance(recipe, RtlRecipe) and recipe.component_kind is ComponentKind.HARD_MACRO
-
-
 def _synth_list(graph: Graph, record: Record) -> str:
     from ..rtl.resolution.component import declared_sources
     from ..rtl.resolution.resolver import collect_sources
@@ -52,12 +45,9 @@ def _synth_list(graph: Graph, record: Record) -> str:
     return file_list(collect_sources(graph, record.ref, root))
 
 
-def _group(record: Record) -> str:
-    suffix = ".".join(record.ref.package_name.split(".")[2:])
-    return suffix or ("rtl" if has_rtl_inputs(record) else "packages")
-
-
-def _entry(dep: Dependency, scope: str, synth_dir: Path | None) -> dict[str, object]:
+def _entry(
+    dep: Dependency, scope: str, synth_dir: Path | None, *, direct: bool
+) -> dict[str, object]:
     record = dep.record
     artifacts = _artifacts(dep)
     if synth_dir is not None:
@@ -67,7 +57,9 @@ def _entry(dep: Dependency, scope: str, synth_dir: Path | None) -> dict[str, obj
     item: dict[str, object] = {
         "ref": str(record.ref),
         **record.ref.to_dict(),
+        "types": list(record.types),
         "scope": scope,
+        "direct": direct,
         "artifacts": artifacts,
     }
     if record.source is not None:
@@ -80,30 +72,27 @@ def _entry(dep: Dependency, scope: str, synth_dir: Path | None) -> dict[str, obj
 def install(
     catalog: Catalog, project: PackageRecipe, *, output_dir: Path | None = None, dev: bool = False
 ) -> Path:
-    """Install dependencies and list direct inputs for the project's tools."""
+    """List the project's inputs in Conan dependency order, grouped by declared type."""
     native = catalog.resolve(project, install=True, dev=dev)
     directory = output_dir or Path(project.recipe_folder) / ".vectra"
-    direct = [
-        (from_conan_reference(node.conanfile.ref.repr_notime()), scope, node)
-        for scope, node in host_nodes(native, direct=True)
-    ]
-    graph = None
-    if not isinstance(project, RtlRecipe) and any(_is_macro(node) for _, _, node in direct):
-        graph = Graph(catalog, native, local=project._package_ref)
-
+    graph = Graph(catalog, native, local=project._package_ref)
     groups: dict[str, list[dict[str, object]]] = {}
     lists: dict[Path, str] = {}
-    for ref, scope, node in sorted(direct, key=lambda item: item[0]):
-        dep = (
-            graph.dependency(ref)
-            if graph is not None
-            else Dependency.load(catalog, node, installed=True)
-        )
+    for dep, scope, direct in graph.installation_inputs():
+        record = dep.record
         synth_dir = None
-        if graph is not None and _is_macro(node):
-            synth_dir = directory.absolute() / "rtl" / ref.package_name
-            lists[synth_dir] = _synth_list(graph, dep.record)
-        groups.setdefault(_group(dep.record), []).append(_entry(dep, scope, synth_dir))
+        if (
+            direct
+            and not isinstance(project, RtlRecipe)
+            and has_rtl_inputs(record)
+            and "hard-macro" in record.types
+        ):
+            synth_dir = directory.absolute() / "rtl" / record.ref.package_name
+            lists[synth_dir] = _synth_list(graph, record)
+        entry = _entry(dep, scope, synth_dir, direct=direct)
+        for group in record.types:
+            # Keep each group self-contained without YAML aliases.
+            groups.setdefault(group, []).append(deepcopy(entry))
 
     for folder, text in lists.items():
         folder.mkdir(parents=True, exist_ok=True)

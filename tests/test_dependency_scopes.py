@@ -55,6 +55,7 @@ def _stage(env: Sandbox, name: str, declarations: str) -> Path:
     path = folder / "conanfile.py"
     path.write_text(
         "from vectra.api import PackageRecipe\nclass Stage(PackageRecipe):\n"
+        "    types = ('dft-rtl',)\n"
         f"    name = 'demo.{name}'\n    version = '1.0'\n"
         "    outputs = {'result': 'result.txt'}\n" + declarations
     )
@@ -97,6 +98,7 @@ def test_browse_published_requirements_without_installing(
         )
         assert json.loads(leaf.stdout) == {
             "ref": core,
+            "types": ["rtl"],
             "requires": [],
             "artifacts": {"result": ["result"]},
         }
@@ -118,6 +120,7 @@ def test_tree_and_package_search_share_published_artifacts(
     producer = tmp_path / "conanfile.py"
     producer.write_text(
         "from vectra.api import PackageRecipe\nclass Bundle(PackageRecipe):\n"
+        "    types = ('fixture',)\n"
         "    name = 'lab.bundle'\n    version = '1.0'\n"
         f"    outputs = {outputs!r}\n"
     )
@@ -195,8 +198,8 @@ def test_private_rtl_is_available_to_dft_but_skipped_for_its_consumer(
     with trace_operations() as downstream:
         path = _command(env.new_catalog(), synthesis, "install", "--dev")
     groups = yaml.safe_load(Path(path).read_text())["inputs"]
-    assert list(groups) == ["dft.output"]
-    assert groups["dft.output"][0]["scope"] == "runtime"
+    assert list(groups) == ["dft-rtl"]
+    assert groups["dft-rtl"][0]["scope"] == "runtime"
     assert downstream.recipe_downloads == 3
     assert downstream.package_downloads == 1 and downstream.source_clones == 0
 
@@ -216,10 +219,15 @@ def _check_dev_inputs(reader: Catalog, dft: Path) -> None:
     )
     path = Path(_command(reader, dft, "install", "--dev"))
     rtl = yaml.safe_load(path.read_text())["inputs"]["rtl"]
-    assert [item["scope"] for item in rtl] == ["build", "dev"]
+    assert {item["name"]: item["scope"] for item in rtl if item["direct"]} == {
+        "demo.core": "build",
+        "demo.vip": "dev",
+    }
     _command(reader, dft, "install")
-    assert [item["scope"] for item in yaml.safe_load(path.read_text())["inputs"]["rtl"]] == [
-        "build"
+    rtl = yaml.safe_load(path.read_text())["inputs"]["rtl"]
+    assert [(item["name"], item["direct"]) for item in rtl] == [
+        ("demo.base", False),
+        ("demo.core", True),
     ]
 
 
@@ -249,6 +257,16 @@ def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
     files = [Path(f).name for f in dev.splitlines()]
     assert sorted(files) == ["helper.sv", "shared.sv", "top.sv", "vip.sv"]
     assert files.index("helper.sv") < files.index("vip.sv") < files.index("top.sv")
+    manifest = Path(_command(reader, top, "install", "--dev"))
+    entries = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
+    assert [item["name"] for item in entries] == [
+        f"demo.{Path(f).stem}" for f in dev.splitlines()[:-1]
+    ]
+    assert {item["name"]: item["scope"] for item in entries} == {
+        "demo.shared": "runtime",
+        "demo.helper": "dev",
+        "demo.vip": "dev",
+    }
     assert "passed" in _command(reader, top, "slang", "--dev")
     args = ("xcelium", "sim", "--generate-only")
     folder = Path(_command(reader, top, *args))
@@ -285,6 +303,9 @@ def test_private_edges_of_editable_dependency_stay_private(
     assert sorted(Path(f).name for f in files.splitlines()) == ["block.sv", "shared.sv", "top.sv"]
     tree = _command(env.catalog, top, "tree", "--dev")
     assert "demo.hidden" not in tree and tree.count("demo.shared") == 1
+    manifest = Path(_command(env.catalog, top, "install", "--dev"))
+    rtl = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
+    assert {item["name"] for item in rtl} == {"demo.shared", "demo.block"}
 
 
 def test_native_tool_is_not_an_artifact_input(conan_server: LocalServer, tmp_path: Path) -> None:

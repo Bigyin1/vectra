@@ -7,6 +7,8 @@ from vectra.api.recipes import PackageRecipe
 
 
 class FixtureRecipe(PackageRecipe):
+    types = ("fixture",)
+
     def init(self) -> None:
         reference = (self.conan_data or {}).get("ref")
         if isinstance(reference, str):

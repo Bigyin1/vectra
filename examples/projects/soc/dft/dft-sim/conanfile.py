@@ -3,6 +3,7 @@ from vectra.api import PackageRecipe
 
 class Recipe(PackageRecipe):
     name = "demo.soc.dft.vectors"
+    types = ("vectors",)
     version = "1.0"
     outputs = "output.yaml"
 

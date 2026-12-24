@@ -22,9 +22,7 @@ def test_publish_snapshots_before_conan_commands(
     artifact.write_text("report")
     payload: dict[str, JSON] = {"original": True}
     local = PackageInput(
-        Ref.from_fields("soc", "top", "be", None, "1.0"),
-        payload,
-        files={"report": artifact},
+        Ref("soc.top.be/1.0"), payload, files={"report": artifact}, types=("fixture",)
     )
     export = catalog._client.export_package
 
@@ -49,7 +47,9 @@ def test_changed_artifact_prevents_publication(
 ) -> None:
     artifact = tmp_path / "report.txt"
     artifact.write_text("before")
-    local = PackageInput(Ref("soc.top.be.report/1.0"), files={"report": artifact})
+    local = PackageInput(
+        Ref("soc.top.be.report/1.0"), files={"report": artifact}, types=("fixture",)
+    )
     export = catalog._client.export_package
 
     def change_file(

@@ -5,7 +5,7 @@ export type Artifacts = Record<string, string[] | { directory: string }>;
 
 export interface Dependency {
     ref: string;
-    kind: string | null;
+    types: string[];
     scope: 'runtime' | 'build' | 'dev' | 'tool' | null;
     options: Record<string, string>;
     editable: boolean;
@@ -42,6 +42,7 @@ export function packagePattern(text: string): string {
 export interface PublishedRequirements {
     ref: string;
     requires: string[];
+    types: string[];
     artifacts: Artifacts;
 }
 
@@ -76,7 +77,7 @@ export function groupVersions(data: Record<string, Record<string, unknown>>) {
 
 export function packageDetails(node: Dependency) {
     const options = Object.entries(node.options).map(([key, value]) => key + '=' + value);
-    return [node.scope, node.kind, node.editable && 'editable', node.repeated && 'shared', ...options]
+    return [node.scope, node.types.join(', '), node.editable && 'editable', node.repeated && 'shared', ...options]
         .filter(Boolean).join(' · ');
 }
 
@@ -85,7 +86,7 @@ export type CommandEntry = { label: string; icon: string } & (
 );
 
 export function rtlInputs(tree: RecipeTree) {
-    return tree.root.children.filter(n => n.kind && n.scope !== 'tool').map(n => n.ref.split('/')[0]);
+    return tree.root.children.filter(n => n.types.includes('rtl') && n.scope !== 'tool').map(n => n.ref.split('/')[0]);
 }
 
 export function recipeActions(tree?: RecipeTree): CommandEntry[] {

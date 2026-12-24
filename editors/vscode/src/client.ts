@@ -42,7 +42,7 @@ export class Client {
         const args = [...this.globalArgs, 'tree', '--json'];
         if (dev) { args.push('--dev'); }
         const data = await this.read<RecipeTree>(this.programs.vectra, args, signal);
-        if (!data.root?.ref || !Array.isArray(data.root.children)) {
+        if (!data.root?.ref || !Array.isArray(data.root.types) || !Array.isArray(data.root.children)) {
             throw new Error('Expected a Vectra recipe tree. Check vectra tree --json.');
         }
         return data;
@@ -64,7 +64,7 @@ export class Client {
         const source = remote ? ['--remote', remote] : ['--no-remote'];
         const result = await this.read<PublishedRequirements>(
             this.programs.vectra, [...source, 'requirements', ref, '--json'], signal);
-        if (!result.ref || !Array.isArray(result.requires)) {
+        if (!result.ref || !Array.isArray(result.types) || !Array.isArray(result.requires)) {
             throw new Error('Expected published requirements for ' + ref);
         }
         return result;

@@ -1609,7 +1609,7 @@ def test_conan_options_select_model_binaries_and_sources(  # noqa: PLR0914 - Two
             "conanfile.py": rtl_recipe(
                 ref,
                 """\
-    component_kind = ComponentKind.TECHLIB
+    types = ('techlib',)
     options = {"tracks": ["7", "9"]}
     default_options = {"tracks": "7"}
 """,

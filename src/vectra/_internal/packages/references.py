@@ -7,28 +7,17 @@ from dataclasses import dataclass
 
 from ..errors import InvalidPackage
 
-NAME_PART = re.compile(r"[a-z0-9_-]+")
-VERSION = re.compile(r"[a-z0-9_][a-z0-9_+.-]{1,100}")
+NAME_OR_VERSION = re.compile(r"[a-z0-9_][a-z0-9_+.-]{1,100}")
 REVISION = re.compile(r"[a-z0-9]+")
-_MAX_NAME_LENGTH = 101
 _MAX_REFERENCE_LENGTH = 200
-
-
-def _validate_package_name(name: str) -> None:
-    fields = name.split(".")
-    if len(fields) not in (2, 3, 4):
-        raise InvalidPackage("Expected two to four package name fields")
-    if name.startswith("-") or not all(NAME_PART.fullmatch(part) for part in fields):
-        raise InvalidPackage("Package name requires lowercase tokens separated by dots")
-    if len(name) > _MAX_NAME_LENGTH:
-        raise InvalidPackage("Reference exceeds Conan name constraints")
 
 
 def validate_reference(reference: str) -> None:
     logical, separator, revision = reference.partition("#")
     name, version = logical.split("/")
-    _validate_package_name(name)
-    if len(logical) > _MAX_REFERENCE_LENGTH or not VERSION.fullmatch(version):
+    if len(logical) > _MAX_REFERENCE_LENGTH or not (
+        NAME_OR_VERSION.fullmatch(name) and NAME_OR_VERSION.fullmatch(version)
+    ):
         raise InvalidPackage("Reference exceeds Conan name/version constraints")
     if separator and (not REVISION.fullmatch(revision) or revision == "latest"):
         raise InvalidPackage(f"Invalid concrete recipe revision: {revision!r}")
@@ -36,7 +25,7 @@ def validate_reference(reference: str) -> None:
 
 @dataclass(frozen=True)
 class Ref:
-    """An exact Conan recipe reference with Vectra component and stage coordinates."""
+    """An exact Conan reference. The package name is opaque."""
 
     reference: str
 
@@ -45,8 +34,7 @@ class Ref:
             validate_reference(self.reference)
         except (ValueError, InvalidPackage) as error:
             raise InvalidPackage(
-                f"Expected namespace.component[.team[.type]]/version[#revision], "
-                f"got {self.reference!r}"
+                f"Expected name/version[#revision], got {self.reference!r}"
             ) from error
 
     @property
@@ -59,24 +47,6 @@ class Ref:
         return self.reference.partition("/")[0]
 
     @property
-    def namespace(self) -> str:
-        return self.package_name.split(".", 1)[0]
-
-    @property
-    def component(self) -> str:
-        return self.package_name.split(".", 2)[1]
-
-    @property
-    def team(self) -> str | None:
-        stage = self.package_name.split(".")[2:]
-        return stage[0] if stage else None
-
-    @property
-    def type(self) -> str | None:
-        stage = self.package_name.split(".")[2:]
-        return stage[1] if len(stage) > 1 else None
-
-    @property
     def version(self) -> str:
         return self._logical.partition("/")[2]
 
@@ -85,39 +55,11 @@ class Ref:
         return self.reference.partition("#")[2] or None
 
     @classmethod
-    def from_fields(  # noqa: PLR0913, PLR0917 - One argument per coordinate.
-        cls,
-        namespace: str,
-        component: str,
-        team: str | None = None,
-        type: str | None = None,
-        version: str | None = None,
-        *,
-        revision: str | None = None,
-    ) -> Ref:
-        """Construct from separate coordinates using the same canonical text parser."""
-
-        if version is None:
-            raise InvalidPackage("A reference requires a version")
-        name = ".".join(part for part in (namespace, component, team, type) if part is not None)
-        reference = f"{name}/{version}"
-        if revision is not None:
-            reference = f"{reference}#{revision}"
-        ref = cls(reference)
-        if ref._identity != (namespace, component, team, type, version, revision):
-            raise InvalidPackage("Reference separators must not occur within coordinate fields")
+    def from_fields(cls, name: str, version: str, *, revision: str | None = None) -> Ref:
+        ref = cls(f"{name}/{version}" + (f"#{revision}" if revision is not None else ""))
+        if (ref.package_name, ref.version, ref.revision) != (name, version, revision):
+            raise InvalidPackage("Reference separators must not occur within fields")
         return ref
-
-    @property
-    def _identity(self) -> tuple[str, str, str | None, str | None, str, str | None]:
-        return (
-            self.namespace,
-            self.component,
-            self.team,
-            self.type,
-            self.version,
-            self.revision,
-        )
 
     def __repr__(self) -> str:
         return f"Ref({str(self)!r})"
@@ -126,7 +68,7 @@ class Ref:
         return self.reference
 
     def _sort_key(self) -> tuple[str, ...]:
-        return tuple(part or "" for part in self._identity)
+        return self.package_name, self.version, self.revision or ""
 
     def __lt__(self, other: Ref) -> bool:
         if not isinstance(other, Ref):
@@ -135,15 +77,7 @@ class Ref:
 
     def to_dict(self) -> dict[str, str]:
         """Serialize package coordinates."""
-        coordinates = {
-            "namespace": self.namespace,
-            "component": self.component,
-            "version": self.version,
-        }
-        if self.team is not None:
-            coordinates["team"] = self.team
-        if self.type is not None:
-            coordinates["type"] = self.type
+        coordinates = {"name": self.package_name, "version": self.version}
         if self.revision is not None:
             coordinates["revision"] = self.revision
         return coordinates

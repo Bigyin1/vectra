@@ -3,7 +3,8 @@
 Vectra uses Conan to prepare hardware projects for EDA tools. Each project
 declares its dependencies in `conanfile.py` and pins revisions in `conan.lock`.
 
-`vectra install` writes paths to all direct inputs in
+`vectra install` groups direct inputs and their runtime dependencies by
+[recipe type](docs/recipes.md#package-types) in
 [`.vectra/inputs.yaml`](docs/recipes.md#dependency-installation) for both
 [RtlRecipe](examples/projects/soc/rtl/conanfile.py) and
 [PackageRecipe](examples/projects/soc/backend/synth/conanfile.py).
@@ -23,7 +24,7 @@ Skip `conan profile detect` if you already have a default profile.
 python -m pip install .
 conan profile detect
 mkdir example && cd example
-vectra rtl init demo.counter.rtl
+vectra rtl init counter
 echo 'module counter; endmodule' > counter.sv
 vectra lock
 vectra rtl sources

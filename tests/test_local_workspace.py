@@ -100,6 +100,7 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
     path = workspace.path.parent / "conanfile.py"
     path.write_text(
         f"from vectra.api import {base}\nclass Consumer({base}):\n"
+        "    types = ('consumer',)\n"
         "    name = 'soc.cpu.be'\n    version = '1.0'\n"
         f"    requires = '{ref}'\n"
     )
@@ -113,7 +114,12 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
     assert graph.records[0].files["cpu.lib"].read_text() == "library"
     manifest = install(catalog, project)
     (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
-    assert entry["team"] == "rtl" and "type" not in entry and "revision" not in entry
+    assert (
+        entry["name"] == ref.package_name
+        and entry["types"] == ["rtl"]
+        and "type" not in entry
+        and "revision" not in entry
+    )
     assert entry["artifacts"]["timing"] == [str(artifact)]
 
 
@@ -181,7 +187,7 @@ def test_local_consumer_gets_editable_dependencies_automatically(
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
-    root = PackageInput(Ref("soc.top.rtl/1.0"))
+    root = PackageInput(Ref("soc.top.rtl/1.0"), types=("fixture",))
     graph = Graph(catalog, root, dependencies=(ref,))
     assert graph.records[0].source == directory
 
@@ -210,7 +216,9 @@ def test_short_name_with_underscore_is_native_editable(
     workspace.add(directory)
     assert workspace.members == {ref: directory}
     monkeypatch.chdir(workspace.path.parent)
-    graph = Graph(catalog, PackageInput(Ref("soc.top.rtl/1.0")), dependencies=(ref,))
+    graph = Graph(
+        catalog, PackageInput(Ref("soc.top.rtl/1.0"), types=("fixture",)), dependencies=(ref,)
+    )
     installed = graph.records[0]
     assert installed.ref == ref and installed.source == directory
     assert installed.is_editable
@@ -223,6 +231,7 @@ def test_installed_directory_tracks_local_dft_output(
     directory.mkdir()
     (directory / "conanfile.py").write_text(
         "from vectra.api import PackageRecipe\nclass Dft(PackageRecipe):\n"
+        "    types = ('dft-rtl',)\n"
         "    name = 'soc.cpu.dft.output'\n    version = '1.0'\n"
         "    outputs = {'dft_rtl': {'directory': 'build/rtl'}}\n"
     )
@@ -232,6 +241,7 @@ def test_installed_directory_tracks_local_dft_output(
     path = workspace.path.parent / "conanfile.py"
     path.write_text(
         "from vectra.api import PackageRecipe\nclass Synth(PackageRecipe):\n"
+        "    types = ('synth',)\n"
         "    name = 'soc.cpu.be'\n    version = '1.0'\n"
         "    requires = 'soc.cpu.dft.output/1.0'\n"
     )
@@ -242,7 +252,7 @@ def test_installed_directory_tracks_local_dft_output(
     rtl.mkdir(parents=True)
     (rtl / "cpu.sv").touch()
     manifest = install(catalog, project)
-    (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["dft.output"]
+    (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["dft-rtl"]
     assert entry["artifacts"] == {"dft_rtl": [str(rtl)]}
 
 
@@ -256,7 +266,7 @@ def test_synthesis_inputs_follow_workspace_edits(
         write_rtl_recipe(
             directory,
             Ref(f"soc.{name}.rtl/1.0"),
-            "    component_kind = ComponentKind.HARD_MACRO\n",
+            "    types = ('hard-macro',)\n",
         )
         (directory / f"{name}.sv").write_text(f"module {name}; endmodule\n")
         (directory / "sources.yaml").write_text(
@@ -267,6 +277,7 @@ def test_synthesis_inputs_follow_workspace_edits(
     recipe = project / "conanfile.py"
     recipe.write_text(
         "from vectra.api import PackageRecipe\nclass Synth(PackageRecipe):\n"
+        "    types = ('synth',)\n"
         "    name = 'soc.top.be.netlist'\n    version = '1.0'\n"
         "    def requirements(self):\n"
         "        self.build_input('soc.cpu.rtl/1.0')\n"
@@ -280,7 +291,7 @@ def test_synthesis_inputs_follow_workspace_edits(
     entries = yaml.safe_load((output / "inputs.yaml").read_text())["inputs"]["rtl"]
     assert len(entries) == trace.recipe_reads == 2
     for entry in entries:
-        name = entry["component"]
+        name = Path(entry["source"]).name
         (folder,) = entry["artifacts"]["synth_rtl"]
         assert Path(folder) == project / output / "rtl" / f"soc.{name}.rtl"
         assert (Path(folder) / "sources.f").read_text() == f"{tmp_path}/{name}/{name}.sv\n"

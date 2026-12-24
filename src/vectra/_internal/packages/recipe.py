@@ -11,7 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from ..conan.types import NativeNode, NativePackage
 from ..errors import CatalogError, InvalidPackage
-from .records import ArtifactRoles, ComponentKind, Record, Ref, _validate_packaged_name
+from .records import ArtifactRoles, Record, Ref, _validate_packaged_name, package_types
 from .references import from_conan_reference
 from .repository import Repository
 
@@ -134,11 +134,14 @@ class StoredRecipe:
         value = self._metadata
         if any(name in value for name in ("source", "source_path", "scm")):
             raise ValueError("Git source must be stored in Conan SCM metadata")
-        kind = value.get("component_kind")
+        if "types" not in value:
+            raise InvalidPackage(
+                "Missing package types. Republish the package with explicit types."
+            )
         return Record(
             expected,
             value["payload"],
-            component_kind=ComponentKind(kind) if kind is not None else None,
+            types=package_types(value["types"]),
             file_names=self._read_file_names(value.get("files", [])),
             has_source=has_source,
             _external_files=self._read_external_files(value.get("external_files", {})),

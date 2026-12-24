@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from ..errors import Conflict, InvalidPackage
 from ..packages.records import (
@@ -18,10 +18,8 @@ from ..packages.records import (
     Ref,
     _validate_external_files,
     _validate_packaged_name,
+    package_types,
 )
-
-if TYPE_CHECKING:
-    from ..packages.records import ComponentKind
 
 
 @dataclass
@@ -33,7 +31,7 @@ class PackageInput:
     source: Path | None = None
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
-    component_kind: ComponentKind | None = None
+    types: tuple[str, ...] = field(kw_only=True)
     roles: ArtifactRoles = field(default_factory=dict)
 
     @property
@@ -47,8 +45,7 @@ class PackageInput:
         external = {name: self.files[name] for name in self.external_names}
         _validate_external_files(external, packaged)
         value: dict[str, JSON] = {"payload": self.payload}
-        if self.component_kind is not None:
-            value["component_kind"] = self.component_kind.value
+        value["types"] = package_types(self.types)
         if self.roles:
             value["roles"] = cast(JSON, self.roles)
         if packaged:

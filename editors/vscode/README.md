@@ -18,7 +18,7 @@ checkout as the extension.
 
 ## Views
 
-- **Recipe** shows the reference, options, recipe path and available files.
+- **Recipe** shows the reference, package types, options, recipe path and available files.
   Open the recipe, lockfile, source manifest, declared output manifest or
   generated inputs. Use **Refresh lockfile** to create a missing lockfile.
   **Install inputs** runs Vectra in a VS Code task. Expand **Commands → RTL**
@@ -45,7 +45,7 @@ checkout as the extension.
 3. Expand a source, package and version. Expand each dependency to follow the
    revisions recorded at publication. Hover to see the full reference or use
    the copy button. Results from different registries stay in separate branches.
-4. Expand **Artifacts** under a published version in **Packages** or a resolved
+4. Hover over an expanded version to see its package types. Expand **Artifacts** under a published version in **Packages** or a resolved
    package in **Dependencies**. Each row shows an output role and its file or
    directory. Expand a multi-file role to see individual paths. Hover for the
    path inside the package. External files show their absolute paths.

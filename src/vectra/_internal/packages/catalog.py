@@ -52,6 +52,10 @@ class Catalog:
         recipe = self._client.inspect_recipe(file)
         if not isinstance(recipe, PackageRecipe):
             raise InvalidPackage(f"{file} must inherit from PackageRecipe")
+        try:
+            _ = recipe._package_types
+        except InvalidPackage as error:
+            raise InvalidPackage(f"{file}: {error}") from error
         return recipe
 
     def resolve(

@@ -1,9 +1,9 @@
-from vectra.api import ComponentKind, RtlRecipe
+from vectra.api import RtlRecipe
 
 
 class Recipe(RtlRecipe):
     name = "demo.sram-256x32.mem.result"
     version = "1.0"
     track_sources = False
-    component_kind = ComponentKind.COMPILED_MEMORY
+    types = ("compiled-memory",)
     outputs = "output.yaml"

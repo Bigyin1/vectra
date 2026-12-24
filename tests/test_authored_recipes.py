@@ -19,20 +19,18 @@ from vectra._internal.packages.records import Ref
 from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
 from vectra._internal.rtl.inputs import source_list
-from vectra.api import ComponentKind
 from vectra.api.recipes import RtlRecipe
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 _RTL = """\
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import ComponentKind
 
 
 class Design(RtlRecipe):
     name = "demo.design"
     version = "1.2"
-    component_kind = ComponentKind.HARD_MACRO
+    types = ('hard-macro',)
 """
 
 
@@ -77,7 +75,7 @@ targets:
         "requires",
         "vectra",
     }
-    assert catalog.info(record.ref).component_kind is ComponentKind.HARD_MACRO
+    assert catalog.info(record.ref).types == ("rtl", "hard-macro")
     assert not (project / "record.json").exists()
     assert not (project / "conandata.yml").exists()
 
@@ -105,6 +103,7 @@ def test_authored_package_can_declare_local_artifacts(catalog: Catalog, tmp_path
     path.write_text(
         "from vectra.api.recipes import PackageRecipe\n"
         "class Netlist(PackageRecipe):\n"
+        "    types = ('netlist',)\n"
         "    name = 'demo.design.be.netlist'\n"
         "    version = '1.2'\n"
         "    outputs = {'netlist': {'path': 'build/netlist.v', "
@@ -146,12 +145,15 @@ def test_authored_recipe_reuses_lockfile_for_direct_inputs_and_publication(
     artifact = tmp_path / "script.tcl"
     artifact.write_text("original")
     first = publish(
-        catalog, FIXTURE_RECIPE, PackageInput(dependency, files={artifact.name: artifact})
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(dependency, files={artifact.name: artifact}, types=("fixture",)),
     )
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra.api.recipes import PackageRecipe
 
 class Design(PackageRecipe):
+    types = ("fixture",)
     name = "demo.design"
     version = "1.2"
     requires = ("demo.support/1.0",)
@@ -162,7 +164,9 @@ class Design(PackageRecipe):
     second = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(dependency, {"generation": 2}, files={artifact.name: artifact}),
+        PackageInput(
+            dependency, {"generation": 2}, files={artifact.name: artifact}, types=("fixture",)
+        ),
         seed=True,
     )
     assert second.ref != first.ref
@@ -172,7 +176,7 @@ class Design(PackageRecipe):
     ) as export:
         installed = install(catalog, recipe)
         assert installed is not None
-        entry = yaml.safe_load(installed.read_text())["inputs"]["packages"][0]
+        entry = yaml.safe_load(installed.read_text())["inputs"]["fixture"][0]
         catalog.publish(recipe)
     assert entry["ref"] == str(first.ref)
     assert Path(entry["artifacts"][artifact.name][0]).read_text() == "original"
@@ -181,54 +185,65 @@ class Design(PackageRecipe):
 
     create_lockfile(catalog, recipe.lockfile.parent)
     install(catalog, recipe)
-    assert yaml.safe_load(installed.read_text())["inputs"]["packages"][0]["ref"] == str(second.ref)
+    assert yaml.safe_load(installed.read_text())["inputs"]["fixture"][0]["ref"] == str(second.ref)
 
 
 @pytest.mark.conan_remote
-def test_one_native_install_exposes_only_direct_inputs(
+def test_install_groups_transitive_inputs_by_type_in_dependency_order(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "stage-inputs")
-    library = env.publish(env.package(Ref("demo.techlib/1.0"), files={"cells.gds": "layout"}))
+    library = env.publish(
+        env.package(Ref("zlib/1.0"), types=("physical", "cells"), files={"cells.gds": "layout"})
+    )
     netlist = env.publish(
-        env.package(Ref("demo.soc.be.netlist/1.0"), files={"soc.v": "netlist"}),
+        env.package(
+            Ref("cpu-netlist/1.0"), types=("physical", "dft.rtl"), files={"soc.v": "netlist"}
+        ),
         dependencies=(library.ref,),
     )
-    scripts = env.publish(env.package(Ref("demo.scripts/1.0"), files={"scan.tcl": "script"}))
+    scripts = env.publish(
+        env.package(Ref("demo.scripts/1.0"), types=("scripts",), files={"scan.tcl": "script"}),
+        dependencies=(library.ref,),
+    )
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra.api.recipes import PackageRecipe
 
 class Scan(PackageRecipe):
+    types = ("scan",)
     name = "demo.soc.dft.scan"
     version = "2.0"
-    requires = ("demo.soc.be.netlist/1.0", "demo.scripts/1.0")
+    requires = ("cpu-netlist/1.0", "demo.scripts/1.0")
 """)
     create_lockfile(env.catalog, path.parent)
     reader = env.new_catalog()
-    recipe = reader.read_recipe(path)
     with trace_operations() as trace:
-        manifest = install(reader, recipe)
+        manifest = install(reader, reader.read_recipe(path))
     assert manifest is not None
     groups = yaml.safe_load(manifest.read_text())["inputs"]
-    assert set(groups) == {"be.netlist", "packages"}
-    assert groups["be.netlist"][0]["ref"] == str(netlist.ref)
-    assert [item["ref"] for item in groups["packages"]] == [str(scripts.ref)]
+    assert set(groups) == {"physical", "cells", "dft.rtl", "scripts"}
+    first, second = groups["physical"]
+    assert first["ref"] == str(library.ref) and not first["direct"]
+    assert second["ref"] == str(netlist.ref) and second["direct"]
+    assert groups["cells"] == [first]
+    assert groups["dft.rtl"] == [second]
+    assert [item["ref"] for item in groups["scripts"]] == [str(scripts.ref)]
     assert [cmd[0] for cmd in trace.commands] == ["install"]
     assert trace.package_downloads == 3
-    assert trace.recipe_reads == 2
+    assert trace.recipe_reads == 3
 
 
 @pytest.mark.conan_remote
 def test_get_files_uses_only_the_requested_package_metadata(
     catalog: Catalog, tmp_path: Path
 ) -> None:
-    leaf = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("demo.leaf/1.0")))
+    leaf = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("demo.leaf/1.0"), types=("fixture",)))
     output = tmp_path / "report.txt"
     output.write_text("result")
     root = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("demo.root/1.0"), files={output.name: output}),
+        PackageInput(Ref("demo.root/1.0"), files={output.name: output}, types=("fixture",)),
         dependencies=(leaf.ref,),
     )
     leaf_metadata = catalog._client.cache_path(str(leaf.ref)) / "conandata.yml"
@@ -239,3 +254,34 @@ def test_get_files_uses_only_the_requested_package_metadata(
     assert catalog.get(root.ref).files[output.name].read_text() == "result"
     with pytest.raises(InvalidPackage, match="metadata must be a mapping"):
         catalog.info(leaf.ref)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "message"),
+    [
+        ("", "at least one"),
+        ("types = ()", "at least one"),
+        ("types = 'pnr'", "list or tuple"),
+        ("types = ['pnr', ' ']", "nonempty"),
+        ("types = ['pnr', 'pnr']", "Duplicate"),
+        ("types = ['rtl']", "RtlRecipe"),
+    ],
+)
+def test_package_must_declare_types(tmp_path: Path, declaration: str, message: str) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text(
+        "from vectra.api import PackageRecipe\nclass Backend(PackageRecipe):\n"
+        "    name = 'implementation'\n    version = '1.0'\n"
+        f"    {declaration}\n"
+    )
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    with pytest.raises(InvalidPackage, match=message):
+        catalog.read_recipe(path)
+
+
+def test_rtl_types_include_rtl_once(tmp_path: Path) -> None:
+    path = write_rtl_recipe(
+        tmp_path, Ref("cpu/1.0"), "    types = ['rtl', 'hard-macro', 'custom.type']\n"
+    )
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    assert catalog.read_recipe(path)._package_types == ("rtl", "hard-macro", "custom.type")
