@@ -453,3 +453,83 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(reader, path)
     assert source_list(reader, recipe, "top", target="synth").vlibs == sources.vlibs
+
+
+def _publish_generated_rtl(catalog: Catalog, producer: Path) -> None:
+    path = write_rtl_recipe(
+        producer,
+        Ref("demo.controller/1.0"),
+        '    outputs = {"registers": {"directory": "generated"}}\n',
+    )
+    write_files(
+        producer,
+        {
+            ".gitignore": "generated/\n",
+            "core.sv": "module core; registers r(); endmodule\n",
+            "sources.yaml": """filesets:
+  rtl:
+    add: ['${PACKAGE_ROOT}/generated/*.sv', core.sv]
+    incdirs: ['${PACKAGE_ROOT}/generated/include']
+targets: {synth: {filesets: [rtl]}}
+""",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    git_upstream(git_repository(producer), producer.parent / "controller.git")
+    with pytest.raises(InvalidPackage, match="No paths match add glob"):
+        source_list(catalog, recipe)
+    rtl = "module registers; endmodule\n"
+    generated = write_files(
+        producer,
+        {
+            "generated/regs.sv": rtl,
+            "generated/include/defs.svh": "`define WIDTH 8\n",
+        },
+    )["generated/regs.sv"]
+    local = source_list(catalog, recipe)
+    assert local.files == (generated, producer / "core.sv")
+    assert local.incdirs == (producer / "generated/include",)
+    catalog.publish(recipe)
+    generated.write_text("// workspace variant\n")
+
+
+@pytest.mark.conan_remote
+def test_git_rtl_uses_generated_package_outputs(
+    catalog: Catalog, conan_server: LocalServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    producer = tmp_path / "controller"
+    monkeypatch.setenv("PACKAGE_ROOT", str(tmp_path / "wrong"))
+    _publish_generated_rtl(catalog, producer)
+    reader = Catalog(conan_server.configure(tmp_path / "reader"))
+    consumer = tmp_path / "soc"
+    path = write_rtl_recipe(
+        consumer, Ref("demo.soc/1.0"), '    requires = ("demo.controller/1.0",)\n'
+    )
+    write_files(
+        consumer,
+        {
+            "sources.yaml": (
+                "filesets: {rtl: {add: [top.sv]}}\ntargets: {synth: {filesets: [rtl]}}\n"
+            ),
+            "top.sv": "module top; core dut(); endmodule\n",
+        },
+    )
+    project = locked_recipe(reader, path)
+    (entry,) = yaml.safe_load(install(reader, project).read_text())["inputs"]["rtl"]
+    checkout = Path(entry["source"])
+    (folder,) = map(Path, entry["artifacts"]["registers"])
+    assert not (checkout / "generated").exists()
+    assert (folder / "regs.sv").read_text() == "module registers; endmodule\n"
+    selected = source_list(reader, project, input_name="demo.controller")
+    assert selected.files == (folder / "regs.sv", checkout / "core.sv")
+    assert selected.incdirs == (folder / "include",)
+    assert source_list(reader, project).files == (*selected.files, consumer / "top.sv")
+
+    workspace = Workspace(reader, tmp_path / "workspace/conanws.yml")
+    workspace.add(producer)
+    monkeypatch.chdir(workspace.path.parent)
+    project = locked_recipe(reader, path)
+    assert source_list(reader, project, input_name="demo.controller").files == (
+        producer / "generated/regs.sv",
+        producer / "core.sv",
+    )

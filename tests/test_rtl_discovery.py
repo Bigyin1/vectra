@@ -156,3 +156,27 @@ def test_recursive_exclude_matches_library_directory_without_enumerating_cells(
         selected = resolve_fileset(SourcePaths(tmp_path, {}), fileset, ())
     assert selected.vlibs == (tmp_path / "other",)
     assert not selected.excluded_files
+
+
+def test_package_paths_are_scoped_to_the_current_artifacts(tmp_path: Path) -> None:
+    root = tmp_path / "checkout"
+    root.mkdir()
+    outputs = tmp_path / "package[1]"
+    write_files(outputs, {"gen/core.sv": "", "gen/debug.sv": "", "lib/cell.v": ""})
+    paths = SourcePaths(root, {"PACKAGE_ROOT": str(root)}, outputs)
+    sources = resolve_fileset(
+        paths,
+        FileSet(
+            add=["${PACKAGE_ROOT}/gen"],
+            exclude=["${PACKAGE_ROOT}/gen/debug.sv"],
+            vlibs=["${PACKAGE_ROOT}/lib/*.v"],
+        ),
+        (),
+    )
+    assert sources.files == (outputs / "gen/core.sv",)
+    assert sources.vlibs == (outputs / "lib/cell.v",)
+    with pytest.raises(InvalidPackage, match="package-relative"):
+        resolve_fileset(paths, FileSet(add=["${PACKAGE_ROOT}/../checkout"]), ())
+    (outputs / "escape").symlink_to(root, target_is_directory=True)
+    with pytest.raises(InvalidPackage, match="escapes"):
+        resolve_fileset(paths, FileSet(incdirs=["${PACKAGE_ROOT}/escape"]), ())

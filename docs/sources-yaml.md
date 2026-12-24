@@ -126,6 +126,51 @@ Git directory and glob searches respect `.gitignore`. An explicit file path
 can include an ignored file. `rtl/*.sv` matches one level, `rtl/**/*.sv`
 any depth. A glob in `add` must match.
 
+### Generated RTL alongside Git sources
+
+Keep handwritten RTL and `sources.yaml` in Git. For example, run a SystemRDL
+generator into a Git-ignored `generated/` directory before local simulation
+or publication. Declare that directory in `conanfile.py` so `vectra publish`
+includes its contents in the Conan binary.
+
+```python
+from vectra.api import PackageRecipe
+
+
+class Controller(PackageRecipe):
+    name = "demo.controller"
+    version = "1.0"
+    pkg_types = ("rtl",)
+    outputs = {"registers": {"directory": "generated"}}
+```
+
+Select the generated files in the same manifest as the handwritten RTL.
+
+```yaml
+filesets:
+  rtl:
+    add:
+      - "${PACKAGE_ROOT}/generated/*.sv"
+      - rtl/core.sv
+    incdirs: ["${PACKAGE_ROOT}/generated/include"]
+targets:
+  synth: {filesets: [rtl]}
+```
+
+| Path | Local recipe or workspace | Installed dependency |
+| --- | --- | --- |
+| `rtl/core.sv` | Relative to `sources.yaml` | Relative to the checked-out `sources.yaml` |
+| `${PACKAGE_ROOT}/generated/*.sv` | Under the recipe directory | Under that dependency's packaged artifacts |
+
+Vectra reserves `${PACKAGE_ROOT}` as a prefix for `add`, `exclude`, `incdirs`
+and `vlibs`. Neither the environment nor a recipe hook can override it.
+Prefixed directories and globs include Git-ignored files. Keep output paths
+the same locally and in the package so one manifest works in both places.
+List generated include directories explicitly.
+
+The prefix only selects files. [Outputs](recipes.md#outputs) control what
+gets published. Vectra does not run the generator.
+
 ### Leaf models
 
 ```yaml

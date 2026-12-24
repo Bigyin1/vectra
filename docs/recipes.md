@@ -69,6 +69,9 @@ class Controller(PackageRecipe):
   clean checkout with the commit available at the configured origin.
 - `vectra rtl sources --exclude-macros` skips `hard-macro` and `compiled-memory`
   branches after installation. Shared inputs reached elsewhere remain.
+- For a mix of Git sources and generated RTL, keep Git tracking enabled.
+  Declare generated files in `outputs` and reference them with
+  [`${PACKAGE_ROOT}` in sources.yaml](sources-yaml.md#generated-rtl-alongside-git-sources).
 - Set `track_sources = False` to package models and `rtl/sources.yaml`
   alongside physical files. See [memory](../examples/projects/sram-256x32)
   and [technology library](../examples/projects/techlib) recipes.

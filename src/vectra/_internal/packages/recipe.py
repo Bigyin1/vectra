@@ -191,7 +191,7 @@ class StoredRecipe:
                     for name in self.record._packaged_names
                 },
             )
-        files = self._files_in(self._artifact_root(package)) if self.record._packaged_names else {}
+        files = self._files_in(self.artifact_root(package)) if self.record._packaged_names else {}
         source = None
         if source_client is not None:
             # Conan sets source_folder only on the first node of a shared binary.
@@ -202,7 +202,8 @@ class StoredRecipe:
         binary = package.pref.repr_notime()
         return self.record._with_contents(source=source, files=files, binary_ref=binary)
 
-    def _artifact_root(self, package: NativePackage) -> Path:
+    def artifact_root(self, package: NativePackage) -> Path:
+        """Resolve the base for output paths in a workspace or installed binary."""
         if self.is_editable:
             return self.directory.resolve()
         if package.package_folder is None:
@@ -212,7 +213,7 @@ class StoredRecipe:
     def artifact_directory(self, package: NativePackage, name: str) -> Path:
         """Resolve a declared directory from the workspace or the installed binary."""
         _validate_packaged_name(name)
-        return self._artifact_root(package) / name
+        return self.artifact_root(package) / name
 
     def artifact(self, package_folder: Path, binary_ref: str) -> Record:
         return self.record._with_contents(

@@ -30,8 +30,9 @@ log = logging.getLogger(__name__)
 
 
 def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSources:
+    package_root = Path(recipe.recipe_folder).resolve()
     if recipe.track_sources:
-        root = Path(recipe.recipe_folder).resolve()
+        root = package_root
         manifest = SourcesManifest.load(root)
     else:
         local = recipe._publication_input()
@@ -40,7 +41,7 @@ def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSourc
             raise InvalidPackage(f"RTL component {local.ref} requires {PACKAGED_SOURCES_MANIFEST}")
         root = path.parent.resolve()
         manifest = SourcesManifest.load(root, manifest_path=path)
-    return ComponentSources(root, manifest, target, recipe)
+    return ComponentSources(root, manifest, target, recipe, package_root=package_root)
 
 
 def declared_sources(
@@ -48,7 +49,8 @@ def declared_sources(
 ) -> ComponentSources:
     native_recipe = graph.loaded_recipe(record.ref)
     recipe = native_recipe if isinstance(native_recipe, PackageRecipe) else None
-    root = graph.dependency(record.ref).source_directory()
+    dependency = graph.dependency(record.ref)
+    root = dependency.source_directory()
     if root is None:
         raise InvalidPackage(f"RTL component {record.ref} requires {PACKAGED_SOURCES_MANIFEST}")
     manifest = SourcesManifest.load(
@@ -59,6 +61,7 @@ def declared_sources(
         manifest,
         target,
         recipe,
+        package_root=dependency.recipe.artifact_root(dependency.package),
         auto_incdirs=(
             manifest.auto_incdirs
             if not is_root and "auto_incdirs" in manifest.model_fields_set
@@ -73,6 +76,7 @@ class ComponentSources:
     manifest: SourcesManifest
     target: str | None
     recipe: PackageRecipe | None
+    package_root: Path
     fixed_top: str | None = None
     overrides: tuple[TargetOverride, ...] = ()
     auto_incdirs: bool | None = None
@@ -104,7 +108,7 @@ class ComponentSources:
 
     @cached_property
     def paths(self) -> SourcePaths:
-        return SourcePaths(self.root, self._source_variables())
+        return SourcePaths(self.root, self._source_variables(), self.package_root)
 
     def resolve(
         self,
