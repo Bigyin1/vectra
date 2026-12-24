@@ -201,9 +201,9 @@ Use `direct` to select the project's own inputs. `scope` reflects Conan's
 effective requirement for the current project. Entries may include
 `revision`, `source` and `binary_ref`.
 
-For RTL inputs, `source` points to the directory containing `sources.yaml`.
-Vectra uses the published `rtl/sources.yaml` when present, otherwise the
-manifest alongside the recipe in Git. An editable dependency uses the
+For manifest-based RTL inputs, `source` points to the directory containing
+`sources.yaml`. Vectra uses the published `rtl/sources.yaml` when present,
+otherwise the manifest alongside the recipe in Git. An editable dependency uses the
 corresponding paths in its workspace. Other artifacts such as Liberty
 files do not change this choice. The `artifacts` mapping keeps the
 producer’s declared outputs.
@@ -222,8 +222,8 @@ vectra install
 vectra rtl sources --input demo.soc -t synth -o soc.f
 ```
 
-Use any RTL input name from `inputs.yaml`, including a transitive runtime
-dependency such as `demo.cpu`. Add `--dev` for development inputs.
+Use the name of an RTL input that provides `sources.yaml`, including a
+transitive runtime dependency such as `demo.cpu`. Add `--dev` for development inputs.
 The command resolves the consumer's locked graph and options directly,
 so it can also run before `vectra install`. The selected package is the
 root of the source list. Its [dependency targets](sources-yaml.md#dependency-targets)
@@ -233,6 +233,34 @@ out of the list. Use `--format yaml` to get structured data instead.
 Regenerate the list after moving the project or changing file selection.
 The paths refer to this installation. A DFT result can still ship its
 own relative `sources.f` in the published `dft_rtl` directory.
+
+### Self-contained RTL package
+
+A macro producer can include the complete synthesis RTL in the Conan
+package. Declare inputs that the producer incorporates into that RTL as
+private build dependencies.
+
+```python
+from vectra.api import RtlRecipe
+
+
+class Cpu(RtlRecipe):
+    name = "demo.cpu"
+    version = "1.0"
+    types = ("hard-macro",)
+    track_sources = False
+    outputs = {"rtl": {"directory": "rtl"}}
+
+    def requirements(self):
+        self.build_input("demo.core/1.0")
+```
+
+Before publishing, the producer puts all required HDL files and a
+relative `sources.f` for synthesis under `rtl/`. This package needs no
+`sources.yaml`. The DFT or backend project runs `vectra install` and
+uses `artifacts.rtl[0]` as the working directory for its tool with
+`-f sources.f`. It skips `vectra rtl sources` because the list is ready.
+Conan can still fetch private dependency recipes for graph resolution.
 
 See the [example projects](../examples/projects) and their
 [publication order](../tests/test_install.py).

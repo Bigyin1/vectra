@@ -1,6 +1,8 @@
 """Exercise native Conan scopes through Vectra's CLI and an isolated registry."""
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -36,12 +38,12 @@ def _command(catalog: Catalog, project: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def _rtl(env: Sandbox, name: str, *dependencies: str) -> None:
+def _rtl(env: Sandbox, name: str, *dependencies: str, manifest: str = _MANIFEST) -> None:
     env.publish(
         env.package(
             Ref(f"demo.{name}/1.0"),
             sources={
-                "sources.yaml": _MANIFEST,
+                "sources.yaml": manifest,
                 f"{name}.sv": f"module {name}; endmodule\n",
             },
             files={"result": name},
@@ -166,6 +168,72 @@ def test_tree_and_package_search_share_published_artifacts(
         == trace.source_clones
         == 0
     )
+
+
+def _publish_complete_macro(env: Sandbox) -> None:
+    manifest = _MANIFEST + "  synth: {filesets: [rtl]}\n"
+    _rtl(env, "base", manifest=manifest)
+    _rtl(env, "core", "base", manifest=manifest)
+    recipe = write_rtl_recipe(
+        env.root / "cpu",
+        Ref("demo.cpu/1.0"),
+        """    types = ("hard-macro",)
+    track_sources = False
+    outputs = {"rtl": {"directory": "rtl"}}
+
+    def requirements(self):
+        self.build_input("demo.core/1.0")
+""",
+    )
+    create_lockfile(env.catalog._client, recipe)
+
+    # The producer prepares the portable bundle before publication.
+    rtl = recipe.parent / "rtl"
+    rtl.mkdir()
+    inputs = _command(env.catalog, recipe, "rtl", "sources", "--input", "demo.core", "-t", "synth")
+    files = list(map(Path, inputs.splitlines()))
+    for path in files:
+        shutil.copyfile(path, rtl / path.name)
+    (rtl / "cpu.sv").write_text("module cpu; core u_core(); endmodule\n")
+    names = [path.name for path in files] + ["cpu.sv"]
+    (rtl / "sources.f").write_text("\n".join(names) + "\n")
+    env.catalog.publish(env.catalog.read_recipe(recipe))
+
+
+def test_dft_reads_complete_macro_rtl_without_its_build_inputs(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _publish_complete_macro(env)
+    dft = _stage(
+        env,
+        "cpu.dft.output",
+        "    def requirements(self):\n        self.build_input('demo.cpu/1.0')\n",
+    )
+    reader = env.new_catalog()
+    with trace_operations() as trace:
+        manifest = Path(_command(reader, dft, "install"))
+        groups = yaml.safe_load(manifest.read_text())["inputs"]
+        (cpu,) = groups["rtl"]
+        assert groups == {"rtl": [cpu], "hard-macro": [cpu]}
+        assert cpu["name"] == "demo.cpu" and cpu["direct"] and cpu["scope"] == "build"
+        assert "source" not in cpu
+        (folder,) = cpu["artifacts"]["rtl"]
+        rtl = Path(folder)
+        assert rtl.is_relative_to(reader._client.home)
+        assert not (rtl / "sources.yaml").exists()
+    assert trace.package_downloads == 1
+    assert trace.source_clones == 0
+
+    names = (rtl / "sources.f").read_text().splitlines()
+    assert names == ["base.sv", "core.sv", "cpu.sv"]
+    assert all((rtl / name).is_file() for name in names)
+    if compiler := shutil.which("iverilog"):
+        subprocess.run(  # noqa: S603
+            [compiler, "-g2012", "-t", "null", "-s", "cpu", "-f", "sources.f"],
+            cwd=rtl,
+            check=True,
+        )
 
 
 def test_private_rtl_is_available_to_dft_but_skipped_for_its_consumer(
