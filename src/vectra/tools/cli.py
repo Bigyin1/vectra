@@ -150,7 +150,7 @@ def add_tree_command(
         with command_errors():
             catalog = catalog_factory(ctx)
             recipe = catalog.read_recipe(path)
-            root = dependency_tree(catalog.resolve(recipe, dev=dev))
+            root = dependency_tree(catalog.resolve(recipe, dev=dev), include_artifacts=as_json)
             if as_json:
                 typer.echo(
                     json.dumps(

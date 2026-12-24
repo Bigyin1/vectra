@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { Client } from './client';
-import { Item } from './views';
+import { artifactItems, Item } from './views';
 
 const State = vscode.TreeItemCollapsibleState;
 
@@ -36,9 +36,11 @@ export function packageSource(
         const item = query(label, nested ? 'package' : 'tag', async () => {
             const result = await client.requirements(ref, remote, signal);
             const path = [...ancestors, result.ref];
-            return result.requires.length
-                ? result.requires.map(child => version(child, path))
-                : [new Item('No published dependencies', 'info')];
+            const children = [
+                ...artifactItems(result.artifacts),
+                ...result.requires.map(child => version(child, path)),
+            ];
+            return children.length ? children : [new Item('No published dependencies', 'info')];
         }, ref);
         item.contextValue = nested ? 'vectra.dependency' : 'vectra.version';
         item.tooltip = ref;

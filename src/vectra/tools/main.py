@@ -77,7 +77,15 @@ def requirements(
         recipe = StoredPackage(catalog_for_context(ctx), Ref(ref)).recipe()
         refs = sorted(map(str, recipe.requirements))
         if as_json:
-            typer.echo(json.dumps({"ref": recipe.reference, "requires": refs}))
+            typer.echo(
+                json.dumps(
+                    {
+                        "ref": recipe.reference,
+                        "requires": refs,
+                        "artifacts": recipe.artifacts,
+                    }
+                )
+            )
         else:
             for dependency in refs:
                 typer.echo(dependency)

@@ -83,6 +83,7 @@ def test_browse_published_requirements_without_installing(
         assert remote.exit_code == 0, remote.output
         result = json.loads(remote.stdout)
         assert result["ref"] == str(published.ref)
+        assert result["artifacts"] == {"result": ["result.txt"]}
         (core,) = result["requires"]
         assert core.startswith("demo.core/1.0#")
         assert trace.recipe_downloads == 1
@@ -90,9 +91,73 @@ def test_browse_published_requirements_without_installing(
         leaf = CliRunner().invoke(
             app, [*common, "--remote", conan_server.remote, "requirements", core, "--json"]
         )
-        assert json.loads(leaf.stdout) == {"ref": core, "requires": []}
+        assert json.loads(leaf.stdout) == {
+            "ref": core,
+            "requires": [],
+            "artifacts": {"result": ["result"]},
+        }
         assert trace.recipe_downloads == 2
         assert trace.installs == trace.package_downloads == trace.source_clones == 0
+
+
+def test_tree_and_package_search_share_published_artifacts(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    library = tmp_path / "cells.lib"
+    library.write_text("external")
+    outputs = {
+        "library": {"path": str(library), "external": True},
+        "reports": "*.txt",
+        "models": {"directory": "rtl"},
+        "optional": {"path": "*.csv", "required": False},
+    }
+    producer = tmp_path / "conanfile.py"
+    producer.write_text(
+        "from vectra.api import PackageRecipe\nclass Bundle(PackageRecipe):\n"
+        "    name = 'lab.bundle'\n    version = '1.0'\n"
+        f"    outputs = {outputs!r}\n"
+    )
+    (tmp_path / "rtl").mkdir()
+    (tmp_path / "rtl" / "model.v").touch()
+    for name in ("b.txt", "a.txt"):
+        (tmp_path / name).touch()
+    create_lockfile(catalog._client, producer)
+    published = catalog.publish(catalog.read_recipe(producer))
+    library.unlink()  # Inspecting published metadata must work without the external mount.
+    consumer = write_rtl_recipe(
+        tmp_path / "consumer", Ref("lab.consumer/1.0"), "    requires = 'lab.bundle/1.0'\n"
+    )
+    create_lockfile(catalog._client, consumer)
+    with trace_operations() as trace:
+        tree = json.loads(_command(catalog, consumer, "tree", "--json"))
+        result = CliRunner().invoke(
+            app,
+            [
+                "--conan-home",
+                str(catalog._client.home),
+                "--no-remote",
+                "requirements",
+                str(published.ref),
+                "--json",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    (node,) = tree["root"]["children"]
+    expected = {
+        "library": [str(library)],
+        "reports": ["a.txt", "b.txt"],
+        "models": {"directory": "rtl"},
+        "optional": [],
+    }
+    assert node["artifacts"] == expected
+    assert json.loads(result.stdout)["artifacts"] == expected
+    assert (
+        trace.recipe_downloads
+        == trace.installs
+        == trace.package_downloads
+        == trace.source_clones
+        == 0
+    )
 
 
 def test_private_rtl_is_available_to_dft_but_skipped_for_its_consumer(

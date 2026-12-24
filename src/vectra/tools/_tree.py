@@ -10,6 +10,8 @@ from rich.tree import Tree
 
 from .._internal.conan.graph import host_inputs, input_scope
 from .._internal.conan.types import NativeGraph, NativePackage, NativeRequirement, resolved_options
+from .._internal.packages.recipe import published_artifacts
+from .._internal.packages.records import ArtifactRoles
 from ..api import PackageRecipe
 
 
@@ -21,6 +23,7 @@ class PackageNode:
     editable: bool = False
     kind: str | None = None
     repeated: bool = False
+    artifacts: ArtifactRoles = field(default_factory=dict)
     children: list[PackageNode] = field(default_factory=list)
 
     def render(self) -> Tree:
@@ -39,7 +42,7 @@ class PackageNode:
         return tree
 
 
-def dependency_tree(graph: NativeGraph) -> PackageNode:
+def dependency_tree(graph: NativeGraph, *, include_artifacts: bool = False) -> PackageNode:
     """Expand each shared subtree once without loading package contents."""
     expanded: dict[str, bool] = {}
     editable = {node.ref for node in graph.nodes if node.recipe == "Editable"}
@@ -64,6 +67,8 @@ def dependency_tree(graph: NativeGraph) -> PackageNode:
                 kind=kinds.get(package.ref),
             )
             branch.children.append(node)
+            if include_artifacts and not node.editable and package.ref in kinds:
+                node.artifacts = published_artifacts((package.conan_data or {}).get("vectra"))
             if edge.build:
                 continue
             if ref in expanded:

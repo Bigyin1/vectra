@@ -23,6 +23,24 @@ if TYPE_CHECKING:
 _ROLES = TypeAdapter(ArtifactRoles)
 
 
+def published_artifacts(metadata: object) -> ArtifactRoles:
+    """Describe published outputs without resolving local installation paths."""
+    if not isinstance(metadata, Mapping):
+        return {}
+    try:
+        roles = _ROLES.validate_python(metadata.get("roles", {}), strict=True)
+        external = StoredRecipe._read_external_files(metadata.get("external_files", {}))
+        if not roles:
+            files = StoredRecipe._read_file_names(metadata.get("files", []))
+            roles = {name: [name] for name in (*files, *external)}
+    except ValueError as error:
+        raise InvalidPackage(f"Invalid published artifacts: {error}") from error
+    for role, selection in roles.items():
+        if isinstance(selection, list):
+            roles[role] = [str(external.get(name, name)) for name in selection]
+    return roles
+
+
 class StoredRecipe:
     """Read catalog metadata from a trusted Conan recipe revision."""
 
@@ -99,6 +117,10 @@ class StoredRecipe:
     @property
     def repository(self) -> Repository:
         return Repository.from_scm(self._data.get("scm"))
+
+    @property
+    def artifacts(self) -> ArtifactRoles:
+        return published_artifacts(self._metadata)
 
     @property
     def roles(self) -> ArtifactRoles:

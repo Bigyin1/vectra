@@ -5,13 +5,19 @@ const fs = require('node:fs');
 const { join } = require('node:path');
 const vscode = require('vscode');
 const { Client } = require('../out/client');
-const { recipeItems } = require('../out/views');
+const { dependencyItem, recipeItems } = require('../out/views');
 const { packageSource } = require('../out/packages');
 
 async function checkPackageSearch() {
     const controller = new AbortController();
     const calls = [];
     const errors = [];
+    const artifacts = {
+        library: ['/nfs/lib/cells.lib'],
+        reports: ['a.txt', 'b.txt'],
+        models: {directory: 'rtl'},
+        optional: [],
+    };
     const stub = {
         versions: async (pattern, remote) => {
             if (remote === 'unavailable') { throw new Error('offline'); }
@@ -20,8 +26,8 @@ async function checkPackageSearch() {
         requirements: async (ref, remote) => {
             calls.push([ref, remote]);
             return ref === 'lab.board/1.0'
-                ? {ref: 'lab.board/1.0#aaa', requires: ['lab.child/1.0#bbb']}
-                : {ref, requires: []};
+                ? {ref: 'lab.board/1.0#aaa', requires: ['lab.child/1.0#bbb'], artifacts}
+                : {ref, requires: [], artifacts: {}};
         },
     };
     const source = remote => packageSource(stub, 'lab.*/*', remote, controller.signal,
@@ -32,7 +38,16 @@ async function checkPackageSearch() {
     const [group] = await source('office').getChildren();
     const [version] = group.children;
     assert.equal(calls.length, 0);
-    const [child] = await version.getChildren();
+    const [schema, child] = await version.getChildren();
+    assert.equal(schema.label, 'Artifacts');
+    const [library, reports, models, optional] = schema.children;
+    assert.equal(library.description, 'external · /nfs/lib/cells.lib');
+    assert.deepEqual((await reports.getChildren()).map(file => file.label), ['a.txt', 'b.txt']);
+    assert.equal(calls.length, 1);
+    assert.equal(models.description, 'rtl/');
+    assert.equal(optional.description, 'No files');
+    const dependency = dependencyItem({ref: 'lab.board/1.0#aaa', artifacts, children: [], options: {}});
+    assert.equal(dependency.children[0].label, 'Artifacts');
     assert.equal(child.ref, 'lab.child/1.0#bbb');
     assert.equal((await child.getChildren())[0].label, 'No published dependencies');
     await version.getChildren();

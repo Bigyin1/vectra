@@ -1,5 +1,6 @@
+import { isAbsolute } from 'node:path';
 import * as vscode from 'vscode';
-import { CommandEntry, Dependency, RecipeTree, packageDetails, recipeActions } from './model';
+import { Artifacts, CommandEntry, Dependency, RecipeTree, packageDetails, recipeActions } from './model';
 
 const State = vscode.TreeItemCollapsibleState;
 
@@ -38,9 +39,41 @@ export class Panel implements vscode.TreeDataProvider<Item> {
     }
 }
 
+function artifactFile(path: string, role?: string) {
+    const external = isAbsolute(path);
+    const item = new Item(role ?? path, external ? 'link' : 'file');
+    item.description = [external && 'external', role && path].filter(Boolean).join(' · ');
+    item.tooltip = external ? 'External file\n' + path : 'Package file\nartifacts/' + path;
+    return item;
+}
+
+export function artifactItems(artifacts: Artifacts = {}): Item[] {
+    const roles = Object.entries(artifacts).map(([role, selection]) => {
+        if (!Array.isArray(selection)) {
+            const folder = new Item(role, 'folder');
+            folder.description = selection.directory + '/';
+            folder.tooltip = 'Package directory\nartifacts/' + folder.description;
+            return folder;
+        }
+        if (selection.length === 1) { return artifactFile(selection[0], role); }
+        const files = new Item(role, 'files');
+        files.description = selection.length ? selection.length + ' files' : 'No files';
+        if (selection.length) {
+            files.collapsibleState = State.Collapsed;
+            files.getChildren = () => selection.map(path => artifactFile(path));
+        }
+        return files;
+    });
+    if (!roles.length) { return []; }
+    const group = new Item('Artifacts', 'archive', roles);
+    group.description = String(roles.length);
+    return [group];
+}
+
 export function dependencyItem(node: Dependency): Item {
     const icon = node.editable ? 'edit' : node.repeated ? 'references' : 'package';
-    const item = new Item(node.ref.split('#')[0], icon, node.children.map(dependencyItem), node.ref);
+    const children = [...artifactItems(node.artifacts), ...node.children.map(dependencyItem)];
+    const item = new Item(node.ref.split('#')[0], icon, children, node.ref);
     item.contextValue = 'vectra.dependency';
     item.description = packageDetails(node);
     item.tooltip = [node.ref, item.description, node.repeated && 'Subtree shown at its first occurrence']

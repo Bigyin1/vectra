@@ -20,14 +20,20 @@ logs the preparation and elaboration steps. Use `--file-links` or
 The [VS Code extension](../editors/vscode/README.md) uses `vectra tree --json`
 from the selected recipe directory. The result contains `recipe` (`rtl` or
 `package`), `output_manifest` (a declared filename or null) and a `root` node.
-Nodes expose `ref`, `kind`, `options`, `scope`, `editable`, `repeated` and
+Nodes expose `ref`, `kind`, `options`, `scope`, `editable`, `repeated`, `artifacts` and
 `children`. Shared subtrees appear once. Add `--dev` to include test inputs.
 
-`vectra requirements REF --json` returns the resolved recipe `ref` and its
-published `requires` list. Pass a reference with a revision to follow a
+`vectra requirements REF --json` returns the resolved recipe `ref`, its
+published `requires` list and `artifacts`. Pass a reference with a revision to follow a
 specific dependency. The command reads Vectra metadata without running
 the recipe or installing binaries. An empty list means no recorded direct
 dependencies. A missing recipe or missing metadata produces an error.
+
+Both JSON commands group published artifacts by role. File lists use paths
+relative to the package's `artifacts/` directory or absolute paths for external
+files. A directory has a single entry such as `{"directory": "rtl"}`. An empty
+list means the role matched no files. The working recipe, editable inputs
+and packages without published artifacts have an empty `artifacts` object.
 
 ## Development dependencies
 

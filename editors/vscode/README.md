@@ -35,7 +35,7 @@ checkout as the extension.
 - **Packages** searches installed and published versions. Use the versions
   button on a dependency to search its name and mark its selected version.
 
-## Explore published dependencies
+## Explore published dependencies and artifacts
 
 1. Search for a name or glob such as `demo.cpu`, `demo.*` or `demo.cpu/1.*`.
 2. Select **Local Cache**, one or more enabled Conan remotes, or both.
@@ -44,6 +44,14 @@ checkout as the extension.
 3. Expand a source, package and version. Expand each dependency to follow the
    revisions recorded at publication. Hover to see the full reference or use
    the copy button. Results from different registries stay in separate branches.
+4. Expand **Artifacts** under a published version in **Packages** or a resolved
+   package in **Dependencies**. Each row shows an output role and its file or
+   directory. Expand a multi-file role to see individual paths. Hover for the
+   path inside the package. External files show their absolute paths.
+
+The view uses the roles and paths recorded at publication. Expanding
+**Artifacts** makes no requests, installs no packages and never probes
+external paths. Packages without published outputs have no **Artifacts** row.
 
 Expansion reads the recipe metadata on demand. A remote lookup can cache a
 recipe, without installing binaries or fetching Git checkouts. Local searches

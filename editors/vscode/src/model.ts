@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 
+export type Artifacts = Record<string, string[] | { directory: string }>;
+
 export interface Dependency {
     ref: string;
     kind: string | null;
@@ -8,6 +10,7 @@ export interface Dependency {
     options: Record<string, string>;
     editable: boolean;
     repeated: boolean;
+    artifacts: Artifacts;
     children: Dependency[];
 }
 
@@ -39,6 +42,7 @@ export function packagePattern(text: string): string {
 export interface PublishedRequirements {
     ref: string;
     requires: string[];
+    artifacts: Artifacts;
 }
 
 export function packageSources(remotes: string[]) {
