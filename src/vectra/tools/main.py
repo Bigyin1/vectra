@@ -128,18 +128,21 @@ def sources(  # noqa: PLR0913
     *,
     recipe: RecipeOption = Path("conanfile.py"),
     target: RtlTarget = None,
-    input_name: Annotated[str | None, typer.Option("--input")] = None,
+    input_name: Annotated[
+        str | None,
+        typer.Option("--input", help="Conan name of a direct or transitive RTL dependency."),
+    ] = None,
     output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
     fmt: Annotated[str, typer.Option("--format")] = "f",
     exclude_macros: bool = False,
     dev: DevOption = False,
 ) -> None:
-    """Export a native file list or YAML for this recipe or a direct RTL input."""
+    """Export a native file list or YAML for this recipe or an RTL input."""
     with command_errors():
         catalog = catalog_for_context(ctx)
         project = catalog.read_recipe(recipe)
         if input_name is None and not isinstance(project, RtlRecipe):
-            raise InvalidPackage("Specify --input NAME to select a direct RTL input")
+            raise InvalidPackage("Specify --input NAME to select an RTL input")
         if fmt not in ("yaml", "f"):
             raise InvalidPackage("Choose --format f or yaml")
         data = source_list(

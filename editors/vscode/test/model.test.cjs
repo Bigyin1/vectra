@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { groupVersions, packageDetails, packagePattern, packageSources, recipeActions, tools } = require('../out/model');
+const { groupVersions, packageDetails, packagePattern, packageSources, recipeActions, rtlInputs, tools } = require('../out/model');
 
 test('search accepts names and Conan version patterns, not switches', () => {
     assert.equal(packagePattern(' demo.cpu '), 'demo.cpu/*');
@@ -31,9 +31,9 @@ test('actions follow the selected recipe and distinguish RTL from tool inputs', 
     const labels = entries => entries.map(entry => entry.label);
     assert.deepEqual(labels(commands('package', [{scope: 'tool', types: ['rtl', 'soft-ip']}])),
         ['Install inputs', 'Refresh lockfile']);
-    assert.deepEqual(labels(commands('package', [{scope: 'runtime', types: ['pnr']}])),
+    assert.deepEqual(labels(commands('package', [{scope: 'runtime', types: ['pnr'], children: []}])),
         ['Install inputs', 'Refresh lockfile']);
-    const consumer = commands('package', [{ref: 'lab.cpu/1.0', scope: 'build', types: ['rtl', 'hard-macro']}]);
+    const consumer = commands('package', [{ref: 'lab.cpu/1.0', scope: 'build', types: ['rtl', 'hard-macro'], children: []}]);
     assert.deepEqual(consumer[2].children.map(entry => entry.args), [['rtl', 'sources']]);
     const rtl = commands('rtl');
     assert.deepEqual(labels(rtl), ['Install inputs', 'Refresh lockfile', 'RTL']);
@@ -49,4 +49,11 @@ test('actions follow the selected recipe and distinguish RTL from tool inputs', 
 
 test('explicit executables take precedence', () => {
     assert.deepEqual(tools('.', 'my vectra', 'my conan'), {vectra:'my vectra', conan:'my conan'});
+});
+
+test('selectable RTL inputs include shared runtime dependencies once', () => {
+    const core = {ref: 'core/1.0', types: ['rtl'], scope: 'runtime', children: []};
+    const stage = {types: ['netlist'], scope: 'build', children: [core]};
+    assert.deepEqual(rtlInputs({root: {children: [stage, core]}}), ['core']);
+    assert.deepEqual(rtlInputs({root: {children: [stage]}}), ['core']);
 });

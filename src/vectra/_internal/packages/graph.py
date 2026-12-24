@@ -9,6 +9,8 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ...api import RtlRecipe
+from .. import PACKAGED_SOURCES_MANIFEST
 from ..conan.graph import host_inputs, host_nodes, validate_graph
 from ..conan.types import NativeGraph, NativeNode, NativePackage, resolved_options
 from ..errors import InvalidPackage
@@ -44,11 +46,17 @@ class Dependency:
             raise InvalidPackage("Working package sources point into package storage")
         return cls(node.conanfile, recipe, record)
 
-    def recipe_source_directory(self) -> Path:
-        """Locate the published recipe within its checkout or use its editable directory."""
+    def source_directory(self) -> Path | None:
+        """Prefer the installed RTL manifest over the recipe's source checkout."""
         record = self.record
+        if "rtl" in record.types:
+            manifest = record.files.get(PACKAGED_SOURCES_MANIFEST)
+            if manifest is not None:
+                return manifest.parent.resolve()
+            if isinstance(self.package, RtlRecipe) and not self.package.track_sources:
+                return None
         if record.source is None:
-            raise InvalidPackage(f"Package has no source checkout: {record.ref}")
+            return None
         if record.is_editable:
             return record.source.resolve()
         return self.recipe.repository.recipe_directory(record.source)

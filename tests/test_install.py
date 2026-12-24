@@ -110,6 +110,7 @@ def _check_rtl_manifest(client: Catalog, project: Path) -> None:
         for entry in groups[group]:
             assert entry["scope"] == "runtime"
             assert set(entry["artifacts"]) == {"rtl", "gds", "liberty", "lef"}
+            assert (Path(entry["source"]) / "sources.yaml").is_file()
             assert all(
                 Path(path).is_file() for paths in entry["artifacts"].values() for path in paths
             )
@@ -119,25 +120,31 @@ def _check_rtl_manifest(client: Catalog, project: Path) -> None:
 
 
 def _check_dft_inputs(client: Catalog, dft: Path) -> None:
-    with trace_operations() as installation:
+    with (
+        trace_operations() as installation,
+        patch(
+            "vectra._internal.rtl.sources.manifest.SourcesManifest.load", side_effect=AssertionError
+        ),
+    ):
         manifest = Path(_cli(client, dft, "install"))
     assert [cmd[0] for cmd in installation.commands] == ["install"]
     rtl = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
     (soc,) = [item for item in rtl if item["direct"]]
     assert soc == rtl[-1] and soc["name"] == "demo.soc"
     assert len(rtl) == 7
-    assert all("synth_rtl" not in entry["artifacts"] for entry in rtl[:-1])
-    (folder,) = soc["artifacts"]["synth_rtl"]
-    assert Path(folder) == manifest.parent / "rtl/demo.soc"
-    listing = (Path(folder) / "sources.f").read_text().strip()
-    assert listing == _cli(client, dft, "rtl", "sources", "--input", "demo.soc", "-t", "synth")
+    assert all("synth_rtl" not in entry["artifacts"] for entry in rtl)
+    assert not (manifest.parent / "rtl").exists()
+    listing_path = manifest.parent / "sources.f"
+    _cli(
+        client, dft, "rtl", "sources", "--input", "demo.soc", "-t", "synth", "-o", str(listing_path)
+    )
+    listing = listing_path.read_text()
     assert "+define+SOC_SYN" in listing.splitlines()
     assert "cpu.sv" in listing and "soc_tb.sv" not in listing
-    assert not (manifest.parent / "rtl/demo.cpu").exists()
     if compiler := shutil.which("iverilog"):
         subprocess.run(  # noqa: S603
             [compiler, "-g2012", "-t", "null", "-s", "soc", "-f", "sources.f"],
-            cwd=folder,
+            cwd=listing_path.parent,
             check=True,
         )
     assert (Path(soc["source"]) / "soc.sv").is_file()
@@ -158,8 +165,10 @@ def _check_dft_inputs(client: Catalog, dft: Path) -> None:
             )
         )
     assert [cmd[0] for cmd in trace.commands] == ["install"]
-    with pytest.raises(InvalidPackage, match=r"direct RTL input named demo\.cpu"):
-        source_list(client, client.read_recipe(dft / "conanfile.py"), input_name="demo.cpu")
+    cpu = _cli(client, dft, "rtl", "sources", "--input", "demo.cpu", "-t", "synth")
+    assert "cpu.sv" in cpu and "soc.sv" not in cpu
+    with pytest.raises(InvalidPackage, match=r"RTL input named missing"):
+        source_list(client, client.read_recipe(dft / "conanfile.py"), input_name="missing")
     assert result["tops"] == ["soc"]
     assert "cpu.sv" in {Path(p).name for p in result["files"]}
     assert Path(result["files"][-1]).name == "soc.sv"

@@ -16,7 +16,6 @@ from ...errors import InvalidPackage
 from ...log_sections import error_detail, section, source_location
 from ...packages.graph import Graph
 from ...packages.records import Record, Ref
-from ..metadata import is_rtl_model_package
 from ..model import (
     BuildContext,
     SourceLayout,
@@ -40,7 +39,11 @@ def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSourc
         manifest = SourcesManifest.load(root)
     else:
         local = recipe._publication_input()
-        root, manifest = _packaged_sources(local.ref, local.files)
+        path = local.files.get(PACKAGED_SOURCES_MANIFEST)
+        if path is None:
+            raise InvalidPackage(f"RTL component {local.ref} requires {PACKAGED_SOURCES_MANIFEST}")
+        root = path.parent.resolve()
+        manifest = SourcesManifest.load(root, manifest_path=path)
     return ComponentSources(
         root,
         manifest,
@@ -54,16 +57,12 @@ def declared_sources(
 ) -> ComponentSources:
     native_recipe = graph.loaded_recipe(record.ref)
     recipe = native_recipe if isinstance(native_recipe, RtlRecipe) else None
-    from_checkout = record.has_source
-    if record.is_editable:
-        from_checkout = (
-            recipe.track_sources if recipe is not None else not is_rtl_model_package(record)
-        )
-    if not from_checkout:
-        root, manifest = _packaged_sources(record.ref, record.files, dependency=not is_root)
-    else:
-        root = graph.dependency(record.ref).recipe_source_directory()
-        manifest = SourcesManifest.load(root, dependency=not is_root)
+    root = graph.dependency(record.ref).source_directory()
+    if root is None:
+        raise InvalidPackage(f"RTL component {record.ref} requires {PACKAGED_SOURCES_MANIFEST}")
+    manifest = SourcesManifest.load(
+        root, manifest_path=record.files.get(PACKAGED_SOURCES_MANIFEST), dependency=not is_root
+    )
     return ComponentSources(
         root,
         manifest,
@@ -175,16 +174,3 @@ class ComponentSources:
                     len(item.vlibs),
                 )
         return result
-
-
-def _packaged_sources(
-    ref: Ref,
-    files: Mapping[str, Path],
-    *,
-    dependency: bool = False,
-) -> tuple[Path, SourcesManifest]:
-    manifest = files.get(PACKAGED_SOURCES_MANIFEST)
-    if manifest is None:
-        raise InvalidPackage(f"RTL component {ref} requires {PACKAGED_SOURCES_MANIFEST}")
-    root = manifest.parent.resolve()
-    return root, SourcesManifest.load(root, manifest_path=manifest, dependency=dependency)

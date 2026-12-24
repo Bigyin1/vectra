@@ -26,7 +26,7 @@ checkout as the extension.
   **Elab** and **GUI**. The play button follows the same menu. Enter a target
   for file list export and Slang when several are declared. Xcelium uses
   `sim` if left empty. Other recipes can export a list
-  from a direct RTL input. The recipe and its input types determine the
+  from a direct or transitive RTL input. The recipe and its input types determine the
   available commands, regardless of package names.
 - **Dependencies** shows the selected recipe and its resolved tree.
   Hover to see full references with revisions. Shared subtrees expand

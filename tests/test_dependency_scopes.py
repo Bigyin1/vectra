@@ -12,10 +12,11 @@ from tests.helpers import write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra._internal.conan.lockfile import create_lockfile
-from vectra._internal.errors import CatalogError
+from vectra._internal.errors import CatalogError, InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
 from vectra._internal.packages.workspace import Workspace
+from vectra._internal.rtl.inputs import source_list
 from vectra.testing import LocalServer
 from vectra.tools.main import app
 
@@ -306,6 +307,8 @@ def test_private_edges_of_editable_dependency_stay_private(
     manifest = Path(_command(env.catalog, top, "install", "--dev"))
     rtl = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
     assert {item["name"] for item in rtl} == {"demo.shared", "demo.block"}
+    with pytest.raises(InvalidPackage, match=r"demo\.hidden"):
+        source_list(env.catalog, env.catalog.read_recipe(top), input_name="demo.hidden", dev=True)
 
 
 def test_native_tool_is_not_an_artifact_input(conan_server: LocalServer, tmp_path: Path) -> None:

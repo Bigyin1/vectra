@@ -85,6 +85,7 @@ def test_external_library_models_participate_in_the_source_list(
 
     assert install(reader, project, output_dir=tmp_path) == tmp_path / "inputs.yaml"
     (entry,) = yaml.safe_load((tmp_path / "inputs.yaml").read_text())["inputs"]["techlib"]
+    assert entry["source"] == str(package.files["rtl/sources.yaml"].parent)
     assert entry["artifacts"] == {
         "support": [str(package.files["rtl/support.sv"])],
         "rtl": [str(shared / "stdcells.sv")],
@@ -163,6 +164,50 @@ def _check_rtl_fetches(reader: Catalog, project: PackageRecipe, *, editable: boo
     assert warm.source_clones == warm.recipe_downloads == warm.package_downloads == 0
     for trace in (cold, warm):
         assert [command[0] for command in trace.commands] == ["install"]
+
+
+@pytest.mark.conan_remote
+def test_packaged_manifest_takes_priority_over_git_for_rtl_input(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    producer = tmp_path / "producer"
+    path = write_rtl_recipe(
+        producer,
+        Ref("models/1.0"),
+        "    outputs = {'models': 'rtl/*'}\n",
+    )
+    write_files(
+        producer,
+        {
+            "sources.yaml": "targets: {git_only: {}}\n",
+            "rtl/sources.yaml": (
+                "filesets: {rtl: {add: [model.sv]}}\ntargets: {sim: {filesets: [rtl]}}\n"
+            ),
+            "rtl/model.sv": "module model; endmodule\n",
+        },
+    )
+    locked_recipe(catalog, path)
+    git_upstream(git_repository(producer), tmp_path / "origin.git")
+    published = catalog.publish(catalog.read_recipe(path))
+    consumer = tmp_path / "consumer"
+    recipe = write_rtl_recipe(consumer, Ref("chip/1.0"), "    requires = 'models/1.0'\n")
+    (consumer / "sources.yaml").write_text(
+        "targets: {check: {dependency_targets: {models: sim}}}\n"
+    )
+    project = locked_recipe(catalog, recipe)
+    packaged = catalog.get(published.ref).files["rtl/sources.yaml"].parent
+    _check_model_root(catalog, project, packaged)
+    workspace = Workspace(catalog, consumer / "conanws.yml")
+    workspace.add(producer)
+    monkeypatch.chdir(consumer)
+    _check_model_root(catalog, project, producer / "rtl")
+
+
+def _check_model_root(catalog: Catalog, project: PackageRecipe, root: Path) -> None:
+    (entry,) = yaml.safe_load(install(catalog, project).read_text())["inputs"]["rtl"]
+    assert entry["source"] == str(root)
+    assert source_list(catalog, project, input_name="models").files == (root / "model.sv",)
+    assert source_list(catalog, project).files == (root / "model.sv",)
 
 
 @pytest.mark.conan_remote

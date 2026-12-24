@@ -16,7 +16,7 @@ from ...log_sections import section
 from ...packages.graph import Graph
 from ...packages.records import Ref
 from ..metadata import has_rtl_inputs
-from ..model import _DEFAULT_CONTEXT, BuildContext, SourceLayout, SourceList, SourceOrderBlock
+from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock
 from ..ordering import prepare_inputs
 from .component import ComponentSources, declared_sources, working_sources
 from .targets import select_components
@@ -62,16 +62,16 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         root = replace(root, manifest=manifest)
     if top is not None:
         root = replace(root, fixed_top=top)
-    return collect_sources(graph, ref, root, context=context, exclude_macros=exclude_macros)
+    return _collect_sources(graph, ref, root, context=context, exclude_macros=exclude_macros)
 
 
-def collect_sources(
+def _collect_sources(
     graph: Graph,
     ref: Ref,
     root: ComponentSources,
     *,
-    context: BuildContext = _DEFAULT_CONTEXT,
-    exclude_macros: bool = False,
+    context: BuildContext,
+    exclude_macros: bool,
 ) -> SourceList:
     """Collect ordered RTL from an already installed Conan graph."""
     started = perf_counter()
@@ -108,10 +108,15 @@ def _source_root(
     graph: Graph, project: PackageRecipe | Ref, input_name: str | None, target: str | None
 ) -> tuple[Ref, ComponentSources]:
     if input_name is not None:
-        for record in graph.dependencies():
-            if record.ref.package_name == input_name and has_rtl_inputs(record):
-                return record.ref, declared_sources(graph, record, target, is_root=True)
-        raise InvalidPackage(f"Expected a direct RTL input named {input_name}")
+        matches = [
+            dep.record
+            for dep, _, _ in graph.installation_inputs()
+            if dep.record.ref.package_name == input_name and has_rtl_inputs(dep.record)
+        ]
+        if len(matches) != 1:
+            raise InvalidPackage(f"Expected one RTL input named {input_name}, found {len(matches)}")
+        record = matches[0]
+        return record.ref, declared_sources(graph, record, target, is_root=True)
     if isinstance(project, Ref):
         return graph.root_ref, declared_sources(graph, graph.record, target, is_root=True)
     return graph.root_ref, working_sources(project, target)

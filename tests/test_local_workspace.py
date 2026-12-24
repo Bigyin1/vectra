@@ -17,6 +17,7 @@ from vectra._internal.packages.install import install
 from vectra._internal.packages.records import Ref
 from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
+from vectra._internal.rtl.inputs import source_list
 
 pytestmark = pytest.mark.conan_remote
 
@@ -270,7 +271,7 @@ def test_synthesis_inputs_follow_workspace_edits(
         )
         (directory / f"{name}.sv").write_text(f"module {name}; endmodule\n")
         (directory / "sources.yaml").write_text(
-            "filesets: {rtl: {add: ['*.sv']}}\ntargets: {synth: {filesets: [rtl]}}\n"
+            "filesets: {rtl: {add: ['*.sv']}}\ntargets: {custom: {filesets: [rtl]}}\n"
         )
         workspace.add(directory)
     monkeypatch.chdir(project)
@@ -290,15 +291,12 @@ def test_synthesis_inputs_follow_workspace_edits(
     assert trace.installs == 1
     entries = yaml.safe_load((output / "inputs.yaml").read_text())["inputs"]["rtl"]
     assert len(entries) == trace.recipe_reads == 2
+    assert not (output / "rtl").exists()
     for entry in entries:
         name = Path(entry["source"]).name
-        (folder,) = entry["artifacts"]["synth_rtl"]
-        assert Path(folder) == project / output / "rtl" / f"soc.{name}.rtl"
-        assert (Path(folder) / "sources.f").read_text() == f"{tmp_path}/{name}/{name}.sv\n"
+        sources = source_list(catalog, consumer, input_name=entry["name"], target="custom")
+        assert sources.files == (tmp_path / name / f"{name}.sv",)
     (tmp_path / "cpu/extra.sv").touch()
-    install(catalog, consumer, output_dir=output)
-    assert (output / "rtl/soc.cpu.rtl/sources.f").read_text().splitlines() == [
-        str(tmp_path / "cpu/cpu.sv"),
-        str(tmp_path / "cpu/extra.sv"),
-    ]
+    sources = source_list(catalog, consumer, input_name="soc.cpu.rtl", target="custom")
+    assert sources.files == (tmp_path / "cpu/cpu.sv", tmp_path / "cpu/extra.sv")
     assert not (project / ".vectra").exists()

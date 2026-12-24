@@ -86,7 +86,14 @@ export type CommandEntry = { label: string; icon: string } & (
 );
 
 export function rtlInputs(tree: RecipeTree) {
-    return tree.root.children.filter(n => n.types.includes('rtl') && n.scope !== 'tool').map(n => n.ref.split('/')[0]);
+    const names = new Set<string>();
+    function visit(node: Dependency) {
+        if (node.scope === 'tool') { return; }
+        if (node.types.includes('rtl')) { names.add(node.ref.split('/')[0]); }
+        node.children.forEach(visit);
+    }
+    tree.root.children.forEach(visit);
+    return [...names];
 }
 
 export function recipeActions(tree?: RecipeTree): CommandEntry[] {

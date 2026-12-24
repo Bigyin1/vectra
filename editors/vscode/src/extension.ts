@@ -198,8 +198,8 @@ class Explorer {
         const tool = args[0];
         if (tool === 'rtl' && tree?.recipe === 'package') {
             const names = rtlInputs(tree);
-            if (!names.length) { throw new Error('No direct inputs in this recipe.'); }
-            const input = await window.showQuickPick(names, { title: 'Choose a direct RTL input' });
+            if (!names.length) { throw new Error('No RTL inputs in this recipe.'); }
+            const input = await window.showQuickPick(names, { title: 'Choose an RTL input' });
             if (!input) { return; }
             args.push('--input', input);
         }

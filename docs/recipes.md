@@ -137,8 +137,8 @@ nested files and reject symlinks. Keep logs and temporary files elsewhere.
 ## Publishing artifacts
 
 1. After changing requirements, run `vectra lock` and commit `conan.lock`.
-   For DFT, run `vectra install` and read `sources.f` from the
-   [synth_rtl directory](#synthesis-inputs) listed in `inputs.yaml`.
+   For DFT, run `vectra install` and [generate the input file list](#synthesis-inputs)
+   when needed.
 2. Run the DFT script. In this example it writes `rtl/lib/scan_pkg.sv`,
    `rtl/dft.sv` and `rtl/sources.f`. The DFT and synthesis scripts agree that
    `sources.f` lists paths relative to `rtl/` in compilation order.
@@ -199,44 +199,40 @@ gets SRAM in every group declared by SRAM.
 
 Use `direct` to select the project's own inputs. `scope` reflects Conan's
 effective requirement for the current project. Entries may include
-`revision`, `source` and `binary_ref`. The RTL source list follows only RTL
-branches and applies the [selected target](sources-yaml.md#dependency-targets).
+`revision`, `source` and `binary_ref`.
+
+For RTL inputs, `source` points to the directory containing `sources.yaml`.
+Vectra uses the published `rtl/sources.yaml` when present, otherwise the
+manifest alongside the recipe in Git. An editable dependency uses the
+corresponding paths in its workspace. Other artifacts such as Liberty
+files do not change this choice. The `artifacts` mapping keeps the
+producer’s declared outputs.
 
 Paths are local to the installation. Each successful `vectra install`
 rewrites the manifest, even when the selection is empty (`inputs: {}`).
 
 ## Synthesis inputs
 
-When a DFT or synthesis project uses `PackageRecipe` and directly requires
-the RTL of a `hard-macro`, `vectra install` prepares a local `sources.f`
-for that input. For example, the [DFT recipe](../examples/projects/soc/dft/dft-rtl/conanfile.py)
-gets this entry in `inputs.yaml` (abbreviated).
+Installation does not read RTL manifests or require a `synth` target. From
+the [DFT project](../examples/projects/soc/dft/dft-rtl/conanfile.py), select
+the RTL package by its Conan name and choose the target explicitly.
 
-```yaml
-inputs:
-  rtl:
-    - name: demo.soc
-      types: [rtl, hard-macro]
-      direct: true
-      scope: build
-      source: /cache/soc/source
-      artifacts:
-        synth_rtl: [/project/.vectra/rtl/demo.soc]
+```sh
+vectra install
+vectra rtl sources --input demo.soc -t synth -o soc.f
 ```
 
-The list matches `vectra rtl sources --input demo.soc -t synth`. It includes
-the selected transitive RTL, including nested macros and memories.
-The macro must declare `synth`. Its RTL inputs must declare the
-[requested dependency targets](sources-yaml.md#dependency-targets).
-The list uses absolute paths into the current cache, workspace and shared
-storage. Run `vectra install` again after changing the file selection or
-moving to another machine. The published package stays unchanged.
+Use any RTL input name from `inputs.yaml`, including a transitive runtime
+dependency such as `demo.cpu`. Add `--dev` for development inputs.
+The command resolves the consumer's locked graph and options directly,
+so it can also run before `vectra install`. The selected package is the
+root of the source list. Its [dependency targets](sources-yaml.md#dependency-targets)
+control which RTL files are included. Other inputs of the consumer stay
+out of the list. Use `--format yaml` to get structured data instead.
 
-Each direct macro gets its own directory under `rtl/<package-name>/` next
-to `inputs.yaml`, including with `--output-dir`. The artifact name
-`synth_rtl` is reserved for that directory. Consumers can use `sources.f`
-from either `synth_rtl` or the DFT producer's `dft_rtl` directory.
-For an `RtlRecipe` project, file lists remain on demand.
+Regenerate the list after moving the project or changing file selection.
+The paths refer to this installation. A DFT result can still ship its
+own relative `sources.f` in the published `dft_rtl` directory.
 
 See the [example projects](../examples/projects) and their
 [publication order](../tests/test_install.py).
