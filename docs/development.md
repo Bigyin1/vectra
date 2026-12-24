@@ -17,6 +17,25 @@ uv build
 The default suite includes temporary Conan servers and isolated caches.
 CI requires 95% coverage. Benchmarks and the RTL corpus run separately.
 
+## Property tests
+
+The default suite runs [Hypothesis tests](../tests/properties) for mixed Git
+and packaged source paths, artifact publication and SystemVerilog package
+ordering. Each example uses a fresh temporary tree or checks paths in memory.
+These tests do not start a Conan server.
+
+Run only these tests or increase the budget from 100 to 2,000 examples per
+property with the extended profile.
+
+```sh
+uv run --frozen pytest tests/properties
+uv run --frozen pytest tests/properties --hypothesis-profile=extended --hypothesis-show-statistics
+```
+
+For a reproducible run, add `--hypothesis-seed=42` and reuse the same
+profile and dependency versions. Keep any minimal failing example
+as a regression test when fixing the bug.
+
 ## Integration tests
 
 Run `uv run --frozen pytest -m 'conan_remote and not rtl_corpus'` for

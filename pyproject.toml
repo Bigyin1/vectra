@@ -37,6 +37,7 @@ dev = [
     "dulwich>=1.2.18,<2",
     "conan-server>=2.35,<2.36",
     "pytest-benchmark>=5.3,<6",
+    "hypothesis>=6.140,<7",
 ]
 
 [project.scripts]
