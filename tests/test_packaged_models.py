@@ -31,7 +31,7 @@ def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
         directory,
         _TECH,
         "    track_sources = False\n"
-        "    types = ('techlib',)\n"
+        "    pkg_types = ('rtl', 'techlib')\n"
         "    outputs = {\n"
         "        'support': 'rtl/support.sv',\n"
         f"        'rtl': {{'path': '{shared / 'stdcells.sv'}', 'external': True}},\n"
@@ -79,7 +79,7 @@ def test_external_library_models_participate_in_the_source_list(
     )
     project = locked_recipe(reader, path)
     package = reader.get(techlib)
-    assert package.types == ("rtl", "techlib")
+    assert package.pkg_types == ("rtl", "techlib")
     assert package.source is None
     assert package.files["rtl/0/stdcells.sv"] == shared / "stdcells.sv"
     assert package.files["gds/0/stdcells.gds"] == shared / "stdcells.gds"
@@ -129,7 +129,7 @@ def test_rtl_batches_git_sources_and_packaged_models(
             "rtl/sources.yaml": fileset % "cells.sv",
         },
     )
-    library.types = ("rtl", "techlib")
+    library.pkg_types = ("rtl", "techlib")
     env.publish(library)
 
     requirements: tuple[str, ...] = (str(soft.ref.without_revision()), str(_TECH))
@@ -221,7 +221,7 @@ def test_technology_library_models_can_come_from_git(
     path = write_rtl_recipe(
         directory,
         _TECH,
-        "    types = ('techlib',)\n"
+        "    pkg_types = ('rtl', 'techlib')\n"
         "    outputs = {'timing': 'timing.lib', "
         f"'layout': {{'path': '{gds}', 'external': True}}}}\n",
     )
@@ -264,12 +264,12 @@ def test_technology_library_models_can_come_from_git(
     [
         pytest.param(
             "demo.soc/1.0",
-            "    types = ('hard-macro',)\n",
+            "    pkg_types = ('rtl', 'hard-macro')\n",
             id="rtl",
         ),
         pytest.param(
             "demo.sram.mem.result/1.0",
-            "    track_sources = False\n    types = ('compiled-memory',)\n",
+            "    track_sources = False\n    pkg_types = ('rtl', 'compiled-memory')\n",
             id="memory",
         ),
     ],
@@ -291,7 +291,7 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     recipe = locked_recipe(catalog, path)
     if recipe.track_sources:
         git_upstream(git_repository(path.parent), tmp_path / "origin.git")
-    library = PackageInput(Ref("demo.techlib.tech.library/2.0"), types=("rtl", "techlib"))
+    library = PackageInput(Ref("demo.techlib.tech.library/2.0"), pkg_types=("rtl", "techlib"))
     newer = publish(catalog, FIXTURE_RECIPE, library).ref
     assert original != newer
 
@@ -301,7 +301,7 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     with pytest.raises(Conflict):
         Graph(
             catalog,
-            PackageInput(Ref("demo.consumer/1.0"), types=("fixture",)),
+            PackageInput(Ref("demo.consumer/1.0"), pkg_types=("fixture",)),
             dependencies=(primary.ref, newer),
         )
 
@@ -320,7 +320,7 @@ def test_external_memory_model_with_a_manifest(
         tmp_path / "memory",
         Ref("demo.memory.mem.result/1.0"),
         "    track_sources = False\n"
-        "    types = ('compiled-memory',)\n"
+        "    pkg_types = ('rtl', 'compiled-memory')\n"
         '    outputs = "outputs.yaml"\n',
     )
     (path.parent / "rtl").mkdir()

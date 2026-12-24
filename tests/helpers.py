@@ -47,7 +47,7 @@ def release(
             "team_id": "demo",
             "manifest": manifest or {},
         },
-        types=("fixture",),
+        pkg_types=("fixture",),
     )
 
 
@@ -55,7 +55,7 @@ def run(name: str, *, type_id: str = RunTypeId.SYNTHESIS) -> Record:
     return Record(
         Ref(f"flow.{name}.run/1.0"),
         {"type_id": type_id, "purpose": "synthesis", "details": {"array": [3, 1, 2]}},
-        types=("fixture",),
+        pkg_types=("fixture",),
     )
 
 
@@ -95,16 +95,18 @@ def local_record(
         record.payload,
         source,
         dict(record.files) if files is None else files,
-        types=record.types,
+        pkg_types=record.pkg_types,
     )
 
 
 def rtl_recipe(ref: Ref, fields: str = "") -> str:
     """Write small standalone recipe declarations for inline RTL fixtures."""
+    if "pkg_types =" not in fields:
+        fields = "    pkg_types = ('rtl',)\n" + fields
     return (
-        "from vectra.api import RtlRecipe\n"
+        "from vectra.api import PackageRecipe\n"
         "\n"
-        "class Recipe(RtlRecipe):\n"
+        "class Recipe(PackageRecipe):\n"
         f"    name = {ref.package_name!r}\n"
         f"    version = {ref.version!r}\n"
         f"{fields}"

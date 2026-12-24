@@ -39,7 +39,7 @@ def _entry(dep: Dependency, scope: str, *, direct: bool) -> dict[str, object]:
     item: dict[str, object] = {
         "ref": str(record.ref),
         **record.ref.to_dict(),
-        "types": list(record.types),
+        "pkg_types": list(record.pkg_types),
         "scope": scope,
         "direct": direct,
         "artifacts": _artifacts(dep),
@@ -61,7 +61,7 @@ def install(
     groups: dict[str, list[dict[str, object]]] = {}
     for dep, scope, direct in graph.installation_inputs():
         entry = _entry(dep, scope, direct=direct)
-        for group in dep.record.types:
+        for group in dep.record.pkg_types:
             # Keep each group self-contained without YAML aliases.
             groups.setdefault(group, []).append(deepcopy(entry))
 

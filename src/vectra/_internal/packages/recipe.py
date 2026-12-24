@@ -134,14 +134,14 @@ class StoredRecipe:
         value = self._metadata
         if any(name in value for name in ("source", "source_path", "scm")):
             raise ValueError("Git source must be stored in Conan SCM metadata")
-        if "types" not in value:
+        if "pkg_types" not in value:
             raise InvalidPackage(
-                "Missing package types. Republish the package with explicit types."
+                "Missing package types. Republish the package with explicit pkg_types."
             )
         return Record(
             expected,
             value["payload"],
-            types=package_types(value["types"]),
+            pkg_types=package_types(value["pkg_types"]),
             file_names=self._read_file_names(value.get("files", [])),
             has_source=has_source,
             _external_files=self._read_external_files(value.get("external_files", {})),

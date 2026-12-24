@@ -18,7 +18,6 @@ from .._internal.rtl.formats import as_yaml, file_list
 from .._internal.rtl.inputs import BuildContext, source_list
 from .._internal.rtl.model import SourceList
 from .._internal.rtl.simulation import XceliumMode, run_simulation
-from ..api import RtlRecipe
 from ._completion import RtlTarget, RtlTop
 from ._options import (
     DevOption,
@@ -83,7 +82,7 @@ def requirements(
                         "ref": recipe.reference,
                         "requires": refs,
                         "artifacts": recipe.artifacts,
-                        "types": recipe.record.types,
+                        "pkg_types": recipe.record.pkg_types,
                     }
                 )
             )
@@ -141,7 +140,7 @@ def sources(  # noqa: PLR0913
     with command_errors():
         catalog = catalog_for_context(ctx)
         project = catalog.read_recipe(recipe)
-        if input_name is None and not isinstance(project, RtlRecipe):
+        if input_name is None and "rtl" not in project.pkg_types:
             raise InvalidPackage("Specify --input NAME to select an RTL input")
         if fmt not in ("yaml", "f"):
             raise InvalidPackage("Choose --format f or yaml")
@@ -182,7 +181,7 @@ def _add_xcelium_mode(commands: typer.Typer, mode: XceliumMode) -> None:
         with command_errors():
             catalog = catalog_for_context(ctx)
             project = catalog.read_recipe(recipe)
-            if not isinstance(project, RtlRecipe):
+            if "rtl" not in project.pkg_types:
                 raise InvalidPackage("Simulation requires an RTL project")
             data = source_list(
                 catalog,

@@ -1,10 +1,13 @@
-from vectra.api import RtlRecipe
+from vectra.api import PackageRecipe
 
 
-class Recipe(RtlRecipe):
+class Recipe(PackageRecipe):
     name = "demo.soc"
     version = "1.0"
-    types = ("hard-macro",)
+    pkg_types = (
+        "rtl",
+        "hard-macro",
+    )
     # Optional CPU layout for local physical checks.
     test_requires = "demo.cpu.be.result/3.0"
     requires = (

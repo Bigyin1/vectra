@@ -3,7 +3,7 @@ from vectra.api import PackageRecipe
 
 class Recipe(PackageRecipe):
     name = "demo.cpu.be.result"
-    types = ("pnr",)
+    pkg_types = ("pnr",)
     version = "3.0"
     outputs = "outputs.yaml"
 

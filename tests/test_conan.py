@@ -35,7 +35,7 @@ def record(
             ".".join(part for part in ("soc", name, kind, package_type) if part), version
         ),
         {"files": [f"{name}.{kind}"]},
-        types=("fixture",),
+        pkg_types=("fixture",),
     )
 
 
@@ -203,7 +203,7 @@ def test_corrupt_recipe_is_an_error(conan_catalog: Catalog, damage: str) -> None
     if damage == "missing":
         del data["vectra"]
     elif damage == "invalid-types":
-        data["vectra"]["types"] = "wrong"
+        data["vectra"]["pkg_types"] = "wrong"
     else:
         data["vectra"]["files"] = ["../escape"]
     path.write_text("invalid: [" if damage == "invalid-yaml" else yaml.safe_dump(data))

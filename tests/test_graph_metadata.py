@@ -19,20 +19,20 @@ def test_metadata_access_reads_the_captured_diamond_without_io(catalog: Catalog)
     leaf = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.leaf.rtl/1.0"), types=("fixture",)),
+        PackageInput(Ref("soc.leaf.rtl/1.0"), pkg_types=("fixture",)),
     )
     parent = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.parent.rtl/1.0"), types=("fixture",)),
+        PackageInput(Ref("soc.parent.rtl/1.0"), pkg_types=("fixture",)),
         dependencies=(leaf.ref,),
     )
-    local = PackageInput(Ref("soc.top.rtl/1.0"), {"root": True}, types=("fixture",))
+    local = PackageInput(Ref("soc.top.rtl/1.0"), {"root": True}, pkg_types=("fixture",))
     graph = Graph(catalog, local, dependencies=(parent.ref, leaf.ref))
     newer = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(leaf.ref.without_revision(), {"generation": 2}, types=("fixture",)),
+        PackageInput(leaf.ref.without_revision(), {"generation": 2}, pkg_types=("fixture",)),
         seed=True,
     )
     with patch.object(

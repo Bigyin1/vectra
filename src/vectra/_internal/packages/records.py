@@ -28,18 +28,16 @@ class DirectoryRole(TypedDict):
 ArtifactRoles: TypeAlias = dict[str, list[str] | DirectoryRole]
 
 
-def package_types(value: object, *, rtl: bool = False) -> tuple[str, ...]:
+def package_types(value: object) -> tuple[str, ...]:
     """Normalize recipe declarations and published type lists in declaration order."""
     if not isinstance(value, (list, tuple)):
-        raise InvalidPackage("Expected types to be a list or tuple of strings")
+        raise InvalidPackage("Expected pkg_types to be a list or tuple of strings")
     if any(not isinstance(item, str) or not item or item != item.strip() for item in value):
         raise InvalidPackage("Package types must be nonempty strings without surrounding spaces")
     if len(value) != len(set(value)):
         raise InvalidPackage("Duplicate package types")
-    if rtl and "rtl" not in value:
-        return ("rtl", *value)
     if not value:
-        raise InvalidPackage("Declare at least one package type in types")
+        raise InvalidPackage("Declare at least one package type in pkg_types")
     return tuple(value)
 
 
@@ -70,11 +68,11 @@ class Record:
         *,
         file_names: tuple[str, ...] = (),
         has_source: bool = False,
-        types: tuple[str, ...],
+        pkg_types: tuple[str, ...],
         _external_files: Mapping[str, Path] | None = None,
         _is_editable: bool = False,
     ) -> None:
-        self._types = types
+        self._pkg_types = pkg_types
         self._ref = ref
         self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
         self._packaged_names = tuple(sorted(file_names))
@@ -96,14 +94,16 @@ class Record:
         return self._payload
 
     @property
-    def types(self) -> tuple[str, ...]:
+    def pkg_types(self) -> tuple[str, ...]:
         """Groups this package contributes to in inputs.yaml."""
-        return self._types
+        return self._pkg_types
 
     @property
     def _allows_recipe_revisions(self) -> bool:
         """Only RTL design releases allow multiple recipe revisions per version."""
-        return "rtl" in self.types and not {"compiled-memory", "techlib"}.intersection(self.types)
+        return "rtl" in self.pkg_types and not {"compiled-memory", "techlib"}.intersection(
+            self.pkg_types
+        )
 
     @property
     def file_names(self) -> tuple[str, ...]:
@@ -125,7 +125,7 @@ class Record:
             self.file_names,
             self.has_source,
             self._external_files,
-            self.types,
+            self.pkg_types,
         )
 
     def __eq__(self, other: object) -> bool:
@@ -180,7 +180,7 @@ class Record:
         result: dict[str, JSON] = {
             "ref": self.ref.to_dict(),
             "payload": self.payload,
-            "types": self.types,
+            "pkg_types": self.pkg_types,
             "file_names": self.file_names,
             "has_source": self.has_source,
         }

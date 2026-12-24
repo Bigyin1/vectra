@@ -35,7 +35,7 @@ export function packageSource(
         const label = nested ? name : name.slice(name.indexOf('/') + 1);
         const item = query(label, nested ? 'package' : 'tag', async () => {
             const result = await client.requirements(ref, remote, signal);
-            item.tooltip = [result.ref, result.types.join(', ')].join('\n');
+            item.tooltip = [result.ref, result.pkg_types.join(', ')].join('\n');
             const path = [...ancestors, result.ref];
             const children = [
                 ...artifactItems(result.artifacts),

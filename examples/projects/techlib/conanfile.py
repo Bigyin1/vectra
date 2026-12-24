@@ -1,9 +1,12 @@
-from vectra.api import RtlRecipe
+from vectra.api import PackageRecipe
 
 
-class Recipe(RtlRecipe):
+class Recipe(PackageRecipe):
     name = "demo.techlib.tech.library"
     version = "1.0"
     track_sources = False
-    types = ("techlib",)
+    pkg_types = (
+        "rtl",
+        "techlib",
+    )
     outputs = "outputs.yaml"

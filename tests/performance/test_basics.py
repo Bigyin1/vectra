@@ -23,14 +23,16 @@ def test_cached_install(
 ) -> None:
     env = Sandbox(conan_server, tmp_path)
     env.publish(
-        env.package(Ref("demo.cpu.be.result/1.0"), types=("pnr",), files={"layout.gds": "layout"})
+        env.package(
+            Ref("demo.cpu.be.result/1.0"), pkg_types=("pnr",), files={"layout.gds": "layout"}
+        )
     )
     reader = env.new_catalog()
     recipe = tmp_path / "conanfile.py"
     recipe.write_text(
         "from vectra.api.recipes import PackageRecipe\n"
         "class Design(PackageRecipe):\n"
-        "    types = ('fixture',)\n"
+        "    pkg_types = ('fixture',)\n"
         "    name = 'demo.soc.be'\n"
         "    version = '1.0'\n"
         "    requires = 'demo.cpu.be.result/1.0'\n"

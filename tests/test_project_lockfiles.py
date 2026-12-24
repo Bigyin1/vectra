@@ -24,18 +24,18 @@ def test_project_lock_pins_publication_and_installation(
     dependency = publish(
         catalog,
         FIXTURE_RECIPE,
-        local_record(Record(Ref("soc.cpu.rtl/1.0"), types=("fixture",))),
+        local_record(Record(Ref("soc.cpu.rtl/1.0"), pkg_types=("fixture",))),
     )
     artifact = tmp_path / "cpu.lib"
     artifact.write_text("library(cpu) {}")
     project = Graph(
         catalog,
-        PackageInput(Ref("soc.cpu.be.lib-lef/4.0"), types=("fixture",)),
+        PackageInput(Ref("soc.cpu.be.lib-lef/4.0"), pkg_types=("fixture",)),
         dependencies=(dependency.ref,),
     )
     lockfile = project.create_lockfile(tmp_path / "project/conan.lock")
     original_lock = lockfile.read_bytes()
-    local = PackageInput(project.root_ref, types=("fixture",))
+    local = PackageInput(project.root_ref, pkg_types=("fixture",))
     record = publish(
         catalog,
         FIXTURE_RECIPE,
@@ -66,12 +66,12 @@ def test_conan_validates_the_supplied_project_lockfile(
     rtl = publish(
         catalog,
         FIXTURE_RECIPE,
-        local_record(Record(Ref("soc.cpu.rtl/1.0"), types=("fixture",))),
+        local_record(Record(Ref("soc.cpu.rtl/1.0"), pkg_types=("fixture",))),
     )
     macro = publish(
         catalog,
         FIXTURE_RECIPE,
-        local_record(Record(Ref("soc.cpu.be.lib-lef/4.0"), types=("fixture",))),
+        local_record(Record(Ref("soc.cpu.be.lib-lef/4.0"), pkg_types=("fixture",))),
         dependencies=(rtl.ref,),
     )
     project = Graph(catalog, local_record(macro), dependencies=(rtl.ref,))
@@ -88,7 +88,7 @@ def test_conan_validates_the_supplied_project_lockfile(
         )
     else:
         lockfile.write_text("not a Conan lockfile\n")
-    local = PackageInput(project.root_ref, types=("fixture",))
+    local = PackageInput(project.root_ref, pkg_types=("fixture",))
     with pytest.raises(exception):
         Graph(catalog, local, dependencies=project.requirements, lockfile=lockfile)
     assert catalog.get(macro.ref) == macro
@@ -96,13 +96,13 @@ def test_conan_validates_the_supplied_project_lockfile(
 
 def test_empty_project_lockfile(tmp_path: Path, *, catalog: Catalog) -> None:
     catalog = Catalog(catalog._client.home)
-    root = Record(Ref("soc.root.rtl/1.0"), types=("fixture",))
+    root = Record(Ref("soc.root.rtl/1.0"), pkg_types=("fixture",))
     project = Graph(catalog, local_record(root))
     lockfile = project.create_lockfile(tmp_path / "empty/conan.lock")
     empty_lock = lockfile.read_bytes()
     root = publish(catalog, FIXTURE_RECIPE, local_record(root), lockfile=lockfile)
     assert project.root_ref == root.ref.without_revision() and project.records == ()
-    consumer = Record(Ref("soc.consumer.rtl/1.0"), types=("fixture",))
+    consumer = Record(Ref("soc.consumer.rtl/1.0"), pkg_types=("fixture",))
     Graph(catalog, local_record(consumer), dependencies=(root.ref,)).create_lockfile(lockfile)
     project.create_lockfile(lockfile)
     assert lockfile.read_bytes() == empty_lock
@@ -110,9 +110,13 @@ def test_empty_project_lockfile(tmp_path: Path, *, catalog: Catalog) -> None:
 
 @pytest.mark.parametrize("published", [False, True])
 def test_explicit_lockfile_must_exist(catalog: Catalog, tmp_path: Path, published: bool) -> None:
-    dependency = PackageInput(Ref("soc.cpu.rtl/1.0"), types=("fixture",))
+    dependency = PackageInput(Ref("soc.cpu.rtl/1.0"), pkg_types=("fixture",))
     first = publish(catalog, FIXTURE_RECIPE, dependency)
-    root = dependency.ref if published else PackageInput(Ref("soc.top.rtl/1.0"), types=("fixture",))
+    root = (
+        dependency.ref
+        if published
+        else PackageInput(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",))
+    )
     requirements = () if published else (dependency.ref,)
     path = tmp_path / "new-project/project.lock"
     with pytest.raises(InvalidPackage, match="Lockfile doesn't exist"):
@@ -132,4 +136,6 @@ def test_an_existing_directory_cannot_be_ignored_as_a_missing_lockfile(
     catalog: Catalog, tmp_path: Path
 ) -> None:
     with pytest.raises(CatalogError):
-        Graph(catalog, PackageInput(Ref("soc.top.rtl/1.0"), types=("fixture",)), lockfile=tmp_path)
+        Graph(
+            catalog, PackageInput(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",)), lockfile=tmp_path
+        )

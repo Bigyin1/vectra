@@ -22,7 +22,7 @@ def test_materialize_uses_published_requirements_without_project_lock(
     rtl = publish(
         catalog,
         FIXTURE_RECIPE,
-        local_record(Record(Ref("soc.cpu.rtl/1.0"), types=("fixture",))),
+        local_record(Record(Ref("soc.cpu.rtl/1.0"), pkg_types=("fixture",))),
     )
     artifact = tmp_path / "cpu.lib"
     artifact.write_text("library(cpu) {}")
@@ -30,14 +30,14 @@ def test_materialize_uses_published_requirements_without_project_lock(
         catalog,
         FIXTURE_RECIPE,
         local_record(
-            Record(Ref("soc.cpu.be.lib-lef/4.0"), types=("fixture",)),
+            Record(Ref("soc.cpu.be.lib-lef/4.0"), pkg_types=("fixture",)),
             files={"cpu.lib": artifact},
         ),
         dependencies=(rtl.ref,),
     )
     project = Graph(
         catalog,
-        local_record(Record(Ref("soc.top.rtl/1.0"), types=("fixture",))),
+        local_record(Record(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",))),
         dependencies=(record.ref,),
     )
     lock = project.create_lockfile(tmp_path / "conan.lock") if locked else None

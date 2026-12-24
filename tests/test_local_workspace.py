@@ -78,9 +78,12 @@ def test_native_recipe_reads_project_edits_without_sync(
     assert old.requirements == () and old.record.payload is None
 
 
-@pytest.mark.parametrize("base", ["PackageRecipe", "RtlRecipe"])
+@pytest.mark.parametrize("consumer_types", [("consumer",), ("rtl", "consumer")])
 def test_local_source_and_missing_artifact_paths_come_from_recipe(
-    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str
+    catalog: Catalog,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    consumer_types: tuple[str, ...],
 ) -> None:
     directory = tmp_path / "cpu"
     ref = local_package(directory)
@@ -100,8 +103,8 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
     assert not artifact.exists()
     path = workspace.path.parent / "conanfile.py"
     path.write_text(
-        f"from vectra.api import {base}\nclass Consumer({base}):\n"
-        "    types = ('consumer',)\n"
+        "from vectra.api import PackageRecipe\nclass Consumer(PackageRecipe):\n"
+        f"    pkg_types = {consumer_types!r}\n"
         "    name = 'soc.cpu.be'\n    version = '1.0'\n"
         f"    requires = '{ref}'\n"
     )
@@ -117,7 +120,7 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
     (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
     assert (
         entry["name"] == ref.package_name
-        and entry["types"] == ["rtl"]
+        and entry["pkg_types"] == ["rtl"]
         and "type" not in entry
         and "revision" not in entry
     )
@@ -188,7 +191,7 @@ def test_local_consumer_gets_editable_dependencies_automatically(
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
-    root = PackageInput(Ref("soc.top.rtl/1.0"), types=("fixture",))
+    root = PackageInput(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",))
     graph = Graph(catalog, root, dependencies=(ref,))
     assert graph.records[0].source == directory
 
@@ -218,7 +221,7 @@ def test_short_name_with_underscore_is_native_editable(
     assert workspace.members == {ref: directory}
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(
-        catalog, PackageInput(Ref("soc.top.rtl/1.0"), types=("fixture",)), dependencies=(ref,)
+        catalog, PackageInput(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",)), dependencies=(ref,)
     )
     installed = graph.records[0]
     assert installed.ref == ref and installed.source == directory
@@ -232,7 +235,7 @@ def test_installed_directory_tracks_local_dft_output(
     directory.mkdir()
     (directory / "conanfile.py").write_text(
         "from vectra.api import PackageRecipe\nclass Dft(PackageRecipe):\n"
-        "    types = ('dft-rtl',)\n"
+        "    pkg_types = ('dft-rtl',)\n"
         "    name = 'soc.cpu.dft.output'\n    version = '1.0'\n"
         "    outputs = {'dft_rtl': {'directory': 'build/rtl'}}\n"
     )
@@ -242,7 +245,7 @@ def test_installed_directory_tracks_local_dft_output(
     path = workspace.path.parent / "conanfile.py"
     path.write_text(
         "from vectra.api import PackageRecipe\nclass Synth(PackageRecipe):\n"
-        "    types = ('synth',)\n"
+        "    pkg_types = ('synth',)\n"
         "    name = 'soc.cpu.be'\n    version = '1.0'\n"
         "    requires = 'soc.cpu.dft.output/1.0'\n"
     )
@@ -267,7 +270,7 @@ def test_synthesis_inputs_follow_workspace_edits(
         write_rtl_recipe(
             directory,
             Ref(f"soc.{name}.rtl/1.0"),
-            "    types = ('hard-macro',)\n",
+            "    pkg_types = ('rtl', 'hard-macro')\n",
         )
         (directory / f"{name}.sv").write_text(f"module {name}; endmodule\n")
         (directory / "sources.yaml").write_text(
@@ -278,7 +281,7 @@ def test_synthesis_inputs_follow_workspace_edits(
     recipe = project / "conanfile.py"
     recipe.write_text(
         "from vectra.api import PackageRecipe\nclass Synth(PackageRecipe):\n"
-        "    types = ('synth',)\n"
+        "    pkg_types = ('synth',)\n"
         "    name = 'soc.top.be.netlist'\n    version = '1.0'\n"
         "    def requirements(self):\n"
         "        self.build_input('soc.cpu.rtl/1.0')\n"

@@ -21,12 +21,12 @@ def test_published_graph_has_an_exact_root_without_a_consumer_node(catalog: Cata
     leaf = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.leaf.rtl/1.0"), types=("fixture",)),
+        PackageInput(Ref("soc.leaf.rtl/1.0"), pkg_types=("fixture",)),
     )
     root = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.top.rtl/1.0"), types=("fixture",)),
+        PackageInput(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",)),
         dependencies=(leaf.ref,),
     )
     graph = Graph(catalog, root.ref.without_revision())
@@ -50,14 +50,20 @@ def test_published_tree_installs_root_and_dependencies_in_one_batch(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref("soc.leaf.rtl/1.0"), source=checkout, files={"report": artifact}, types=("fixture",)
+            Ref("soc.leaf.rtl/1.0"),
+            source=checkout,
+            files={"report": artifact},
+            pkg_types=("fixture",),
         ),
     )
     root = publish(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref("soc.top.rtl/1.0"), source=checkout, files={"report": artifact}, types=("fixture",)
+            Ref("soc.top.rtl/1.0"),
+            source=checkout,
+            files={"report": artifact},
+            pkg_types=("fixture",),
         ),
         dependencies=(leaf.ref,),
     )
@@ -81,7 +87,7 @@ def test_published_tree_installs_root_and_dependencies_in_one_batch(
 def test_published_graph_and_lock_keep_the_root_revision(catalog: Catalog, tmp_path: Path) -> None:
     artifact = tmp_path / "report"
     artifact.write_text("first")
-    local = PackageInput(Ref("soc.top.rtl/1.0"), files={"report": artifact}, types=("fixture",))
+    local = PackageInput(Ref("soc.top.rtl/1.0"), files={"report": artifact}, pkg_types=("fixture",))
     first = publish(catalog, FIXTURE_RECIPE, local)
     graph = Graph(catalog, first.ref.without_revision())
     lock = graph.create_lockfile(tmp_path / "stored.lock")
@@ -102,7 +108,7 @@ def test_published_graph_and_lock_keep_the_root_revision(catalog: Catalog, tmp_p
 def test_recipe_changes_preserve_published_recipe_readability(
     catalog: Catalog, tmp_path: Path
 ) -> None:
-    local = PackageInput(Ref("soc.top.rtl/1.0"), types=("fixture",))
+    local = PackageInput(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",))
     first = publish(catalog, FIXTURE_RECIPE, local)
     recipe = tmp_path / "conanfile.py"
     recipe.write_text(FIXTURE_RECIPE.read_text() + "\n# Recipe documentation changed.\n")

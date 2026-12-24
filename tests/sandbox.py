@@ -30,7 +30,7 @@ class Sandbox(TestEnvironment):
         self,
         ref: Ref,
         *,
-        types: tuple[str, ...] | None = None,
+        pkg_types: tuple[str, ...] | None = None,
         source: Path | None = None,
         sources: Mapping[str, str | bytes | FixtureFile] | None = None,
         files: Mapping[str, str | bytes | FixtureFile] | None = None,
@@ -52,8 +52,10 @@ class Sandbox(TestEnvironment):
             source = git_repository(directory / "source", sources)
             git_upstream(source, directory / "upstream.git")
         paths = write_files(directory / "artifacts", files or {})
-        types = types or (("rtl",) if sources and "sources.yaml" in sources else ("fixture",))
-        return PackageInput(ref, source=source, files=paths, types=types)
+        pkg_types = pkg_types or (
+            ("rtl",) if sources and "sources.yaml" in sources else ("fixture",)
+        )
+        return PackageInput(ref, source=source, files=paths, pkg_types=pkg_types)
 
     def ref(
         self,

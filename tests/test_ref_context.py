@@ -27,10 +27,12 @@ def test_one_reference_can_be_used_with_distinct_catalogs(
 ) -> None:
     ref = Ref("soc.cpu.rtl/1.0")
     first = publish(
-        catalog, FIXTURE_RECIPE, PackageInput(ref, {"origin": "first"}, types=("fixture",))
+        catalog, FIXTURE_RECIPE, PackageInput(ref, {"origin": "first"}, pkg_types=("fixture",))
     )
     second = publish(
-        other_catalog, FIXTURE_RECIPE, PackageInput(ref, {"origin": "second"}, types=("fixture",))
+        other_catalog,
+        FIXTURE_RECIPE,
+        PackageInput(ref, {"origin": "second"}, pkg_types=("fixture",)),
     )
     assert catalog.info(ref).payload == {"origin": "first"}
     assert other_catalog.get(ref).payload == {"origin": "second"}

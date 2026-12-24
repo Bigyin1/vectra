@@ -8,9 +8,8 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from subprocess import SubprocessError
-from typing import TYPE_CHECKING
 
-from ....api import RtlRecipe
+from ....api import PackageRecipe
 from ... import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from ...errors import InvalidPackage
 from ...log_sections import error_detail, section, source_location
@@ -27,9 +26,6 @@ from ..sources.fileset import FileInputs, resolve_fileset
 from ..sources.manifest import SelectedTarget, SourcesManifest
 from ..sources.paths import SourcePaths
 
-if TYPE_CHECKING:
-    from ....api import PackageRecipe
-
 log = logging.getLogger(__name__)
 
 
@@ -44,19 +40,14 @@ def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSourc
             raise InvalidPackage(f"RTL component {local.ref} requires {PACKAGED_SOURCES_MANIFEST}")
         root = path.parent.resolve()
         manifest = SourcesManifest.load(root, manifest_path=path)
-    return ComponentSources(
-        root,
-        manifest,
-        target,
-        recipe if isinstance(recipe, RtlRecipe) else None,
-    )
+    return ComponentSources(root, manifest, target, recipe)
 
 
 def declared_sources(
     graph: Graph, record: Record, target: str | None, *, is_root: bool = False
 ) -> ComponentSources:
     native_recipe = graph.loaded_recipe(record.ref)
-    recipe = native_recipe if isinstance(native_recipe, RtlRecipe) else None
+    recipe = native_recipe if isinstance(native_recipe, PackageRecipe) else None
     root = graph.dependency(record.ref).source_directory()
     if root is None:
         raise InvalidPackage(f"RTL component {record.ref} requires {PACKAGED_SOURCES_MANIFEST}")
@@ -81,7 +72,7 @@ class ComponentSources:
     root: Path
     manifest: SourcesManifest
     target: str | None
-    recipe: RtlRecipe | None
+    recipe: PackageRecipe | None
     fixed_top: str | None = None
     overrides: tuple[TargetOverride, ...] = ()
     auto_incdirs: bool | None = None

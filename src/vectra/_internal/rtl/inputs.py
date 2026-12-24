@@ -18,7 +18,7 @@ from .ordering import sort_packages
 _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
-    from ...api import PackageRecipe, RtlRecipe
+    from ...api import PackageRecipe
     from ..config import RtlOptions
     from ..packages.catalog import Catalog
 
@@ -70,7 +70,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
 
 def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     catalog: Catalog,
-    project: RtlRecipe,
+    project: PackageRecipe,
     module: str | None = None,
     *,
     target: str = RtlTarget.SIM,

@@ -92,7 +92,7 @@ def _check_rtl_manifest(client: Catalog, project: Path) -> None:
     (backend,) = groups.pop("pnr")
     assert backend["scope"] == "dev"
     assert backend["name"] == "demo.cpu.be.result"
-    assert backend["types"] == ["pnr"] and backend["direct"]
+    assert backend["pkg_types"] == ["pnr"] and backend["direct"]
     assert backend["version"] == "3.0"
     assert backend["ref"] == f"demo.cpu.be.result/3.0#{backend['revision']}"
     assert Path(backend["artifacts"]["gds"][0]).is_file()
@@ -265,7 +265,7 @@ def _publish_layout(catalog: Catalog, directory: Path, shared: Path, *, inline: 
     declaration = outputs if inline else "release.yaml"
     path.write_text(
         "from vectra.api import PackageRecipe\n"
-        'class Layout(PackageRecipe):\n    types = ("layout",)\n'
+        'class Layout(PackageRecipe):\n    pkg_types = ("layout",)\n'
         '    name = "demo.foo.be.result"\n'
         f'    version = "2.0"\n    outputs = {declaration!r}\n'
     )
@@ -296,7 +296,7 @@ def test_external_and_optional_outputs(
     consumer = tmp_path / "conanfile.py"
     consumer.write_text(
         "from vectra.api.recipes import PackageRecipe\n"
-        'class Top(PackageRecipe):\n    types = ("consumer",)\n    name = "demo.top.be"\n'
+        'class Top(PackageRecipe):\n    pkg_types = ("consumer",)\n    name = "demo.top.be"\n'
         '    version = "1.0"\n    requires = "demo.foo.be.result/2.0"\n'
     )
     project = locked_recipe(client, consumer)
@@ -409,7 +409,7 @@ def test_outputs_reject_bad_selections(tmp_path: Path, spec: str) -> None:
     (tmp_path / "outputs.yaml").write_text(spec)
     with pytest.raises(InvalidPackage):
         collect_outputs(
-            PackageInput(Ref("demo.block.be/1.0"), types=("fixture",)), tmp_path, "outputs.yaml"
+            PackageInput(Ref("demo.block.be/1.0"), pkg_types=("fixture",)), tmp_path, "outputs.yaml"
         )
 
 
@@ -417,7 +417,7 @@ def test_directory_must_supply_packaged_files(tmp_path: Path) -> None:
     from vectra._internal.publication import PackageInput
     from vectra._internal.publication.outputs import collect_outputs
 
-    record = PackageInput(Ref("demo.block.dft.output/1.0"), types=("fixture",))
+    record = PackageInput(Ref("demo.block.dft.output/1.0"), pkg_types=("fixture",))
     outputs = {"dft_rtl": {"directory": "rtl"}}
     rtl = tmp_path / "rtl"
     with pytest.raises(InvalidPackage, match=r"Missing required directory.*dft_rtl"):

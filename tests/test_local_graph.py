@@ -21,7 +21,7 @@ def local_catalog(catalog: Catalog) -> Catalog:
 
 
 def record(name: str, version: str = "1.0") -> Record:
-    return Record(Ref(f"soc.{name}.rtl/{version}"), types=("fixture",))
+    return Record(Ref(f"soc.{name}.rtl/{version}"), pkg_types=("fixture",))
 
 
 def test_unpublished_consumer_resolves_shared_dependencies(local_catalog: Catalog) -> None:
@@ -32,7 +32,7 @@ def test_unpublished_consumer_resolves_shared_dependencies(local_catalog: Catalo
         publish(catalog, FIXTURE_RECIPE, local_record(branch), dependencies=(leaf.ref,))
         for branch in (left, right)
     )
-    root = Record(record("top").ref, {"local": ["working-tree"]}, types=("fixture",))
+    root = Record(record("top").ref, {"local": ["working-tree"]}, pkg_types=("fixture",))
     graph = Graph(local_catalog, local_record(root), dependencies=(left.ref, right.ref))
     assert {item.ref for item in graph.records} == {leaf.ref, left.ref, right.ref}
     assert set(graph.edges) == {
@@ -62,7 +62,7 @@ def test_local_data_overrides_published_root(local_catalog: Catalog) -> None:
     old = publish(catalog, FIXTURE_RECIPE, local_record(old))
     current = publish(catalog, FIXTURE_RECIPE, local_record(current))
     root = publish(catalog, FIXTURE_RECIPE, local_record(root), dependencies=(old.ref,))
-    local = Record(root.ref, {"local": True}, types=("fixture",))
+    local = Record(root.ref, {"local": True}, pkg_types=("fixture",))
     graph = Graph(catalog, local_record(local), dependencies=(current.ref,))
     assert graph.records == (current,)
     assert tuple(sorted(graph.edges)) == ((root.ref.without_revision(), current.ref),)

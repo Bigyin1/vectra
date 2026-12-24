@@ -6,7 +6,7 @@ Use any valid Conan name. Dots in a package name have no special meaning.
 
 ## Package types
 
-Declare one or more types on each `PackageRecipe`. Types are distinct,
+Declare one or more types in `pkg_types` on each `PackageRecipe`. Types are distinct,
 nonempty strings without surrounding spaces. Each type names one group
 in [`inputs.yaml`](#dependency-installation). Dots are optional and have no
 special meaning.
@@ -18,18 +18,19 @@ from vectra.api import PackageRecipe
 class Layout(PackageRecipe):
     name = "cpu-layout"
     version = "2.0"
-    types = ("pnr", "physical")
+    pkg_types = ("pnr", "physical")
     outputs = "outputs.yaml"
 ```
 
 This package appears in both `inputs.pnr` and `inputs.physical`.
-`RtlRecipe` adds `rtl` automatically. Declare additional types such as
-`soft-ip`, `hard-macro`, `compiled-memory` or `techlib` as needed.
+Include `rtl` explicitly to enable RTL commands and source list collection.
+You can combine it with `soft-ip`, `hard-macro`, `compiled-memory` or `techlib`.
 
-When migrating, replace `component_kind` and any groups inferred from names
-with explicit types. Republish packages that lack `vectra.types` in
-`conandata.yml` and refresh consumer lockfiles. Scripts should read
-`name` instead of `namespace`, `component`, `team` and `type`.
+When migrating, inherit from `PackageRecipe`, replace `types` or
+`component_kind` with `pkg_types` and add `rtl` explicitly to RTL packages.
+Republish packages that lack `vectra.pkg_types` in `conandata.yml` and
+refresh consumer lockfiles. Scripts can read `name` and `pkg_types` directly
+from each entry in `inputs.yaml`.
 
 ## Dependency scopes
 
@@ -44,7 +45,7 @@ with explicit types. Republish packages that lack `vectra.types` in
 [SoC RTL checks](../examples/projects/soc/rtl/conanfile.py) and required for
 [synthesis](../examples/projects/soc/backend/synth/conanfile.py).
 
-`PackageRecipe` and `RtlRecipe` provide `self.build_input(ref)` as shorthand
+`PackageRecipe` provides `self.build_input(ref)` as shorthand
 for the private host requirement `self.requires(ref, visible=False)`. Use the full call
 for extra arguments such as `options`. Conan may still fetch private recipes
 when installing a published result, but normally skips their archives and
@@ -53,17 +54,18 @@ Git checkouts.
 ## RTL checkout
 
 ```python
-from vectra.api import RtlRecipe
+from vectra.api import PackageRecipe
 
 
-class Controller(RtlRecipe):
+class Controller(PackageRecipe):
     name = "demo.controller.rtl"
     version = "1.1"
-    types = ("hard-macro",)
+    pkg_types = ("rtl", "hard-macro")
     requires = ("demo.stdlib/1.0", "demo.cpu/1.0")
 ```
 
-- `RtlRecipe` tracks Git sources by default. Publish from a
+- `track_sources` defaults to `True` for packages declaring `rtl` and `False` for others.
+  You can set it explicitly in either case. Publish Git sources from a
   clean checkout with the commit available at the configured origin.
 - `vectra rtl sources --exclude-macros` skips `hard-macro` and `compiled-memory`
   branches after installation. Shared inputs reached elsewhere remain.
@@ -89,7 +91,7 @@ from vectra.api import PackageRecipe
 class Dft(PackageRecipe):
     name = "demo.soc.dft.output"
     version = "1.3"
-    types = ("dft-rtl",)
+    pkg_types = ("dft-rtl",)
     outputs = "outputs.yaml"
 
     def requirements(self):
@@ -105,7 +107,7 @@ artifacts:
 
 ## Outputs
 
-Both recipe bases accept `outputs = "outputs.yaml"` or an inline mapping such
+`PackageRecipe` accepts `outputs = "outputs.yaml"` or an inline mapping such
 as `outputs = {"dft_rtl": {"directory": "rtl"}}`. A file path is relative to
 the recipe directory. Only the YAML form uses the top-level `artifacts` key.
 
@@ -175,7 +177,7 @@ inputs:
   dft-rtl:
     - ref: "demo.soc.dft.output/1.3#abc123"
       name: demo.soc.dft.output
-      types: [dft-rtl]
+      pkg_types: [dft-rtl]
       version: "1.3"
       direct: true
       revision: abc123
@@ -241,13 +243,13 @@ package. Declare inputs that the producer incorporates into that RTL as
 private build dependencies.
 
 ```python
-from vectra.api import RtlRecipe
+from vectra.api import PackageRecipe
 
 
-class Cpu(RtlRecipe):
+class Cpu(PackageRecipe):
     name = "demo.cpu"
     version = "1.0"
-    types = ("hard-macro",)
+    pkg_types = ("rtl", "hard-macro")
     track_sources = False
     outputs = {"rtl": {"directory": "rtl"}}
 

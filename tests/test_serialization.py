@@ -28,9 +28,9 @@ def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog
             "numbers": [1, 1.0, -0.0, False, True, 2**100],
             "unicode": "Содержимое 💡",
         },
-        types=("fixture",),
+        pkg_types=("fixture",),
     )
-    execution = Record(run("run").ref, resources, types=("fixture",))
+    execution = Record(run("run").ref, resources, pkg_types=("fixture",))
     original = tuple(
         publish(catalog, FIXTURE_RECIPE, local_record(record)) for record in (a, execution)
     )
@@ -53,7 +53,7 @@ def test_invalid_envelopes(payload: str, *, catalog: Catalog) -> None:
 
 
 def test_minimal_record() -> None:
-    record = Record(Ref("demo.core.release/1.0"), types=("fixture",))
+    record = Record(Ref("demo.core.release/1.0"), pkg_types=("fixture",))
     assert record.payload is None
     assert json.loads(json.dumps(record.to_dict(), allow_nan=False))["ref"] == record.ref.to_dict()
     with pytest.raises(AttributeError):
@@ -67,7 +67,7 @@ def test_installed_paths_and_payload_are_detached_and_read_only(tmp_path: Path) 
         payload={"external": paths},
         file_names=("report",),
         has_source=True,
-        types=("fixture",),
+        pkg_types=("fixture",),
     )._with_contents(source=tmp_path / "source", files={"report": tmp_path / "report.txt"})
     paths.clear()
     output = json.loads(json.dumps(record.to_dict(), allow_nan=False))

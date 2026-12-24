@@ -16,7 +16,6 @@ from vectra._internal.packages.workspace import Workspace
 from vectra._internal.rtl.inputs import source_list
 from vectra._internal.rtl.inputs import testbench_sources as resolve_benches
 from vectra._internal.rtl.slang import run_slang
-from vectra.api.recipes import RtlRecipe
 from vectra.testing.configuration import configured_home
 
 _AUTO = RtlOptions(auto_incdirs=True)
@@ -102,7 +101,7 @@ def test_discovery_scans_the_package_without_compiling_headers(tmp_path: Path) -
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    assert isinstance(recipe, RtlRecipe)
+    assert "rtl" in recipe.pkg_types
     manual = source_list(catalog, recipe)
     assert manual.incdirs == (root / "manual",)
     manifest = root / "sources.yaml"

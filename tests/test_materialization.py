@@ -27,7 +27,7 @@ def test_files_are_available_on_fetch_and_source_is_optional(
         payload={"lef": str(tmp_path / "mounted/cpu.lef")},
         source=checkout,
         files={"timing.lib": artifact},
-        types=("fixture",),
+        pkg_types=("fixture",),
     )
     published = publish(catalog, FIXTURE_RECIPE, local)
     assert isinstance(published, Record)
@@ -53,7 +53,9 @@ def test_payload_only_record_does_not_install_a_binary(
     record = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.cpu.be.lib-lef/4.0"), payload={"paths": paths}, types=("fixture",)),
+        PackageInput(
+            Ref("soc.cpu.be.lib-lef/4.0"), payload={"paths": paths}, pkg_types=("fixture",)
+        ),
     )
     operations: list[str] = []
     run = catalog._client.run
@@ -77,10 +79,10 @@ def test_local_metadata_uses_names_and_record_decodes_package_paths(tmp_path: Pa
         payload={"lef": str(tmp_path / "nfs/cpu.lef")},
         source=tmp_path / "working-tree",
         files={"timing/cpu.lib": tmp_path / "output.lib"},
-        types=("fixture",),
+        pkg_types=("fixture",),
     )
     assert local._metadata() == {
-        "types": ["fixture"],
+        "pkg_types": ["fixture"],
         "payload": local.payload,
         "files": ["timing/cpu.lib"],
     }
@@ -95,7 +97,7 @@ def test_local_metadata_uses_names_and_record_decodes_package_paths(tmp_path: Pa
 
 def test_published_coordinates_come_from_conan(tmp_path: Path) -> None:
     ref = Ref("soc.cpu.be.lib-lef/1.0")
-    record = PackageInput(ref, types=("fixture",))
+    record = PackageInput(ref, pkg_types=("fixture",))
     LocalRecipe(record).write(tmp_path)
 
     stored = StoredRecipe(tmp_path, reference=str(ref)).record
@@ -104,7 +106,7 @@ def test_published_coordinates_come_from_conan(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("field", ["source", "source_path", "scm"])
 def test_package_source_metadata_belongs_to_conan(tmp_path: Path, field: str) -> None:
-    local = PackageInput(Ref("soc.cpu.rtl/1.0"), types=("fixture",))
+    local = PackageInput(Ref("soc.cpu.rtl/1.0"), pkg_types=("fixture",))
     LocalRecipe(local).write(tmp_path)
     path = tmp_path / "conandata.yml"
     data = yaml.safe_load(path.read_text())
@@ -120,7 +122,7 @@ def test_invalid_directory_role_reports_the_recipe_when_read(tmp_path: Path) -> 
         reference="demo.soc.dft.output/1.3",
         conan_data={
             "vectra": {
-                "types": ["dft-rtl"],
+                "pkg_types": ["dft-rtl"],
                 "payload": None,
                 "roles": {"dft_rtl": {"directory": 42}},
             }

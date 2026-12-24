@@ -1,5 +1,5 @@
 """Public declarations for project conanfiles."""
 
-from .recipes import PackageRecipe, RtlRecipe
+from .recipes import PackageRecipe
 
-__all__ = ["PackageRecipe", "RtlRecipe"]
+__all__ = ["PackageRecipe"]

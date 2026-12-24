@@ -9,7 +9,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ...api import RtlRecipe
+from ...api import PackageRecipe
 from .. import PACKAGED_SOURCES_MANIFEST
 from ..conan.graph import host_inputs, host_nodes, validate_graph
 from ..conan.types import NativeGraph, NativeNode, NativePackage, resolved_options
@@ -49,11 +49,15 @@ class Dependency:
     def source_directory(self) -> Path | None:
         """Prefer the installed RTL manifest over the recipe's source checkout."""
         record = self.record
-        if "rtl" in record.types:
+        if "rtl" in record.pkg_types:
             manifest = record.files.get(PACKAGED_SOURCES_MANIFEST)
             if manifest is not None:
                 return manifest.parent.resolve()
-            if isinstance(self.package, RtlRecipe) and not self.package.track_sources:
+            if (
+                record.is_editable
+                and isinstance(self.package, PackageRecipe)
+                and not self.package.track_sources
+            ):
                 return None
         if record.source is None:
             return None

@@ -58,7 +58,7 @@ def _stage(env: Sandbox, name: str, declarations: str) -> Path:
     path = folder / "conanfile.py"
     path.write_text(
         "from vectra.api import PackageRecipe\nclass Stage(PackageRecipe):\n"
-        "    types = ('dft-rtl',)\n"
+        "    pkg_types = ('dft-rtl',)\n"
         f"    name = 'demo.{name}'\n    version = '1.0'\n"
         "    outputs = {'result': 'result.txt'}\n" + declarations
     )
@@ -101,7 +101,7 @@ def test_browse_published_requirements_without_installing(
         )
         assert json.loads(leaf.stdout) == {
             "ref": core,
-            "types": ["rtl"],
+            "pkg_types": ["rtl"],
             "requires": [],
             "artifacts": {"result": ["result"]},
         }
@@ -123,7 +123,7 @@ def test_tree_and_package_search_share_published_artifacts(
     producer = tmp_path / "conanfile.py"
     producer.write_text(
         "from vectra.api import PackageRecipe\nclass Bundle(PackageRecipe):\n"
-        "    types = ('fixture',)\n"
+        "    pkg_types = ('fixture',)\n"
         "    name = 'lab.bundle'\n    version = '1.0'\n"
         f"    outputs = {outputs!r}\n"
     )
@@ -177,7 +177,7 @@ def _publish_complete_macro(env: Sandbox) -> None:
     recipe = write_rtl_recipe(
         env.root / "cpu",
         Ref("demo.cpu/1.0"),
-        """    types = ("hard-macro",)
+        """    pkg_types = ("rtl", "hard-macro")
     track_sources = False
     outputs = {"rtl": {"directory": "rtl"}}
 

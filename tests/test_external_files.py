@@ -32,7 +32,7 @@ def test_external_only_package_needs_neither_mount_nor_binary_archive(
             Ref("soc.cpu.be.result/1.0"),
             files=files,
             external_names=frozenset(files),
-            types=("fixture",),
+            pkg_types=("fixture",),
         ),
     )
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
@@ -67,7 +67,7 @@ def test_mixed_package_resolves_both_paths_and_installs_only_embedded_files(
             payload={"stage": "route"},
             files={"run.log": report, "gds": layout},
             external_names=frozenset({"gds"}),
-            types=("fixture",),
+            pkg_types=("fixture",),
         ),
     )
     recipe_folder = catalog._package(published.ref).recipe().directory
@@ -102,7 +102,7 @@ def test_external_path_changes_require_a_new_version(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            ref, files={"gds": previous_path}, external_names=external_names, types=("fixture",)
+            ref, files={"gds": previous_path}, external_names=external_names, pkg_types=("fixture",)
         ),
     )
     current = publish(
@@ -112,7 +112,7 @@ def test_external_path_changes_require_a_new_version(
             Ref("soc.cpu.be.result/2.0"),
             files={"gds": current_path},
             external_names=external_names,
-            types=("fixture",),
+            pkg_types=("fixture",),
         ),
     )
     assert previous.ref.revision is not None
@@ -141,7 +141,7 @@ def test_invalid_external_file_metadata_is_rejected_before_publication(
         Ref("soc.cpu.be.result/1.0"),
         files={"gds": path},
         external_names=frozenset({"gds" if invalid == "relative" else "other"}),
-        types=("fixture",),
+        pkg_types=("fixture",),
     )
 
     with pytest.raises(InvalidPackage, match=message):

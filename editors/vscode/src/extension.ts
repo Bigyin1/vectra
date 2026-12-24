@@ -196,7 +196,7 @@ class Explorer {
         if (!action) { return; }
         const args = [...action.args];
         const tool = args[0];
-        if (tool === 'rtl' && tree?.recipe === 'package') {
+        if (tool === 'rtl' && tree && !tree.root.pkg_types.includes('rtl')) {
             const names = rtlInputs(tree);
             if (!names.length) { throw new Error('No RTL inputs in this recipe.'); }
             const input = await window.showQuickPick(names, { title: 'Choose an RTL input' });

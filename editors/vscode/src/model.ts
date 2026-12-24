@@ -5,7 +5,7 @@ export type Artifacts = Record<string, string[] | { directory: string }>;
 
 export interface Dependency {
     ref: string;
-    types: string[];
+    pkg_types: string[];
     scope: 'runtime' | 'build' | 'dev' | 'tool' | null;
     options: Record<string, string>;
     editable: boolean;
@@ -15,7 +15,6 @@ export interface Dependency {
 }
 
 export interface RecipeTree {
-    recipe: 'rtl' | 'package';
     output_manifest: string | null;
     root: Dependency;
 }
@@ -42,7 +41,7 @@ export function packagePattern(text: string): string {
 export interface PublishedRequirements {
     ref: string;
     requires: string[];
-    types: string[];
+    pkg_types: string[];
     artifacts: Artifacts;
 }
 
@@ -77,7 +76,7 @@ export function groupVersions(data: Record<string, Record<string, unknown>>) {
 
 export function packageDetails(node: Dependency) {
     const options = Object.entries(node.options).map(([key, value]) => key + '=' + value);
-    return [node.scope, node.types.join(', '), node.editable && 'editable', node.repeated && 'shared', ...options]
+    return [node.scope, node.pkg_types.join(', '), node.editable && 'editable', node.repeated && 'shared', ...options]
         .filter(Boolean).join(' · ');
 }
 
@@ -89,7 +88,7 @@ export function rtlInputs(tree: RecipeTree) {
     const names = new Set<string>();
     function visit(node: Dependency) {
         if (node.scope === 'tool') { return; }
-        if (node.types.includes('rtl')) { names.add(node.ref.split('/')[0]); }
+        if (node.pkg_types.includes('rtl')) { names.add(node.ref.split('/')[0]); }
         node.children.forEach(visit);
     }
     tree.root.children.forEach(visit);
@@ -101,13 +100,15 @@ export function recipeActions(tree?: RecipeTree): CommandEntry[] {
         { label: 'Install inputs', icon: 'cloud-download', args: ['install'] },
         { label: 'Refresh lockfile', icon: 'lock', args: ['lock'] },
     ];
-    if (!tree || (tree.recipe !== 'rtl' && !rtlInputs(tree).length)) {
+    if (!tree) { return commands; }
+    const isRtl = tree.root.pkg_types.includes('rtl');
+    if (!isRtl && !rtlInputs(tree).length) {
         return commands;
     }
     const rtl: CommandEntry[] = [
         { label: 'Export file list', icon: 'list-ordered', args: ['rtl', 'sources'] },
     ];
-    if (tree.recipe === 'rtl') {
+    if (isRtl) {
         rtl.push(
             { label: 'Slang', icon: 'checklist', args: ['slang'] },
             {

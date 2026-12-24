@@ -61,14 +61,14 @@ def test_open_keeps_declared_exact_version_in_editable_recipe(
 ) -> None:
     assert git_origin.is_dir()
     dependency = Ref("shared.stdlib/1.2")
-    chosen = publish(catalog, FIXTURE_RECIPE, PackageInput(dependency, types=("fixture",)))
+    chosen = publish(catalog, FIXTURE_RECIPE, PackageInput(dependency, pkg_types=("fixture",)))
     path = checkout / "conanfile.py"
     declaration = f"    requires = ({str(dependency)!r},)\n"
     git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl/1.0"), declaration)}, push=True)
     cpu = catalog.publish(locked_recipe(catalog, path, commit=True))
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.open(cpu.ref)
-    publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("shared.stdlib/1.3"), types=("fixture",)))
+    publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("shared.stdlib/1.3"), pkg_types=("fixture",)))
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, cpu.ref.without_revision())
     assert graph.requirements == (chosen.ref,)
@@ -113,7 +113,7 @@ def test_mixed_graph_batches_cached_and_editable_packages(
     parent = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.parent.rtl/1.0"), source=checkout, types=("fixture",)),
+        PackageInput(Ref("soc.parent.rtl/1.0"), source=checkout, pkg_types=("fixture",)),
         dependencies=(rtl.ref,),
     )
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
@@ -168,7 +168,7 @@ def test_workspace_consumer_can_save_and_reuse_native_lockfile(
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(rtl.ref)
     monkeypatch.chdir(workspace.path.parent)
-    local = PackageInput(Ref("soc.top.rtl/1.0"), types=("fixture",))
+    local = PackageInput(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",))
     graph = Graph(catalog, local, dependencies=(rtl.ref.without_revision(),))
     lock = graph.create_lockfile(tmp_path / "project.lock")
     locked = Graph(catalog, local, dependencies=(rtl.ref.without_revision(),), lockfile=lock)
@@ -178,7 +178,7 @@ def test_workspace_consumer_can_save_and_reuse_native_lockfile(
 
 def test_open_without_repository_source_is_rejected(catalog: Catalog, tmp_path: Path) -> None:
     record = publish(
-        catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.meta.data/1.0"), types=("fixture",))
+        catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.meta.data/1.0"), pkg_types=("fixture",))
     )
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     with pytest.raises(InvalidPackage, match="no repository source"):

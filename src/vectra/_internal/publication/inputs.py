@@ -31,7 +31,7 @@ class PackageInput:
     source: Path | None = None
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
-    types: tuple[str, ...] = field(kw_only=True)
+    pkg_types: tuple[str, ...] = field(kw_only=True)
     roles: ArtifactRoles = field(default_factory=dict)
 
     @property
@@ -45,7 +45,7 @@ class PackageInput:
         external = {name: self.files[name] for name in self.external_names}
         _validate_external_files(external, packaged)
         value: dict[str, JSON] = {"payload": self.payload}
-        value["types"] = package_types(self.types)
+        value["pkg_types"] = package_types(self.pkg_types)
         if self.roles:
             value["roles"] = cast(JSON, self.roles)
         if packaged:

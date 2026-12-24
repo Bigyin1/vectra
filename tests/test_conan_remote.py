@@ -43,8 +43,8 @@ def remote_catalog(tmp_path: Path) -> Iterator[Catalog]:
 def test_remote_round_trip_external_ci_and_cache_independence(
     remote_catalog: Catalog, tmp_path: Path
 ) -> None:
-    rtl = Record(Ref("soc.cpu.rtl/1.0"), {"source": "cpu.sv"}, types=("fixture",))
-    be = Record(Ref("soc.cpu.be.lib-lef/4.0"), {"source": "cpu.lib"}, types=("fixture",))
+    rtl = Record(Ref("soc.cpu.rtl/1.0"), {"source": "cpu.sv"}, pkg_types=("fixture",))
+    be = Record(Ref("soc.cpu.be.lib-lef/4.0"), {"source": "cpu.lib"}, pkg_types=("fixture",))
     rtl = publish(remote_catalog, FIXTURE_RECIPE, local_record(rtl))
     be = publish(remote_catalog, FIXTURE_RECIPE, local_record(be), dependencies=(rtl.ref,))
     assert publish(remote_catalog, FIXTURE_RECIPE, local_record(rtl)) == rtl
@@ -59,7 +59,7 @@ def test_remote_round_trip_external_ci_and_cache_independence(
     reader = Catalog(configured_home(home), remote="catalog")
     assert reader.get(Ref.from_fields(**be.ref.to_dict())).payload == {"source": "cpu.lib"}
     assert graph_json(resolve_published(reader, be.ref)) == graph_json(original_graph)
-    new_rtl = Record(Ref("soc.cpu.rtl/2.0"), types=("fixture",))
+    new_rtl = Record(Ref("soc.cpu.rtl/2.0"), pkg_types=("fixture",))
     external = tmp_path / "ci"
     LocalRecipe(local_record(new_rtl)).write(external)
     create_lockfile(remote_catalog, external)
@@ -77,7 +77,7 @@ def test_remote_round_trip_external_ci_and_cache_independence(
 def test_cached_package_is_not_published_until_remote_upload_succeeds(
     remote_catalog: Catalog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    record = Record(Ref("soc.cpu.rtl/1.0"), {"source": "cpu.sv"}, types=("fixture",))
+    record = Record(Ref("soc.cpu.rtl/1.0"), {"source": "cpu.sv"}, pkg_types=("fixture",))
     catalog = remote_catalog
 
     def reject_upload(reference: str) -> None:
@@ -101,7 +101,7 @@ def test_remote_keeps_artifacts_and_fetches_sources_from_git_on_demand(
 ) -> None:
     # The isolated test server deliberately accepts a local SCM URL.
     (remote_catalog._client.home / "global.conf").write_text("core.scm:local_url=allow\n")
-    dependency = Record(Ref("tools.flow.run/1.0"), types=("fixture",))
+    dependency = Record(Ref("tools.flow.run/1.0"), pkg_types=("fixture",))
     dependency = publish(remote_catalog, FIXTURE_RECIPE, local_record(dependency))
     artifact = tmp_path / "cpu.lib"
     artifact.write_text("library(cpu) {}")
@@ -109,7 +109,7 @@ def test_remote_keeps_artifacts_and_fetches_sources_from_git_on_demand(
         remote_catalog,
         FIXTURE_RECIPE,
         local_record(
-            Record(Ref("soc.cpu.be.lib-lef/1.0"), {"corner": "tt"}, types=("fixture",)),
+            Record(Ref("soc.cpu.be.lib-lef/1.0"), {"corner": "tt"}, pkg_types=("fixture",)),
             source=checkout,
             files={"cpu.lib": artifact},
         ),
@@ -146,7 +146,7 @@ def test_remote_keeps_artifacts_and_fetches_sources_from_git_on_demand(
 def test_one_configured_remote_is_used_automatically(
     remote_catalog: Catalog, tmp_path: Path
 ) -> None:
-    record = Record(Ref("soc.automatic.rtl/1.0"), types=("fixture",))
+    record = Record(Ref("soc.automatic.rtl/1.0"), pkg_types=("fixture",))
     publisher = remote_catalog
     assert remote_catalog._client.remote == "catalog"
     record = publish(publisher, FIXTURE_RECIPE, local_record(record))
@@ -159,16 +159,16 @@ def test_one_configured_remote_is_used_automatically(
 def test_local_revision_does_not_override_remote_dependency(
     remote_catalog: Catalog, tmp_path: Path
 ) -> None:
-    rtl = Record(Ref("soc.cpu.rtl/1.0"), types=("fixture",))
+    rtl = Record(Ref("soc.cpu.rtl/1.0"), pkg_types=("fixture",))
     rtl = publish(remote_catalog, FIXTURE_RECIPE, local_record(rtl))
     # A conflicting local-only revision must never enter published requirements.
     rogue = tmp_path / "local-only-revision"
-    LocalRecipe(local_record(Record(rtl.ref, {"local-only": True}, types=("fixture",)))).write(
+    LocalRecipe(local_record(Record(rtl.ref, {"local-only": True}, pkg_types=("fixture",)))).write(
         rogue
     )
     create_lockfile(remote_catalog, rogue)
     export_recipe(remote_catalog, rogue)
-    another_be = Record(Ref("soc.cpu.be.lib-lef/5.0"), types=("fixture",))
+    another_be = Record(Ref("soc.cpu.be.lib-lef/5.0"), pkg_types=("fixture",))
     another_be = publish(
         remote_catalog, FIXTURE_RECIPE, local_record(another_be), dependencies=(rtl.ref,)
     )
@@ -187,12 +187,12 @@ def test_warm_operations_do_not_redownload_recipes(
     leaf = publish(
         remote_catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.leaf.rtl/1.0"), types=("fixture",)),
+        PackageInput(Ref("soc.leaf.rtl/1.0"), pkg_types=("fixture",)),
     )
     root = publish(
         remote_catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.root.rtl/1.0"), files={"report": artifact}, types=("fixture",)),
+        PackageInput(Ref("soc.root.rtl/1.0"), files={"report": artifact}, pkg_types=("fixture",)),
         dependencies=(leaf.ref,),
     )
     calls: list[tuple[str, ...]] = []
@@ -225,19 +225,21 @@ def test_remote_latest_and_locked_graphs_survive_new_revisions(
 ) -> None:
     logical = Ref("soc.cpu.rtl/1.0")
     first = publish(
-        remote_catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 1}, types=("fixture",))
+        remote_catalog,
+        FIXTURE_RECIPE,
+        PackageInput(logical, {"generation": 1}, pkg_types=("fixture",)),
     )
     home = configured_home(tmp_path / "revision-reader")
     shutil.copyfile(remote_catalog._client.home / "remotes.json", home / "remotes.json")
     reader = Catalog(home)
     dependency = Ref.from_fields(**logical.to_dict())
-    root = PackageInput(Ref("soc.top.rtl/1.0"), types=("fixture",))
+    root = PackageInput(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",))
     graph = Graph(reader, root, dependencies=(dependency,))
     lock = graph.create_lockfile(tmp_path / "old.lock")
     second = publish(
         remote_catalog,
         FIXTURE_RECIPE,
-        PackageInput(logical, {"generation": 2}, types=("fixture",)),
+        PackageInput(logical, {"generation": 2}, pkg_types=("fixture",)),
         seed=True,
     )
     with pytest.raises(Conflict, match="Multiple published recipe revisions"):
@@ -277,7 +279,7 @@ def test_remote_sources_and_files_belong_to_the_requested_revision(
     first = publish(
         remote_catalog,
         FIXTURE_RECIPE,
-        PackageInput(ref, source=checkout, files={"report": file}, types=("fixture",)),
+        PackageInput(ref, source=checkout, files={"report": file}, pkg_types=("fixture",)),
     )
     _advance_git_source(checkout, git_origin)
     file.write_text("second")
@@ -285,7 +287,7 @@ def test_remote_sources_and_files_belong_to_the_requested_revision(
         remote_catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref("soc.cpu.rtl/2.0"), source=checkout, files={"report": file}, types=("fixture",)
+            Ref("soc.cpu.rtl/2.0"), source=checkout, files={"report": file}, pkg_types=("fixture",)
         ),
     )
     home = configured_home(tmp_path / "source-reader")
@@ -306,7 +308,7 @@ def test_deleted_remote_revision_remains_available_by_exact_cached_ref(
     record = publish(
         remote_catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.deleted.rtl/1.0"), types=("fixture",)),
+        PackageInput(Ref("soc.deleted.rtl/1.0"), pkg_types=("fixture",)),
     )
     remote_catalog._client.run("remove", str(record.ref), "--remote", "catalog", "--confirm")
     assert remote_catalog.get(record.ref) == record

@@ -27,7 +27,7 @@ class PackageNode:
     options: dict[str, str]
     scope: str | None = None
     editable: bool = False
-    types: tuple[str, ...] = ()
+    pkg_types: tuple[str, ...] = ()
     repeated: bool = False
     artifacts: ArtifactRoles = field(default_factory=dict)
     children: list[PackageNode] = field(default_factory=list)
@@ -51,7 +51,7 @@ class PackageNode:
 def _node_types(node: NativeNode, recipe: PackageRecipe) -> tuple[str, ...]:
     metadata = (recipe.conan_data or {}).get("vectra")
     if node.recipe != "Editable" and isinstance(metadata, dict):
-        return package_types(metadata.get("types"))
+        return package_types(metadata.get("pkg_types"))
     return recipe._package_types
 
 
@@ -59,14 +59,14 @@ def dependency_tree(graph: NativeGraph, *, include_artifacts: bool = False) -> P
     """Expand each shared subtree once without loading package contents."""
     expanded: dict[str, bool] = {}
     editable = {node.ref for node in graph.nodes if node.recipe == "Editable"}
-    types = {
+    pkg_types = {
         node.ref: _node_types(node, node.conanfile)
         for node in graph.nodes
         if isinstance(node.conanfile, PackageRecipe)
     }
     consumer = graph.root.conanfile
     root = PackageNode(
-        str(consumer.ref), resolved_options(consumer), types=types.get(consumer.ref, ())
+        str(consumer.ref), resolved_options(consumer), pkg_types=pkg_types.get(consumer.ref, ())
     )
 
     def add_children(
@@ -79,10 +79,10 @@ def dependency_tree(graph: NativeGraph, *, include_artifacts: bool = False) -> P
                 resolved_options(package),
                 scope=input_scope(edge),
                 editable=package.ref in editable,
-                types=types.get(package.ref, ()),
+                pkg_types=pkg_types.get(package.ref, ()),
             )
             branch.children.append(node)
-            if include_artifacts and not node.editable and package.ref in types:
+            if include_artifacts and not node.editable and package.ref in pkg_types:
                 node.artifacts = published_artifacts((package.conan_data or {}).get("vectra"))
             if edge.build:
                 continue

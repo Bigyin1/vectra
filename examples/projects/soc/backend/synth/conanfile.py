@@ -3,7 +3,7 @@ from vectra.api import PackageRecipe
 
 class Recipe(PackageRecipe):
     name = "demo.soc.be.netlist"
-    types = ("netlist",)
+    pkg_types = ("netlist",)
     version = "2.0"
     outputs = "outputs.yaml"
 
