@@ -15,12 +15,9 @@ from ...errors import InvalidPackage
 from ...log_sections import source_location
 from ..model import RtlTarget
 from .fileset import FileSet, Name, TopName
+from .tools import SlangOptions, XceliumOptions
 
 TargetName = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$")]
-_DEPENDENCY_MODES = {
-    **{target.value: target.value for target in RtlTarget},
-    RtlTarget.SIM.value: RtlTarget.VERIF.value,
-}
 
 
 class Target(BaseModel):
@@ -32,26 +29,32 @@ class Target(BaseModel):
     defines: list[Name] = Field(default_factory=list)
     tops: list[TopName] | None = None
     dependency_targets: dict[Name, TargetName] = Field(default_factory=dict)
+    # Editors know the built-in options. At runtime only the invoked tool validates them.
+    tools: dict[str, dict[str, object]] = Field(
+        default_factory=dict,
+        json_schema_extra={
+            "properties": {
+                "slang": SlangOptions.model_json_schema(),
+                "xcelium": XceliumOptions.model_json_schema(),
+            }
+        },
+    )
 
 
 @dataclass(frozen=True)
 class SelectedTarget:
-    """The selected target and its defaults for files and dependencies."""
+    """The selected declaration and its dependency target."""
 
     name: str
     definition: Target
-    dependency_default: str
+
+    @property
+    def dependency_default(self) -> str:
+        return RtlTarget.VERIF.value if self.name == RtlTarget.SIM else self.name
 
     @property
     def filesets(self) -> tuple[str, ...]:
         return tuple(self.definition.filesets)
-
-
-class SlangOptions(BaseModel):
-    """Additional driver arguments for the explicit Slang check."""
-
-    model_config = ConfigDict(extra="forbid")
-    args: tuple[str, ...] = ()
 
 
 class SourcesManifest(RtlOptions):
@@ -64,12 +67,8 @@ class SourcesManifest(RtlOptions):
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
-    # Validate tool-specific options only for the command that consumes them.
-    slang: dict[str, object] = Field(
-        default_factory=dict, json_schema_extra=SlangOptions.model_json_schema()
-    )
     filesets: dict[Name, FileSet] = Field(default_factory=dict)
-    targets: dict[TargetName, Target] = Field(default_factory=dict)
+    targets: dict[TargetName, Target] = Field(min_length=1)
 
     @model_validator(mode="after")
     def _check_targets(self) -> Self:
@@ -84,34 +83,27 @@ class SourcesManifest(RtlOptions):
         cls, root: Path, *, manifest_path: Path | None = None, dependency: bool = False
     ) -> Self:
         path = root / SOURCES_MANIFEST if manifest_path is None else manifest_path
-        if manifest_path is None and not path.exists():
-            return cls()
         if not path.resolve().is_relative_to(root):
             raise InvalidPackage(f"Source manifest escapes the source tree: {path}")
         try:
             data = _read_yaml(path)
             if dependency:
                 # Only header discovery can be overridden by a dependency.
-                for field in ("single_unit", "sort_packages", "tool_cwd", "slang"):
-                    data.pop(field, None)
+                data.pop("sort_packages", None)
             return cls.model_validate(data)
         except (OSError, ValueError) as error:
             raise InvalidPackage(
                 f"Invalid source manifest {source_location(path)}: {error}"
             ) from error
 
-    @property
-    def target_names(self) -> tuple[str, ...]:
-        return tuple(dict.fromkeys((*map(str, RtlTarget), *self.targets)))
-
     def select(self, target: str | None = None) -> SelectedTarget:
-        """Use a whole target definition and keep the requested dependency mode."""
-        name = RtlTarget.DEFAULT.value if target is None else str(target)
-        mode = _DEPENDENCY_MODES.get(name)
-        if definition := self.targets.get(name):
-            return SelectedTarget(name, definition, mode or RtlTarget.DEFAULT.value)
-        if mode is not None:
-            default = self.targets.get(RtlTarget.DEFAULT, Target())
-            return SelectedTarget(RtlTarget.DEFAULT.value, default, mode)
-        choices = ", ".join(self.target_names)
-        raise InvalidPackage(f"Unknown RTL target {name!r}. Choose one of {choices}")
+        """Only an omitted request can select the sole declared target implicitly."""
+        if target is None:
+            if len(self.targets) != 1:
+                raise InvalidPackage(f"Select an RTL target with -t: {', '.join(self.targets)}")
+            target = next(iter(self.targets))
+        name = str(target)
+        if name not in self.targets:
+            choices = ", ".join(self.targets)
+            raise InvalidPackage(f"Unknown RTL target {name!r}. Choose one of {choices}")
+        return SelectedTarget(name, self.targets[name])

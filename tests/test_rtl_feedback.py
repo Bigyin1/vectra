@@ -38,7 +38,7 @@ def _invoke(
             "sources.yaml": yaml.safe_dump(
                 {
                     "filesets": filesets,
-                    "targets": {"default": {"filesets": list(filesets), "tops": ["top"]}},
+                    "targets": {"synth": {"filesets": list(filesets), "tops": ["top"]}},
                 }
             ),
             "top.sv": rtl,

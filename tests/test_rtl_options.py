@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 from rich.text import Text
 from typer.testing import CliRunner
 
@@ -24,19 +25,22 @@ def test_slang_can_require_explicit_timescales(tmp_path: Path) -> None:
         recipe.parent,
         {
             "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
-            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "targets:\n"
+            "  synth: {filesets: [rtl], tops: [top]}\n"
+            "  sim:\n"
+            "    filesets: [rtl]\n"
+            "    tops: [top]\n"
+            "    tools:\n"
+            "      slang: {args: [--timescale, 1ns/1ps]}\n"
+            "      xcelium: {single_unit: false}\n",
             "a.sv": "module leaf; endmodule\n",
             "top.sv": "`timescale 10ns/1ns\nmodule top; leaf child(); endmodule\n",
         },
     )
     locked_recipe(catalog, recipe)
-    manifest = recipe.parent / "sources.yaml"
-    original = manifest.read_text()
     args = ["--conan-home", str(catalog._client.home), "slang", "--recipe", str(recipe)]
-    manifest.write_text("slang: {args: [--timescale, 1ns/1ps]}\n" + original)
-    assert CliRunner().invoke(app, args).exit_code == 0
-    manifest.write_text(original)
-    assert CliRunner().invoke(app, args).exit_code == 1
+    assert CliRunner().invoke(app, [*args, "-t", "sim"]).exit_code == 0
+    assert CliRunner().invoke(app, [*args, "-t", "synth"]).exit_code == 1
     assert not (tmp_path / ".vectra/reports").exists()
 
 
@@ -48,7 +52,7 @@ def test_compilation_mode_survives_package_moves(tmp_path: Path) -> None:
         root,
         {
             "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
-            "targets: {default: {filesets: [rtl], tops: [top], defines: [BUILD]}}\n",
+            "targets: {synth: {filesets: [rtl], tops: [top], defines: [BUILD]}}\n",
             "defs.sv": "`define LOCAL_ONLY\n",
             "top.sv": "`ifdef BUILD\nmodule top; import words::*; word_t word;\n"
             "`ifdef LOCAL_ONLY\nmissing_cell leaked();\n`endif\nendmodule\n`endif\n",
@@ -58,12 +62,13 @@ def test_compilation_mode_survives_package_moves(tmp_path: Path) -> None:
     )
     recipe = locked_recipe(catalog, path)
     shared = source_list(catalog, recipe)
-    assert shared.single_unit
     assert not run_slang(shared)
     manifest = root / "sources.yaml"
-    manifest.write_text("single_unit: false\nsort_packages: true\n" + manifest.read_text())
+    data = yaml.safe_load(manifest.read_text())
+    data["targets"]["synth"]["tools"] = {"slang": {"single_unit": False}}
+    manifest.write_text(yaml.safe_dump(data))
     separate = source_list(catalog, recipe)
-    assert not separate.single_unit
+    assert separate.files == shared.files
     assert [file.name for file in separate.files] == ["words.sv", "defs.sv", "top.sv", "unused.sv"]
     assert run_slang(separate)
 
@@ -75,7 +80,7 @@ def _width_check(tmp_path: Path) -> list[str]:
         path.parent,
         {
             "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
-            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "targets: {synth: {filesets: [rtl], tops: [top]}}\n",
             "top.sv": "module top; logic [3:0] a,b; logic [7:0] c;"
             " assign a=c; assign b=c; endmodule\n",
         },
@@ -90,11 +95,14 @@ def test_slang_flags_control_diagnostics_independently_of_vectra_logging(
 ) -> None:
     args = ["--log-level", level, *_width_check(tmp_path)]
     cfg = tmp_path / "project/sources.yaml"
-    original = cfg.read_text()
-    cfg.write_text("slang: {args: ['-Werror=width-trunc']}\n" + original)
+    data = yaml.safe_load(cfg.read_text())
+    target = data["targets"]["synth"]
+    target["tools"] = {"slang": {"args": ["-Werror=width-trunc"]}}
+    cfg.write_text(yaml.safe_dump(data))
     assert CliRunner().invoke(app, args).exit_code == 1
     assert "truncates" in capfd.readouterr().err
-    cfg.write_text("slang: {args: ['-Wnone']}\n" + original)
+    target["tools"]["slang"]["args"] = ["-Wnone"]
+    cfg.write_text(yaml.safe_dump(data))
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 0
     assert result.stdout == "Slang check passed\n"
@@ -112,7 +120,8 @@ def test_vcs_compatibility_applies_to_top_selection_and_check(
         root,
         {
             "sources.yaml": "filesets: {testbench: {add: [tb_fifo.sv, words.sv], incdirs: [inc]}}\n"
-            "targets: {sim: {filesets: [testbench], tops: [tb_fifo]}}\n",
+            "targets:\n  sim:\n    filesets: [testbench]\n    tops: [tb_fifo]\n"
+            "    tools: {slang: {tool_cwd: null}}\n",
             "tb_fifo.sv": '`include "top.svh"\nmodule `NAME; endmodule\n',
             "words.sv": "package words; endpackage\n",
             "top.svh": "`define NAME local_top\n",
@@ -121,7 +130,7 @@ def test_vcs_compatibility_applies_to_top_selection_and_check(
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    manual = RtlOptions(tool_cwd=None, sort_packages=sort_packages)
+    manual = RtlOptions(sort_packages=sort_packages)
     inputs = source_list(catalog, recipe, target="sim", config=manual)
     assert inputs.tops == ("tb_fifo",)
     assert not run_slang(inputs)
@@ -138,8 +147,9 @@ def test_cli_source_log_and_recipe_directory(
     path = write_rtl_recipe(tmp_path / "ip", Ref("demo.log/1.0"))
     manifest = path.parent / "sources.yaml"
     manifest.write_text(
-        "single_unit: false\nfilesets: {rtl: {add: [top.sv]}}\n"
-        "targets: {default: {filesets: [rtl], tops: [top]}}\n"
+        "filesets: {rtl: {add: [top.sv]}}\n"
+        "targets:\n  synth:\n    filesets: [rtl]\n    tops: [top]\n"
+        "    tools: {vcs: {args: [-full64], single_unit: false}}\n"
     )
     (path.parent / "top.sv").write_text("module top; endmodule\n")
     locked_recipe(catalog, path)
@@ -164,7 +174,9 @@ def test_cli_source_log_and_recipe_directory(
         ],
     )
     assert result.exit_code == 0, (result.exception, result.stderr)
-    assert "single_unit: false" in result.stdout
+    exported = yaml.safe_load(result.stdout)
+    assert "single_unit" not in exported
+    assert exported["tools"] == {"vcs": {"args": ["-full64"], "single_unit": False}}
     assert log.read_text() == Text.from_ansi(result.stderr).plain
     assert manifest.as_uri() in log.read_text()
     assert result.stderr.count("RTL resolution:") == 1

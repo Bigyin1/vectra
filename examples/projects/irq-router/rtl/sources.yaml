@@ -3,7 +3,10 @@ filesets:
   rtl: {add: [irq_router.sv]}
 
 targets:
-  default: {filesets: [rtl]}
+  verif: {filesets: [rtl]}
+  lint: {filesets: [rtl]}
+  fpga: {filesets: [rtl]}
+  synth: {filesets: [rtl]}
   trace-model:
     filesets: [rtl]
     defines: [IRQ_ROUTER_TRACE]

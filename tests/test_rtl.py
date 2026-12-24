@@ -32,10 +32,11 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
             "sources.yaml": """\
 filesets: {rtl: {add: [rtl]}, testbench: {add: [tb.sv]}}
 targets:
-  default:
+  synth: &design
     filesets: [rtl]
     defines: [MACRO_RELEASE]
     tops: [macro]
+  verif: *design
   sim:
     filesets: [testbench]
     tops: [macro_tb]
@@ -63,7 +64,7 @@ targets:
     path = write_rtl_recipe(consumer, Ref("ip.soc/1.0"), '    requires = ("ip.macro/1.0",)\n')
     (consumer / "soc.sv").write_text("module soc; macro u_macro(); endmodule\n")
     (consumer / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [soc.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+        "filesets: {rtl: {add: [soc.sv]}}\ntargets: {synth: {filesets: [rtl]}}\n"
     )
     project = locked_recipe(catalog, path)
     assert tuple(
@@ -105,7 +106,7 @@ def test_macro_model_and_parameterized_soft_ip_under_consumer_mode_flags(
             "sources.yaml": """\
 filesets: {rtl: {add: [model.sv]}, test-model: {add: [test_model.sv]}}
 targets:
-  default: {filesets: [rtl]}
+  verif: {filesets: [rtl]}
   synth: {filesets: [rtl], tops: [cpu]}
   sim: {filesets: [test-model]}
 """,
@@ -116,7 +117,8 @@ targets:
         {
             "conanfile.py": rtl_recipe(Ref("ip.width/1.0")),
             "sources.yaml": (
-                "filesets: {rtl: {add: [width.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+                "filesets: {rtl: {add: [width.sv]}}\n"
+                "targets: {synth: {filesets: [rtl]}, verif: {filesets: [rtl]}}\n"
             ),
             "width.sv": (
                 "module width #(parameter WIDTH = 8)(output wire [7:0] bits);"
@@ -175,7 +177,8 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
             Ref("ip.shared/1.0"),
             sources={
                 "sources.yaml": (
-                    "filesets: {rtl: {add: [shared.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+                    "filesets: {rtl: {add: [shared.sv]}}\n"
+                    "targets: {synth: {filesets: [rtl]}, verif: {filesets: [rtl]}}\n"
                 ),
                 "shared.sv": "module shared; endmodule\n",
             },
@@ -187,7 +190,7 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
             "sources.yaml": """\
 filesets: {rtl: {add: [macro.sv, private.sv]}}
 targets:
-  default: {filesets: [rtl]}
+  verif: {filesets: [rtl]}
   synth: {filesets: [rtl], tops: [macro], defines: [MACRO_DETAIL]}
 """,
             "macro.sv": "module macro; private priv(); shared common(); endmodule\n",
@@ -204,7 +207,7 @@ targets:
     (consumer / "only_macro.sv").write_text("module only_macro; macro m(); endmodule\n")
     (consumer / "unrelated.sv").write_text("module unrelated; endmodule\n")
     (consumer / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [.]}}\ntargets: {default: {filesets: [rtl]}}\n"
+        "filesets: {rtl: {add: [.]}}\ntargets: {synth: {filesets: [rtl]}}\n"
     )
     return env, locked_recipe(env.catalog, path), release.ref
 
@@ -250,7 +253,7 @@ def test_root_target_does_not_restore_an_excluded_macro(
     manifest.write_text(
         "filesets: {rtl: {add: [.]}}\n"
         "targets:\n"
-        "  default:\n"
+        "  verif:\n"
         "    filesets: [rtl]\n"
         "    dependency_targets:\n"
         f"      {macro.package_name}: synth\n"
@@ -263,8 +266,8 @@ def test_root_target_does_not_restore_an_excluded_macro(
     with pytest.raises(InvalidPackage, match=r"Conflicting RTL targets for ip\.shared"):
         source_list(reader, project, "soc")
 
-    manifest.write_text(manifest.read_text() + "      ip.shared: default\n")
+    manifest.write_text(manifest.read_text() + "      ip.shared: verif\n")
     full = source_list(reader, project, "soc")
     assert full.defines == ("MACRO_DETAIL",)
-    assert "selects RTL target 'default' for ip.shared" in caplog.text
+    assert "selects RTL target 'verif' for ip.shared" in caplog.text
     assert "requested 'synth'" in caplog.text

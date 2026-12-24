@@ -11,7 +11,7 @@ from ...errors import InvalidPackage
 from ...packages.graph import Graph
 from ...packages.records import Record, Ref
 from ..metadata import has_rtl_inputs, is_macro
-from ..model import RtlTarget, TargetOverride
+from ..model import TargetOverride
 from ..sources.manifest import SelectedTarget
 from .component import ComponentSources, declared_sources
 
@@ -35,9 +35,7 @@ def _rtl_edges(graph: Graph, root: Ref) -> Iterator[tuple[Ref, dict[str, Ref]]]:
 def select_components(
     graph: Graph, root_ref: Ref, root: ComponentSources, *, exclude_macros: bool
 ) -> tuple[dict[Ref, ComponentSources], tuple[Ref, ...]]:
-    log.info(
-        "Collecting RTL sources for %s (target %s)", root_ref, root.target or RtlTarget.DEFAULT
-    )
+    log.info("Collecting RTL sources for %s (target %s)", root_ref, root.configuration.name)
     root_targets = root.configuration.definition.dependency_targets
     requests: defaultdict[Ref, dict[Ref, str]] = defaultdict(dict)
     selections = {}
@@ -89,18 +87,15 @@ def _requested_sources(
     selected = declared_sources(graph, record, target)
     if not conflicts:
         return selected
-    local_target = selected.configuration.name
     overrides = tuple(
-        TargetOverride(str(record.ref), str(ref), value, target, local_target)
-        for ref, value in conflicts
+        TargetOverride(str(record.ref), str(ref), value, target) for ref, value in conflicts
     )
     for item in overrides:
         log.warning(
-            "Root %s selects RTL target %r for %s (selected %r). %s requested %r.",
+            "Root %s selects RTL target %r for %s. %s requested %r.",
             root_ref,
             target,
             record.ref,
-            local_target,
             item.requested_by,
             item.requested,
         )

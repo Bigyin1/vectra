@@ -44,7 +44,7 @@ def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
   rtl:
     add: [support.sv, '{shared / "stdcells.sv"}']
     incdirs: ['{shared / "include"}']
-targets: {{default: {{filesets: [rtl]}}}}
+targets: {{synth: {{filesets: [rtl]}}}}
 """)
     (rtl / "support.sv").write_text("module support; endmodule\n")
 
@@ -75,7 +75,7 @@ def test_external_library_models_participate_in_the_source_list(
     )
     (root / "top.sv").write_text("module top; stdcells cells(); endmodule\n")
     (root / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [top.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+        "filesets: {rtl: {add: [top.sv]}}\ntargets: {synth: {filesets: [rtl]}}\n"
     )
     project = locked_recipe(reader, path)
     package = reader.get(techlib)
@@ -111,7 +111,7 @@ def test_rtl_batches_git_sources_and_packaged_models(
     conan_server: LocalServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, editable: bool
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "inputs")
-    fileset = "filesets: {rtl: {add: [%s]}}\ntargets: {default: {filesets: [rtl]}}\n"
+    fileset = "filesets: {rtl: {add: [%s]}}\ntargets: {synth: {filesets: [rtl]}}\n"
     soft = env.publish(
         env.package(
             Ref("demo.shared/1.0"),
@@ -121,7 +121,13 @@ def test_rtl_batches_git_sources_and_packaged_models(
             },
         )
     )
-    library = env.package(_TECH, files={"rtl/cells.sv": "module cells; endmodule\n"})
+    library = env.package(
+        _TECH,
+        files={
+            "rtl/cells.sv": "module cells; endmodule\n",
+            "rtl/sources.yaml": fileset % "cells.sv",
+        },
+    )
     library.component_kind = ComponentKind.TECHLIB
     env.publish(library)
 
@@ -179,7 +185,7 @@ def test_technology_library_models_can_come_from_git(
         directory,
         {
             "sources.yaml": (
-                "filesets: {rtl: {add: [rtl/cells.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+                "filesets: {rtl: {add: [rtl/cells.sv]}}\ntargets: {synth: {filesets: [rtl]}}\n"
             ),
             "rtl/cells.sv": model,
             "timing.lib": "timing",
@@ -343,7 +349,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
         {
             "rtl/sources.yaml": (
                 "filesets:\n  rtl:\n    vlibs: ['${VECTRA_TEST_EDA_HOME}/models']\n"
-                "targets: {default: {filesets: [rtl]}}\n"
+                "targets: {synth: {filesets: [rtl]}}\n"
             )
         },
     )
@@ -360,7 +366,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
             "sources.yaml": (
                 "filesets:\n  rtl:\n    add: [top.sv]\n"
                 "    vlibs: ['${VECTRA_TEST_EDA_HOME}/models']\n"
-                "targets: {default: {filesets: [rtl]}}\n"
+                "targets: {synth: {filesets: [rtl]}}\n"
             ),
             "top.sv": "module top; leaf dut(); endmodule\n",
             "models/local.v": "module local_model; endmodule\n",

@@ -10,4 +10,5 @@ filesets:
     incdirs: [include]
 
 targets:
-  default: {filesets: [rtl]}
+  synth: {filesets: [rtl]}
+  lint: {filesets: [rtl]}

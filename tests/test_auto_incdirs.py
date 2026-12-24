@@ -24,8 +24,9 @@ _MANIFEST = """\
 filesets:
   rtl: {add: ["rtl/*.sv"], incdirs: [manual]}
 targets:
-  default: {filesets: [rtl], tops: [top]}
-  sim: {filesets: [rtl], tops: [top]}
+  synth:
+    filesets: [rtl]
+    tops: [top]
 """
 
 
@@ -39,7 +40,7 @@ def test_header_discovery_shares_tree_scans_but_refreshes_each_call(tmp_path: Pa
 filesets:
   rtl: {add: [.], exclude: [skipped]}
   other: {add: [rtl, skipped]}
-targets: {default: {filesets: [rtl], tops: [top]}}
+targets: {synth: {filesets: [rtl], tops: [top]}}
 """,
             "rtl/top.sv": "module top; endmodule\n",
             "skipped/spare.sv": "module unused; endmodule\n",
@@ -65,7 +66,7 @@ def test_guarded_includes_keep_all_discovered_directories(tmp_path: Path) -> Non
         root,
         {
             "sources.yaml": "filesets: {rtl: {add: [top.sv]}}\n"
-            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "targets: {synth: {filesets: [rtl], tops: [top]}}\n",
             "top.sv": '`include "width.svh"\n`include "width.svh"\nmodule top; endmodule\n',
             "a/width.svh": "`ifndef W\n`define W 1\n`endif\n",
             "b/width.svh": "",
@@ -74,14 +75,8 @@ def test_guarded_includes_keep_all_discovered_directories(tmp_path: Path) -> Non
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    cfg = RtlOptions.model_validate(
-        {
-            "auto_incdirs": True,
-            "tool_cwd": tmp_path,
-        }
-    )
     with patch.object(Path, "is_file", autospec=True, side_effect=Path.is_file) as probes:
-        inputs = source_list(catalog, recipe, config=cfg)
+        inputs = source_list(catalog, recipe, config=_AUTO)
     assert inputs.incdirs == (root / "a", root / "b", *sorted((root / "other").iterdir()))
     checks = [call.args[0] for call in probes.call_args_list if call.args[0].name == "width.svh"]
     assert not checks
@@ -118,7 +113,10 @@ def test_discovery_scans_the_package_without_compiling_headers(tmp_path: Path) -
         root / name for name in ("manual", "board/nested", "config", "misc", "types")
     )
     assert run_slang(inputs)
-    assert resolve_benches(catalog, recipe, config=_AUTO)["top"].incdirs == inputs.incdirs
+    assert (
+        resolve_benches(catalog, recipe, target="synth", config=_AUTO)["top"].incdirs
+        == inputs.incdirs
+    )
 
 
 @pytest.mark.parametrize("use_cwd", [False, True])
@@ -144,17 +142,10 @@ def test_auto_search_prefers_tool_workdir_then_explicit_paths(
     )
     if use_cwd:
         (work / "pick.svh").write_text("`define PICK logic\n")
-    config = RtlOptions.model_validate(
-        {
-            "auto_incdirs": True,
-        }
-    )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    inputs = source_list(catalog, recipe, config=config)
-    assert inputs.tool_cwd == work
+    inputs = source_list(catalog, recipe, config=_AUTO)
     assert inputs.incdirs == (root / "manual", root / "aaa", root / "rtl")
-    monkeypatch.chdir(root)
     assert run_slang(inputs)
 
 
@@ -174,8 +165,10 @@ def test_tool_workdir_controls_nested_includes_and_top_discovery(tmp_path: Path)
     work = tmp_path / "simulation"
     write_files(work, {"choose.h": '`include "body.vh"\n'})
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    config = RtlOptions(tool_cwd=work)
-    inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
+    (root / "sources.yaml").write_text(
+        _MANIFEST + f'    tools:\n      slang:\n        tool_cwd: "{work}"\n'
+    )
+    inputs = source_list(catalog, locked_recipe(catalog, path))
     assert inputs.incdirs == (root / "manual",)
     assert run_slang(inputs)
 
@@ -195,7 +188,10 @@ def test_discovery_retains_source_directory_for_a_local_header(tmp_path: Path) -
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
     assert not run_slang(source_list(catalog, recipe))
-    native = source_list(catalog, recipe, config=RtlOptions(tool_cwd=None))
+    (root / "sources.yaml").write_text(
+        _MANIFEST + "    tools:\n      slang:\n        tool_cwd: null\n"
+    )
+    native = source_list(catalog, recipe)
     assert run_slang(native)
     inputs = source_list(catalog, recipe, config=_AUTO)
     assert inputs.incdirs == (root / "manual", root / "rtl")
@@ -212,7 +208,7 @@ def test_discovery_in_workspace_keeps_all_explicit_paths_first(
         dep,
         {
             "sources.yaml": "filesets: {rtl: {add: [lib.sv]}}\n"
-            "targets: {default: {filesets: [rtl]}}\n",
+            "targets: {synth: {filesets: [rtl]}}\n",
             "lib.sv": '`include "dep.vh"\nmodule lib; endmodule\n',
             "bits/dep.vh": "`define ENABLED\n",
             "bits/type.h": "`define TYPE wrong_type\n",
@@ -253,7 +249,7 @@ def test_dependency_can_override_discovery_without_affecting_children(
             package,
             {
                 "sources.yaml": "filesets: {rtl: {add: [unit.sv], incdirs: [manual]}}\n"
-                "targets: {default: {filesets: [rtl]}}\n",
+                "targets: {synth: {filesets: [rtl]}}\n",
                 "unit.sv": f"module {package.name}; endmodule\n",
                 "manual/type.h": "",
                 "extra/other.svh": "",
@@ -261,7 +257,10 @@ def test_dependency_can_override_discovery_without_affecting_children(
         )
     dep_manifest = dep / "sources.yaml"
     dep_manifest.write_text(
-        f"auto_incdirs: {enabled}\ntool_cwd: /does/not/exist\n" + dep_manifest.read_text()
+        f"auto_incdirs: {enabled}\n"
+        + dep_manifest.read_text().replace(
+            "synth: {", "synth: {tools: {slang: {tool_cwd: /does/not/exist}}, "
+        )
     )
     workspace.add(leaf)
     workspace.add(dep)
@@ -270,6 +269,7 @@ def test_dependency_can_override_discovery_without_affecting_children(
     config = RtlOptions.model_validate({"auto_incdirs": not enabled})
     with patch("vectra._internal.rtl.sources.paths.scandir", wraps=os.scandir) as scans:
         result = source_list(catalog, recipe, "top", config=config)
+    assert result.tools == {}
     expected = [dep] if enabled else [leaf, root]
     assert result.incdirs == (
         leaf / "manual",

@@ -85,7 +85,6 @@ def test_order_nearly_separable_packet_router(tmp_path: Path) -> None:
 
     ordered = source_list(catalog, recipe, target="synth")
 
-    assert ordered.single_unit
     assert set(ordered.files) == set(raw.files)
     assert tuple(path.name for path in ordered.package_files) == (
         "z_packet_pkg.sv",

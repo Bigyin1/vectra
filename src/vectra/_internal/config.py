@@ -9,7 +9,7 @@ from enum import Enum
 from pathlib import Path
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, DirectoryPath, Field
+from pydantic import BaseModel, ConfigDict
 
 
 class LogLevel(str, Enum):
@@ -65,12 +65,10 @@ def _read_yaml(path: Path) -> dict[str, object]:
 
 
 class RtlOptions(BaseModel):
-    """RTL defaults for a root manifest and explicit source list overrides."""
+    """Options for collecting source files across targets."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     auto_incdirs: bool = False
-    tool_cwd: DirectoryPath | None = Field(default=Path("."), strict=False)
-    single_unit: bool = True
     sort_packages: bool = True
 
 

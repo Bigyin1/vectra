@@ -9,6 +9,7 @@ from typing import Any
 
 from ..errors import InvalidPackage
 from .model import SourceList
+from .sources.tools import CompilationOptions, XceliumOptions
 
 Edam = dict[str, Any]
 Adapter = Callable[[SourceList, Edam], None]
@@ -69,7 +70,7 @@ def icarus(sources: SourceList, edam: Edam) -> None:
     if any(not re.fullmatch(r"[\w.+,=:/@-]+", value) for value in sources.defines):
         raise InvalidPackage("A define cannot be represented safely in the Icarus Makefile")
     options = ["-g2012"]
-    if not sources.single_unit:
+    if not CompilationOptions.for_target(sources, "icarus").single_unit:
         options.append("-u")
     options.extend(f"-I{path.absolute()}" for path in sources.incdirs)
     if sources.vlibs:
@@ -83,9 +84,9 @@ def icarus(sources: SourceList, edam: Edam) -> None:
     }
 
 
-def xcelium(sources: SourceList, edam: Edam) -> None:
+def xcelium(settings: XceliumOptions, sources: SourceList, edam: Edam) -> None:
     """Keep Xcelium arguments in the adapter's xrun.f."""
-    if not sources.single_unit:
+    if not settings.single_unit:
         raise InvalidPackage("The Xcelium adapter requires single_unit: true")
 
     options = [f"+incdir+{path.absolute()}" for path in sources.incdirs]
@@ -99,6 +100,6 @@ def xcelium(sources: SourceList, edam: Edam) -> None:
         options.append("-sv")
     edam["flow_options"] = {
         "tool": "xcelium",
-        "xrun_options": options,
+        "xrun_options": [*options, *settings.args],
         "flow_make_options": ["-B"],
     }

@@ -68,7 +68,12 @@ def test_cli_applies_log_settings_to_child_loggers(tmp_path: Path, level: str) -
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("single_unit: {sort_packages: true}\n", "single_unit"),
+        ("single_unit: true\n", "single_unit"),
+        ("tool_cwd: .\n", "tool_cwd"),
+        ("slang: {args: []}\n", "slang"),
+        ("tools: {}\n", "tools"),
+        ("targets: {sim: {single_unit: false}}\n", "single_unit"),
+        ("targets: {sim: {tools: {vcs: []}}}\n", "vcs"),
         ("sort_packages: packages\n", "sort_packages"),
         ("log_level: debug\n", "log_level"),
         ("auto_incdirs: true\nauto_incdirs: false\n", "duplicate key"),
@@ -128,6 +133,7 @@ targets:
     assert result.stdout.strip() == f"{target_name}: {top} (conanfile.py)"
 
     assert _complete(app, (*arguments, "des")) == [top]
+    assert _complete(app, ("run", "--recipe", str(recipe), "-t", "")) == ["sim", "synth"]
 
 
 def _complete(app: typer.Typer, arguments: tuple[str, ...]) -> list[str]:
@@ -146,6 +152,23 @@ def _complete(app: typer.Typer, arguments: tuple[str, ...]) -> list[str]:
     return completed.stdout.split()
 
 
+@pytest.mark.parametrize("command", [("rtl", "sources"), ("slang",), ("xcelium", "sim")])
+def test_target_completion_only_lists_local_declarations(
+    tmp_path: Path, command: tuple[str, ...]
+) -> None:
+    from vectra.tools.main import app
+
+    recipe = tmp_path / "conanfile.py"
+    recipe.touch()
+    args = (*command, "--recipe", str(recipe))
+    assert _complete(app, (*args, "-t", "")) == []
+    (tmp_path / "sources.yaml").write_text("targets: {board: {}, smoke: {}}\n")
+    assert _complete(app, (*args, "-t", "")) == ["board", "smoke"]
+    assert _complete(app, (*args, "--target", "s")) == ["smoke"]
+    if command[0] == "rtl":
+        assert _complete(app, (*args, "--input", "demo.cpu", "-t", "")) == []
+
+
 def test_slang_completes_packaged_targets_and_tops_without_a_catalog(tmp_path: Path) -> None:
     app = typer.Typer(callback=lambda: None)
     add_slang_command(app, catalog_factory=lambda _: unavailable_catalog())
@@ -155,11 +178,13 @@ def test_slang_completes_packaged_targets_and_tops_without_a_catalog(tmp_path: P
     manifest.parent.mkdir()
     manifest.write_text("targets: {smoke: {tops: [demo_top]}}\n")
     args = ("slang", "--recipe", str(recipe))
-    assert _complete(app, (*args, "-t", "smo")) == ["smoke"]
+    assert _complete(app, (*args, "-t", "")) == ["smoke"]
+    assert _complete(app, (*args, "demo")) == ["demo_top"]
     assert _complete(app, (*args, "-t", "smoke", "demo")) == ["demo_top"]
     assert not _complete(app, (*args, "-t", "unknown", "demo"))
     manifest.write_text("targets: [")
     assert not _complete(app, (*args, "demo"))
+    assert not _complete(app, (*args, "-t", "s"))
 
 
 class _SimulationModel(str, Enum):
@@ -182,7 +207,7 @@ filesets:
   rtl: {add: [wrapper.sv, top.sv], vlibs: [library]}
   testbench: {add: [tb_wrong.sv]}
 targets:
-  default: {filesets: [rtl]}
+  synth: {filesets: [rtl]}
   sim: {filesets: [testbench]}
   broken: {filesets: [rtl], tops: [top, typo]}
   enabled: {filesets: [rtl], defines: [FEATURE], tops: [gated]}
@@ -209,15 +234,18 @@ targets:
     def invoke(command: str, *args: str) -> Result:
         return runner.invoke(app, [command, "--recipe", str(recipe), *args])
 
-    no_top = invoke("slang")
+    ambiguous = invoke("slang")
+    assert ambiguous.exit_code == 1
+    assert "Select an RTL target with -t" in ambiguous.stderr
+    no_top = invoke("slang", "-t", "synth")
     assert no_top.exit_code == 1
     assert "requires a top" in no_top.stderr and "sources.yaml" in no_top.stderr
     assert "bad default width" not in no_top.stderr
 
     for args, name in [
-        (["typo"], "typo"),
-        (["gated"], "gated"),
-        (["model"], "model"),
+        (["-t", "synth", "typo"], "typo"),
+        (["-t", "synth", "gated"], "gated"),
+        (["-t", "synth", "model"], "model"),
         (["-t", "broken"], "typo"),
         (["-t", "sim", "tb_wrong"], "tb_wrong"),
     ]:
@@ -228,7 +256,7 @@ targets:
         assert "bad default width" not in diagnostics
         assert "Design errors" not in result.stderr
     for args in (
-        ["top"],
+        ["-t", "synth", "top"],
         ["-t", "enabled"],
         ["-t", "broken", "top"],
         ["-t", "sim", "actual_tb"],
@@ -256,7 +284,7 @@ def test_flow_can_register_a_standalone_single_unit_check(
     manifest = yaml.safe_dump(
         {
             "filesets": {"rtl": rtl, "models": {"add": ["omitted.sv"]}},
-            "targets": {"default": {"filesets": ["rtl"], "tops": ["top"]}},
+            "targets": {"synth": {"filesets": ["rtl"], "tops": ["top"]}},
         }
     )
     write_files(
@@ -283,7 +311,7 @@ def test_flow_can_register_a_standalone_single_unit_check(
             "--recipe",
             str(recipe),
             "-t",
-            "default",
+            "synth",
         ],
     )
     assert result.exit_code == 1
@@ -642,7 +670,7 @@ def _unit_check(tmp_path: Path, inputs: dict[str, str], *groups: list[str]) -> R
     manifest = yaml.safe_dump(
         {
             "filesets": filesets,
-            "targets": {"default": {"filesets": list(filesets), "tops": ["top"]}},
+            "targets": {"synth": {"filesets": list(filesets), "tops": ["top"]}},
         }
     )
     write_files(root, {"sources.yaml": manifest, **inputs})

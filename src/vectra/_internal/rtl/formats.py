@@ -18,11 +18,11 @@ def as_yaml(sources: SourceList) -> str:
             {
                 "target": sources.target,
                 "tops": list(sources.tops),
+                "tools": dict(sources.tools),
                 "files": _paths(sources.files),
                 "incdirs": _paths(sources.incdirs),
                 "vlibs": _paths(sources.vlibs),
                 "defines": list(sources.defines),
-                "single_unit": sources.single_unit,
                 "macros": list(map(str, sources.macros)),
             },
             sort_keys=False,

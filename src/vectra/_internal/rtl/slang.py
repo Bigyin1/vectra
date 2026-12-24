@@ -15,10 +15,13 @@ def _literal(path: Path) -> str:
     return str(path.absolute())
 
 
-def _arguments(sources: SourceList) -> list[str]:
-    args = ["--single-unit"] if sources.single_unit else []
-    if sources.tool_cwd is not None:
-        args.extend(("--disable-local-includes", "-I", str(sources.tool_cwd)))
+def _arguments(sources: SourceList, extra: Sequence[str]) -> list[str]:
+    from .sources.tools import SlangOptions
+
+    settings = SlangOptions.for_target(sources, "slang")
+    args = ["--single-unit"] if settings.single_unit else []
+    if settings.tool_cwd is not None:
+        args.extend(("--disable-local-includes", "-I", str(settings.tool_cwd.resolve())))
     for path in sources._ordinary_incdirs:
         args.extend(("-I", str(path)))
     for top in sources.tops:
@@ -28,7 +31,7 @@ def _arguments(sources: SourceList) -> list[str]:
     for library in sources._ordinary_vlibs:
         args.extend(("-y" if library.is_dir() else "-v", _literal(library)))
     args.extend(map(_literal, sources._ordinary_files))
-    return args
+    return [*settings.args, *extra, *args]
 
 
 def run_slang(sources: SourceList, *, args: Sequence[str] = ()) -> bool:
@@ -49,7 +52,7 @@ def run_slang(sources: SourceList, *, args: Sequence[str] = ()) -> bool:
     driver = Driver()
     driver.addStandardArgs()
     return bool(
-        driver.parseCommandLine(join([*args, *_arguments(sources)]), options)
+        driver.parseCommandLine(join(_arguments(sources, args)), options)
         and driver.processOptions()
         and driver.parseAllSources()
         and driver.runFullCompilation(quiet=True)

@@ -14,9 +14,9 @@ from vectra._internal.rtl.slang import run_slang
 from vectra.testing.configuration import configured_home
 
 
-@pytest.mark.parametrize(("enabled", "single_unit"), [(True, False), (False, True)])
+@pytest.mark.parametrize("enabled", [True, False])
 def test_missing_module_preserves_all_selected_inputs(
-    tmp_path: Path, enabled: bool, single_unit: bool, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path, enabled: bool, capfd: pytest.CaptureFixture[str]
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -26,16 +26,15 @@ def test_missing_module_preserves_all_selected_inputs(
         {
             "sources.yaml": """\
 filesets: {rtl: {add: [.]}}
-targets: {default: {filesets: [rtl], tops: [top]}}
+targets: {synth: {filesets: [rtl], tops: [top]}}
 """,
             "top.sv": "module top; import words::*; missing_cell inst(); endmodule\n",
             "unused.sv": "module unused; endmodule\n",
             "words.sv": "package words; endpackage\n",
         },
     )
-    config = RtlOptions(single_unit=single_unit, sort_packages=enabled)
+    config = RtlOptions(sort_packages=enabled)
     inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
-    assert inputs.single_unit is single_unit
     expected = ["top.sv", "unused.sv", "words.sv"]
     if enabled:
         expected.insert(0, expected.pop())
@@ -72,7 +71,7 @@ def test_generated_package_inventory_with_manual_and_automatic_order(tmp_path: P
         root,
         {
             "sources.yaml": "filesets: {prelude: {add: [defs.svh]}, rtl: {add: [lib, top.sv]}}\n"
-            "targets: {default: {filesets: [prelude, rtl], tops: [top]}}\n",
+            "targets: {synth: {filesets: [prelude, rtl], tops: [top]}}\n",
             "defs.svh": "`define WIDTH 4\n",
             "lib/words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
             "lib/spare.sv": "module spare; endmodule\n",

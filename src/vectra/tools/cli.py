@@ -113,7 +113,6 @@ def add_slang_command(
         """Run slang on the selected RTL without blackbox models."""
         with command_errors():
             from .._internal.rtl.slang import run_slang
-            from .._internal.rtl.sources.manifest import SlangOptions
 
             catalog = catalog_factory(ctx)
             inputs = source_list(
@@ -125,8 +124,7 @@ def add_slang_command(
                 exclude_macros=exclude_macros,
                 dev=dev,
             )
-            options = SlangOptions.model_validate(inputs._layout.slang)
-            if not run_slang(inputs, args=options.args):
+            if not run_slang(inputs):
                 raise typer.Exit(1)
             typer.echo("Slang check passed")
 

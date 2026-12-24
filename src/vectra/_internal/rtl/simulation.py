@@ -2,9 +2,11 @@
 
 import json
 import re
+import shlex
 import sys
 from contextlib import redirect_stdout
 from enum import Enum
+from functools import partial
 from io import StringIO
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,7 @@ from typing import Any
 from ..errors import InvalidPackage
 from .edam import Edam, icarus, to_edam, xcelium
 from .model import SourceList
+from .sources.tools import XceliumOptions
 
 
 class XceliumMode(str, Enum):
@@ -40,7 +43,7 @@ def _project(edam: Edam, folder: Path) -> Any:
     return Sim(edam, folder)
 
 
-def _configure_xcelium(project: Any, mode: XceliumMode) -> None:
+def _configure_xcelium(project: Any, mode: XceliumMode, run_args: tuple[str, ...]) -> None:
     # Edalize adds this for per-file defines. Vectra uses only global defines
     # in xrun.f, and some Xcelium releases reject the option.
     flag = "-enable_cmdline_define_redefinition"
@@ -55,6 +58,8 @@ def _configure_xcelium(project: Any, mode: XceliumMode) -> None:
         cmd, args, _ = project.flow.get_node("xcelium").inst.run()
         if mode == XceliumMode.GUI:
             args.append("-gui")
+        # Edalize joins these arguments verbatim in a Makefile recipe.
+        args.extend(shlex.quote(arg).replace("$", "$$") for arg in run_args)
         project.commands.add([cmd, *args], [mode.value], [project.commands.default_target])
         project.commands.set_default_target(mode.value)
     # Edalize 0.6.8 prints the raw xrun.f options during configuration.
@@ -66,12 +71,14 @@ def run_simulation(
     sources: SourceList, top: str, folder: Path, *, mode: XceliumMode | None, generate_only: bool
 ) -> None:
     _validate_make_inputs(sources, folder)
-    edam = to_edam(sources, top=top, adapter=xcelium if mode else icarus)
     try:
-        project = _project(edam, folder)
         if mode:
-            _configure_xcelium(project, mode)
+            settings = XceliumOptions.for_target(sources, "xcelium")
+            edam = to_edam(sources, top=top, adapter=partial(xcelium, settings))
+            project = _project(edam, folder)
+            _configure_xcelium(project, mode, settings.run_args)
         else:
+            project = _project(to_edam(sources, top=top, adapter=icarus), folder)
             project.configure()
         if generate_only:
             return

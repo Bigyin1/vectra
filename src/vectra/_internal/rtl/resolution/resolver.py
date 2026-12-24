@@ -77,8 +77,7 @@ def collect_sources(
     started = perf_counter()
     options = root.manifest
     log.debug(
-        "RTL resolution: single_unit=%s sort_packages=%s auto_incdirs=%s",
-        options.single_unit,
+        "RTL resolution: sort_packages=%s auto_incdirs=%s",
         options.sort_packages,
         options.auto_incdirs,
     )
@@ -166,9 +165,6 @@ def _merge_sources(
 ) -> SourceList:
     blocks = resolved.values()
     discovered = _discover_incdirs(selections, default=config.auto_incdirs)
-    include_cwd = config.tool_cwd.resolve() if config.tool_cwd is not None else None
-    if include_cwd is not None:
-        log.debug("Header lookup starts at %s, then searches incdirs", include_cwd)
     blackboxes = (name for block in blocks for name in block.blackboxes)
     # Every explicit search path takes priority over discovered directories.
     explicit = (path for block in blocks for path in block.incdirs)
@@ -185,7 +181,7 @@ def _merge_sources(
         target=resolved[root].target,
         context=resolved[root].context,
         incdirs=tuple(dict.fromkeys(chain(explicit, discovered))),
-        tool_cwd=include_cwd,
+        tools=selections[root].configuration.definition.tools,
         defines=_merge_defines({ref: block.defines for ref, block in resolved.items()}),
         macros=macros,
         tops=resolved[root].tops,
@@ -197,7 +193,6 @@ def _merge_sources(
         blackbox_vlibs=tuple(dict.fromkeys(p for block in blocks for p in block.blackbox_vlibs)),
         blackboxes=tuple(dict.fromkeys(blackboxes)),
         excluded_files=tuple(excluded),
-        single_unit=config.single_unit,
         _layout=_source_layout(root, resolved, selections, config),
     )
 
@@ -211,7 +206,6 @@ def _source_layout(
     blocks = resolved.values()
     return SourceLayout(
         groups=_merge_source_order(blocks),
-        slang=selections[root].manifest.slang,
         auto_incdirs_overrides={
             str(ref): selection.auto_incdirs
             for ref, selection in selections.items()

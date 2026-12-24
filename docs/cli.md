@@ -6,6 +6,11 @@ Put global options before the command. For example,
 logs the preparation and elaboration steps. Use `--file-links` or
 `--no-file-links` to override automatic file URLs when logging to a file.
 
+For `rtl sources` and `slang`, use `-t NAME` when the selected RTL input
+declares multiple targets. A single target is selected automatically.
+Shell completion lists only targets declared in the local source manifest.
+With `--input` it skips target and top suggestions to avoid fetching dependencies.
+
 | Command | Result |
 | --- | --- |
 | `vectra rtl init demo.counter.rtl` | Create missing RTL templates and update `.gitignore`. |
@@ -79,7 +84,10 @@ running Make or the simulator.
 
 Vectra saves the resolved inputs as `edam.json`. Edalize generates the
 Makefile in `.vectra/xcelium/<top>/<mode>/`.
-Xcelium requires `single_unit: true`. Its Makefile lists the RTL files
+Configure [`targets.<name>.tools.xcelium`](sources-yaml.md#rtl-settings)
+in `sources.yaml`. Vectra adds `args` to `xrun.f` for all three modes and
+passes `run_args` to `xrun -R` only for `sim` and `gui`.
+Xcelium requires `single_unit: true` (the default). Its Makefile lists the RTL files
 in compilation order and reads the top, defines, include directories
 and libraries from `xrun.f`.
 
@@ -98,8 +106,12 @@ PySlang skips blackbox inputs, writes diagnostics to stderr and exits
 nonzero on errors. Pass extra arguments in [`sources.yaml`](sources-yaml.md#rtl-settings).
 
 ```yaml
-slang:
-  args: ["--timescale", "1ns/1ps", "--compat", "vcs"]
+targets:
+  synth:
+    filesets: [rtl]
+    tools:
+      slang:
+        args: ["--timescale", "1ns/1ps", "--compat", "vcs"]
 ```
 
 `--ignore-unknown-modules` hides **all** unresolved modules, including typos.
