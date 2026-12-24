@@ -34,31 +34,42 @@ targets:
 
 ## RTL settings
 
-All RTL settings are optional. To override a default, add the key alongside
-`filesets` and `targets` in `sources.yaml`. Vectra uses these defaults when
-the keys are omitted.
+Two optional settings apply across targets. `sort_packages` defaults to
+`true` and controls [package ordering](single-unit.md). `auto_incdirs`
+defaults to `false`. Each dependency inherits header discovery unless
+its own manifest overrides it.
+
+Put compiler and simulator options under `targets.<name>.tools`. Only the
+selected root target supplies tool settings. With `rtl sources --input NAME`,
+the selected input is the RTL root.
 
 ```yaml
-single_unit: true
-sort_packages: true
-auto_incdirs: false
-tool_cwd: "."
-slang:
-  args: []
+targets:
+  sim:
+    filesets: [rtl, testbench]
+    tops: [soc_tb]
+    tools:
+      slang:
+        single_unit: false
+        tool_cwd: "."
+        args: ["--timescale", "1ns/1ps"]
+      xcelium:
+        args: ["-access", "+rwc"]
+        run_args: ["+seed=42"]
+      vcs:
+        args: ["-full64"]
 ```
 
-- `single_unit` selects shared compilation. Xcelium requires `true`.
-- `sort_packages` controls [package ordering](single-unit.md) for all File Sets.
-- `auto_incdirs` enables header directory discovery. Each dependency inherits
-  the root setting unless its own manifest explicitly enables or disables it.
-- `tool_cwd` is the first directory searched for includes by Slang. Relative
-  paths use the invocation directory. Set `null` for source-relative lookup.
-- `slang.args` supplies additional arguments to [`vectra slang`](cli.md#slang).
-
-The selected RTL root controls all settings except local header discovery.
-With `vectra rtl sources --input NAME`, the selected input is the RTL root.
-Packaged models use `rtl/sources.yaml`. Keep logging options on the
-[command line](cli.md).
+- `single_unit` defaults to `true` independently for each built-in tool.
+  Xcelium requires `true`. In this example only Slang compiles files separately.
+- `slang.tool_cwd` defaults to the invocation directory (`.`). Slang searches
+  it before include directories. Use `null` for source-relative lookup.
+- List arguments as strings. [Slang](cli.md#slang) uses `slang.args`.
+  [Xcelium](cli.md#simulation) uses `xcelium.args` for compilation and elaboration
+  and `xcelium.run_args` for the simulation step of `sim` and `gui`.
+- `vectra rtl sources --format yaml` exports the declared `tools` mapping.
+  Custom scripts can read additional entries such as `vcs`. Vectra has no
+  built-in VCS command.
 
 ## Dependency targets
 

@@ -34,7 +34,7 @@ def test_slang_api_prints_diagnostics_without_writing_cli_report(
         (top, package),
         "synth",
         tops=("top",),
-        single_unit=single_unit,
+        tools={"slang": {"single_unit": single_unit}},
     )
     ordered = sort_packages(sources)
     assert ordered.files == (package, top)
@@ -113,7 +113,7 @@ def test_single_unit_uses_cross_file_macros_packages_and_includes(tmp_path: Path
         tops=("top",),
     )
     assert run_slang(sources)
-    assert not run_slang(replace(sources, single_unit=False))
+    assert not run_slang(replace(sources, tools={"slang": {"single_unit": False}}))
 
 
 def test_single_unit_preserves_all_files_without_a_selected_top(tmp_path: Path) -> None:

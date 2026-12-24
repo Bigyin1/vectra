@@ -15,6 +15,7 @@ from ...errors import InvalidPackage
 from ...log_sections import source_location
 from ..model import RtlTarget
 from .fileset import FileSet, Name, TopName
+from .tools import SlangOptions, XceliumOptions
 
 TargetName = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$")]
 
@@ -28,6 +29,16 @@ class Target(BaseModel):
     defines: list[Name] = Field(default_factory=list)
     tops: list[TopName] | None = None
     dependency_targets: dict[Name, TargetName] = Field(default_factory=dict)
+    # Editors know the built-in options. At runtime only the invoked tool validates them.
+    tools: dict[str, dict[str, object]] = Field(
+        default_factory=dict,
+        json_schema_extra={
+            "properties": {
+                "slang": SlangOptions.model_json_schema(),
+                "xcelium": XceliumOptions.model_json_schema(),
+            }
+        },
+    )
 
 
 @dataclass(frozen=True)
@@ -46,13 +57,6 @@ class SelectedTarget:
         return tuple(self.definition.filesets)
 
 
-class SlangOptions(BaseModel):
-    """Additional driver arguments for the explicit Slang check."""
-
-    model_config = ConfigDict(extra="forbid")
-    args: tuple[str, ...] = ()
-
-
 class SourcesManifest(RtlOptions):
     """Common compile inputs and the targets available in a repository."""
 
@@ -63,10 +67,6 @@ class SourcesManifest(RtlOptions):
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
-    # Validate tool-specific options only for the command that consumes them.
-    slang: dict[str, object] = Field(
-        default_factory=dict, json_schema_extra=SlangOptions.model_json_schema()
-    )
     filesets: dict[Name, FileSet] = Field(default_factory=dict)
     targets: dict[TargetName, Target] = Field(min_length=1)
 
@@ -89,8 +89,7 @@ class SourcesManifest(RtlOptions):
             data = _read_yaml(path)
             if dependency:
                 # Only header discovery can be overridden by a dependency.
-                for field in ("single_unit", "sort_packages", "tool_cwd", "slang"):
-                    data.pop(field, None)
+                data.pop("sort_packages", None)
             return cls.model_validate(data)
         except (OSError, ValueError) as error:
             raise InvalidPackage(

@@ -37,8 +37,8 @@ def test_init_rtl_project_keeps_existing_files(app: Typer, tmp_path: Path) -> No
     manifest = SourcesManifest.load(root)
     assert manifest.select().name == "synth"
     assert manifest.model_fields_set == {"filesets", "targets"}
-    assert manifest.single_unit and manifest.sort_packages
-    assert manifest.tool_cwd == Path(".")
+    assert manifest.sort_packages
+    assert manifest.select().definition.tools == {}
     assert not manifest.auto_incdirs
     for name in ("conanfile.py", "sources.yaml"):
         (root / name).write_text("# custom\n")

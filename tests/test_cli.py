@@ -68,7 +68,12 @@ def test_cli_applies_log_settings_to_child_loggers(tmp_path: Path, level: str) -
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("single_unit: {sort_packages: true}\n", "single_unit"),
+        ("single_unit: true\n", "single_unit"),
+        ("tool_cwd: .\n", "tool_cwd"),
+        ("slang: {args: []}\n", "slang"),
+        ("tools: {}\n", "tools"),
+        ("targets: {sim: {single_unit: false}}\n", "single_unit"),
+        ("targets: {sim: {tools: {vcs: []}}}\n", "vcs"),
         ("sort_packages: packages\n", "sort_packages"),
         ("log_level: debug\n", "log_level"),
         ("auto_incdirs: true\nauto_incdirs: false\n", "duplicate key"),

@@ -1417,8 +1417,7 @@ targets: {synth: {filesets: [rtl, ram], tops: [ram_1]}}
     assert rtl.source_list(catalog, recipe, "ram_1").tops == ("ram_1",)
 
 
-@pytest.mark.parametrize("single_unit", [True, False])
-def test_blackbox_filesets_are_preserved_for_each_top(tmp_path: Path, *, single_unit: bool) -> None:
+def test_blackbox_filesets_are_preserved_for_each_top(tmp_path: Path) -> None:
     from pyslang.driver import Driver
 
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -1445,10 +1444,9 @@ targets: {synth: {filesets: [rtl, a, b, unknown]}}
         },
     )
     recipe = locked_recipe(catalog, path)
-    config = RtlOptions(single_unit=single_unit)
     with patch("pyslang.driver.Driver", side_effect=Driver) as driver:
-        one = rtl.source_list(catalog, recipe, "one", config=config)
-        two = rtl.source_list(catalog, recipe, "two", config=config)
+        one = rtl.source_list(catalog, recipe, "one")
+        two = rtl.source_list(catalog, recipe, "two")
     driver.assert_not_called()
     assert (
         one.files

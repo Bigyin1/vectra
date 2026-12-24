@@ -14,9 +14,9 @@ from vectra._internal.rtl.slang import run_slang
 from vectra.testing.configuration import configured_home
 
 
-@pytest.mark.parametrize(("enabled", "single_unit"), [(True, False), (False, True)])
+@pytest.mark.parametrize("enabled", [True, False])
 def test_missing_module_preserves_all_selected_inputs(
-    tmp_path: Path, enabled: bool, single_unit: bool, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path, enabled: bool, capfd: pytest.CaptureFixture[str]
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -33,9 +33,8 @@ targets: {synth: {filesets: [rtl], tops: [top]}}
             "words.sv": "package words; endpackage\n",
         },
     )
-    config = RtlOptions(single_unit=single_unit, sort_packages=enabled)
+    config = RtlOptions(sort_packages=enabled)
     inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
-    assert inputs.single_unit is single_unit
     expected = ["top.sv", "unused.sv", "words.sv"]
     if enabled:
         expected.insert(0, expected.pop())

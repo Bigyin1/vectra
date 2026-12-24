@@ -83,7 +83,6 @@ class SourceLayout:
     root: Ref | None = None
     library_owners: tuple[tuple[Path, Ref], ...] = ()
     target_overrides: tuple[TargetOverride, ...] = ()
-    slang: Mapping[str, object] = field(default_factory=frozendict, compare=False)
     auto_incdirs_overrides: Mapping[str, bool] = field(default_factory=frozendict)
 
 
@@ -95,8 +94,7 @@ class SourceList:
     By default Vectra puts package files first within each File Set
     and orders them by their package dependencies.
     ``incdirs`` contains declared paths followed by optional discovered paths.
-    ``tool_cwd`` is searched before ``incdirs``. Set it to ``None`` for local lookup.
-    ``single_unit`` selects one shared compilation unit or one per input file.
+    ``tools`` holds the selected root target's tool settings.
     The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
@@ -118,8 +116,9 @@ class SourceList:
     blackbox_files: tuple[Path, ...] = field(default=(), kw_only=True)
     blackbox_incdirs: tuple[Path, ...] = field(default=(), kw_only=True)
     blackbox_vlibs: tuple[Path, ...] = field(default=(), kw_only=True)
-    single_unit: bool = field(default=True, kw_only=True)
-    tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
+    tools: Mapping[str, Mapping[str, object]] = field(
+        default_factory=frozendict, kw_only=True, hash=False
+    )
     _layout: SourceLayout = field(
         default_factory=SourceLayout, kw_only=True, repr=False, compare=False
     )

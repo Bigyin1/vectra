@@ -204,7 +204,7 @@ def test_check_uses_the_generated_dependency_order(
     inputs = source_list(catalog, locked_recipe(catalog, path), "top")
     with patch("vectra._internal.rtl.slang.run_slang", wraps=run_slang) as driver:
         result = CliRunner().invoke(_cli(catalog), ["slang", "top", "--recipe", str(path)])
-    driver.assert_called_once_with(inputs, args=())
+    driver.assert_called_once_with(inputs)
     assert result.exit_code == int(not run_slang(inputs))
 
 

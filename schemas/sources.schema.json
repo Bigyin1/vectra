@@ -212,6 +212,80 @@
           "title": "Filesets",
           "type": "array"
         },
+        "tools": {
+          "additionalProperties": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "properties": {
+            "slang": {
+              "additionalProperties": false,
+              "properties": {
+                "args": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[^\\x00\\r\\n]+$",
+                    "type": "string"
+                  },
+                  "title": "Args",
+                  "type": "array"
+                },
+                "single_unit": {
+                  "default": true,
+                  "title": "Single Unit",
+                  "type": "boolean"
+                },
+                "tool_cwd": {
+                  "anyOf": [
+                    {
+                      "format": "directory-path",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": ".",
+                  "title": "Tool Cwd"
+                }
+              },
+              "title": "SlangOptions",
+              "type": "object"
+            },
+            "xcelium": {
+              "additionalProperties": false,
+              "properties": {
+                "args": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[^\\x00\\r\\n]+$",
+                    "type": "string"
+                  },
+                  "title": "Args",
+                  "type": "array"
+                },
+                "run_args": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[^\\x00\\r\\n]+$",
+                    "type": "string"
+                  },
+                  "title": "Run Args",
+                  "type": "array"
+                },
+                "single_unit": {
+                  "default": true,
+                  "title": "Single Unit",
+                  "type": "boolean"
+                }
+              },
+              "title": "XceliumOptions",
+              "type": "object"
+            }
+          },
+          "title": "Tools",
+          "type": "object"
+        },
         "tops": {
           "anyOf": [
             {
@@ -252,27 +326,6 @@
       "title": "Filesets",
       "type": "object"
     },
-    "single_unit": {
-      "default": true,
-      "title": "Single Unit",
-      "type": "boolean"
-    },
-    "slang": {
-      "additionalProperties": false,
-      "description": "Additional driver arguments for the explicit Slang check.",
-      "properties": {
-        "args": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "title": "Args",
-          "type": "array"
-        }
-      },
-      "title": "SlangOptions",
-      "type": "object"
-    },
     "sort_packages": {
       "default": true,
       "title": "Sort Packages",
@@ -287,19 +340,6 @@
       },
       "title": "Targets",
       "type": "object"
-    },
-    "tool_cwd": {
-      "anyOf": [
-        {
-          "format": "directory-path",
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": ".",
-      "title": "Tool Cwd"
     }
   },
   "required": [

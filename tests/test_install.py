@@ -309,9 +309,9 @@ def test_slang_config_only_affects_explicit_check(
     path = write_rtl_recipe(tmp_path, Ref("demo.core.rtl/1.0"))
     locked_recipe(catalog, path)
     (tmp_path / "sources.yaml").write_text(
-        f"slang: {{{setting}}}\n"
         "filesets: {rtl: {add: [a.sv, b.svh, c.svh]}, vendor: {blackbox: true, add: [device.sv]}}\n"
-        "targets: {synth: {filesets: [rtl, vendor]}}\n"
+        "targets:\n  synth:\n    filesets: [rtl, vendor]\n"
+        f"    tools:\n      slang: {{{setting}}}\n"
     )
     (tmp_path / "a.sv").write_text("module a; endmodule")
     (tmp_path / "b.svh").write_text("package b; import c::*; endpackage")
@@ -336,7 +336,7 @@ def test_edam_and_native_arguments_include_libraries(tmp_path: Path) -> None:
         vlibs=(lib, tmp_path),
         incdirs=(tmp_path,),
         defines=("WORD=8", "FAST"),
-        single_unit=False,
+        tools={"icarus": {"single_unit": False}},
     )
     edam = to_edam(inputs, top="top", adapter=icarus)
     assert edam["parameters"]["WORD"]["default"] == "8"
@@ -425,13 +425,18 @@ def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.Mon
     (tmp_path / "cells.v").touch()
     (tmp_path / "sources.yaml").write_text(
         "filesets: {tb: {add: [bench.sv], incdirs: [inc], vlibs: [cells.v, models]}}\n"
-        "targets: {sim: {filesets: [tb], tops: [first, second], defines: [FAST, WIDTH=8]}}\n"
+        "targets:\n  sim:\n    filesets: [tb]\n    tops: [first, second]\n"
+        "    defines: [FAST, WIDTH=8]\n    tools:\n"
+        "      slang: {single_unit: false, tool_cwd: /does/not/exist}\n"
+        "      xcelium:\n        args: [-access, +rwc]\n"
+        "        run_args: [+seed=42, '+label=one $two']\n"
     )
     executable = tmp_path / "xrun"
-    executable.write_text('#!/bin/sh\necho "$@" >> actual-args\n')
+    executable.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> actual-args\n')
     executable.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
-    for mode, runs in (("sim", ["-R"]), ("elab", []), ("gui", ["-R -gui"])):
+    flags = ["+seed=42", "+label=one $two"]
+    for mode, runs in (("sim", ["-R", *flags]), ("elab", []), ("gui", ["-R", "-gui", *flags])):
         args = ("xcelium", mode)
         folders = _cli(catalog, tmp_path, *args, "--generate-only").splitlines()
         for top, path in zip(("first", "second"), folders, strict=True):
@@ -441,9 +446,8 @@ def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.Mon
             assert not (folder / "actual-args").exists()
         first = Path(_cli(catalog, tmp_path, *args, "first"))
         assert first == Path(folders[0])
-        elaborate, *simulate = (first / "actual-args").read_text().splitlines()
-        assert elaborate == f"-elaborate -f xrun.f {tmp_path / 'bench.sv'}"
-        assert simulate == runs
+        actual = (first / "actual-args").read_text().splitlines()
+        assert actual == ["-elaborate", "-f", "xrun.f", str(tmp_path / "bench.sv"), *runs]
         assert not (Path(folders[1]) / "actual-args").exists()
 
 
@@ -451,6 +455,7 @@ def _check_xcelium_project(folder: Path, root: Path, top: str) -> None:
     edam = json.loads((folder / "edam.json").read_text())
     assert edam["toplevel"] == top
     assert edam["flow_options"]["tool"] == "xcelium"
+    assert edam["flow_options"]["xrun_options"][-2:] == ["-access", "+rwc"]
     assert "-enable_cmdline_define_redefinition" not in (folder / "Makefile").read_text()
     assert not (folder / "run.sh").exists()
     assert not (folder / "sources.f").exists()
@@ -466,7 +471,23 @@ def _check_xcelium_project(folder: Path, root: Path, top: str) -> None:
         str(root / "cells.v"),
         "-y",
         str(root / "models"),
+        "-access",
+        "+rwc",
     ]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"args": "-access +rwc"}, {"run_args": ["+first\n+second"]}, {"single_unit": "true"}],
+)
+def test_invalid_xcelium_options_report_target(tmp_path: Path, options: dict[str, object]) -> None:
+    from vectra._internal.rtl.model import SourceList
+    from vectra._internal.rtl.simulation import XceliumMode
+
+    sources = SourceList((tmp_path / "bench.sv",), "smoke", tools={"xcelium": options})
+    with pytest.raises(InvalidPackage, match=r"targets\.smoke\.tools\.xcelium"):
+        run_simulation(sources, "bench", tmp_path, mode=XceliumMode.SIM, generate_only=True)
+    assert not (tmp_path / "Makefile").exists()
 
 
 def test_xcelium_elaboration_failure_stops_simulation(
@@ -489,7 +510,7 @@ def test_xcelium_elaboration_failure_stops_simulation(
     assert "-sv" in (tmp_path / "xrun.f").read_text().splitlines()
     with pytest.raises(InvalidPackage, match="single_unit: true"):
         run_simulation(
-            SourceList((rtl,), "sim", single_unit=False),
+            SourceList((rtl,), "sim", tools={"xcelium": {"single_unit": False}}),
             "bench",
             tmp_path,
             mode=XceliumMode.SIM,

@@ -12,7 +12,8 @@ consumers. Vectra keeps the first occurrence of each file.
    definitions in an earlier File Set.
 
 In `sources.yaml`, `sort_packages: false` preserves manual order.
-`single_unit` controls compilation independently and defaults to `true`.
+Each [tool](sources-yaml.md#rtl-settings) has its own `single_unit`
+setting under `targets.<name>.tools`. It defaults to `true`.
 
 ## Include search
 
@@ -21,5 +22,5 @@ Optional `auto_incdirs: true` scans each selected RTL package for directories
 containing `.h`, `.vh` or `.svh`. A dependency can override this setting
 in its own `sources.yaml`.
 
-[Slang](cli.md#slang) searches `tool_cwd` (default `.`) before include
+[Slang](cli.md#slang) searches `tools.slang.tool_cwd` (default `.`) before include
 directories. Set `tool_cwd: null` for lookup relative to the including file.

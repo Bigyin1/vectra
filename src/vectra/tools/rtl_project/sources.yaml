@@ -1,11 +1,7 @@
 # Optional RTL settings. Uncomment only the defaults you want to change.
-# single_unit: true
 # sort_packages: true
-# tool_cwd: "."
 # Dependencies inherit header discovery unless they set it explicitly.
 # auto_incdirs: false
-# slang:
-#   args: ["--timescale", "1ns/1ps"]
 
 # Paths are relative to this file. Start with all RTL in the repository.
 filesets:
@@ -31,6 +27,11 @@ targets:
     filesets: [rtl]
     # tops: [counter]
     # defines: [SYNTHESIS]
+    # tools:
+    #   slang:
+    #     single_unit: true
+    #     tool_cwd: "."
+    #     args: ["--timescale", "1ns/1ps"]
     # dependency_targets:
     #   demo.cells: model
 
@@ -43,3 +44,7 @@ targets:
   #   filesets: [rtl, testbench]
   #   defines: [SIMULATION]
   #   tops: [counter_tb]
+  #   tools:
+  #     xcelium:
+  #       args: ["-access", "+rwc"]
+  #       run_args: ["+seed=42"]
