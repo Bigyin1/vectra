@@ -19,7 +19,7 @@ class Layout(PackageRecipe):
     name = "cpu-layout"
     version = "2.0"
     types = ("pnr", "physical")
-    outputs = "output.yaml"
+    outputs = "outputs.yaml"
 ```
 
 This package appears in both `inputs.pnr` and `inputs.physical`.
@@ -90,13 +90,13 @@ class Dft(PackageRecipe):
     name = "demo.soc.dft.output"
     version = "1.3"
     types = ("dft-rtl",)
-    outputs = "output.yaml"
+    outputs = "outputs.yaml"
 
     def requirements(self):
         self.build_input("demo.soc/1.0")
 ```
 
-The project defines the name `dft_rtl` in [`output.yaml`](../examples/projects/soc/dft/dft-rtl/output.yaml).
+The project defines the name `dft_rtl` in [`outputs.yaml`](../examples/projects/soc/dft/dft-rtl/outputs.yaml).
 
 ```yaml
 artifacts:
@@ -105,7 +105,7 @@ artifacts:
 
 ## Outputs
 
-Both recipe bases accept `outputs = "output.yaml"` or an inline mapping such
+Both recipe bases accept `outputs = "outputs.yaml"` or an inline mapping such
 as `outputs = {"dft_rtl": {"directory": "rtl"}}`. A file path is relative to
 the recipe directory. Only the YAML form uses the top-level `artifacts` key.
 
@@ -158,7 +158,7 @@ records package types, direct host dependencies with recipe revisions, relative 
 artifact roles, external paths and optional `payload` metadata. The `dft_rtl`
 role records only `directory: rtl`. The binary preserves the directory tree
 under `artifacts/rtl/`. For example, `rtl/lib/scan_pkg.sv` becomes
-`artifacts/rtl/lib/scan_pkg.sv`. The project's `output.yaml`, `conan.lock` and DFT scripts
+`artifacts/rtl/lib/scan_pkg.sv`. The project's `outputs.yaml`, `conan.lock` and DFT scripts
 stay in the project unless explicitly selected as outputs.
 
 ## Dependency installation

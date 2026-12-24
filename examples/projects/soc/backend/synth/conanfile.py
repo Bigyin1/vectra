@@ -5,7 +5,7 @@ class Recipe(PackageRecipe):
     name = "demo.soc.be.netlist"
     types = ("netlist",)
     version = "2.0"
-    outputs = "output.yaml"
+    outputs = "outputs.yaml"
 
     def requirements(self):
         self.build_input("demo.soc.dft.output/1.3")

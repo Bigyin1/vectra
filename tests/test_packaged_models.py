@@ -321,7 +321,7 @@ def test_external_memory_model_with_a_manifest(
         Ref("demo.memory.mem.result/1.0"),
         "    track_sources = False\n"
         "    types = ('compiled-memory',)\n"
-        '    outputs = "output.yaml"\n',
+        '    outputs = "outputs.yaml"\n',
     )
     (path.parent / "rtl").mkdir()
     (path.parent / "rtl/sources.yaml").write_text(f"""filesets:
@@ -333,7 +333,7 @@ targets:
     tops: [memory]
 """)
     recipe = locked_recipe(catalog, path)
-    outputs = path.parent / "output.yaml"
+    outputs = path.parent / "outputs.yaml"
     (path.parent / "other.yaml").write_text("targets: {synth: {tops: [other]}}\n")
     outputs.write_text("artifacts: {rtl: {path: other.yaml, destination: rtl/sources.yaml}}")
     with pytest.raises(

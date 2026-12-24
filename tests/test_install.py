@@ -406,10 +406,10 @@ def test_outputs_reject_bad_selections(tmp_path: Path, spec: str) -> None:
 
     for name in ("out", "same"):
         (tmp_path / name).touch()
-    (tmp_path / "output.yaml").write_text(spec)
+    (tmp_path / "outputs.yaml").write_text(spec)
     with pytest.raises(InvalidPackage):
         collect_outputs(
-            PackageInput(Ref("demo.block.be/1.0"), types=("fixture",)), tmp_path, "output.yaml"
+            PackageInput(Ref("demo.block.be/1.0"), types=("fixture",)), tmp_path, "outputs.yaml"
         )
 
 

@@ -5,4 +5,4 @@ class Recipe(PackageRecipe):
     name = "demo.backend-scripts"
     types = ("scripts",)
     version = "1.0"
-    outputs = "output.yaml"
+    outputs = "outputs.yaml"

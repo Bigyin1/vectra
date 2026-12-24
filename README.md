@@ -12,7 +12,7 @@ Use `vectra rtl sources` on demand for the current RTL project or
 [select an RTL dependency](docs/recipes.md#synthesis-inputs) from a downstream project.
 
 **Your tools produce the results.** `vectra publish` records the RTL checkout
-or packages the files you declare in [`output.yaml`](docs/recipes.md#outputs).
+or packages the files you declare in [`outputs.yaml`](docs/recipes.md#outputs).
 See [how artifacts are published](docs/recipes.md#publishing-artifacts).
 
 ## Try RTL locally

@@ -6,4 +6,4 @@ class Recipe(RtlRecipe):
     version = "1.0"
     track_sources = False
     types = ("compiled-memory",)
-    outputs = "output.yaml"
+    outputs = "outputs.yaml"
