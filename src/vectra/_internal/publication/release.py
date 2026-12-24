@@ -63,7 +63,9 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
         if pinned in revisions
         else ()
     )
-    other_recipe_exists = bool(revisions.keys() - {pinned}) and not installed._is_rtl
+    other_recipe_exists = (
+        bool(revisions.keys() - {pinned}) and not installed._allows_recipe_revisions
+    )
     if other_recipe_exists or (accepted and accepted != (binary,)):
         # Preserve a binary that was already published, including when inspecting an old registry.
         if binary not in accepted:

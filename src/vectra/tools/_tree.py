@@ -9,9 +9,15 @@ from rich.text import Text
 from rich.tree import Tree
 
 from .._internal.conan.graph import host_inputs, input_scope
-from .._internal.conan.types import NativeGraph, NativePackage, NativeRequirement, resolved_options
+from .._internal.conan.types import (
+    NativeGraph,
+    NativeNode,
+    NativePackage,
+    NativeRequirement,
+    resolved_options,
+)
 from .._internal.packages.recipe import published_artifacts
-from .._internal.packages.records import ArtifactRoles
+from .._internal.packages.records import ArtifactRoles, package_types
 from ..api import PackageRecipe
 
 
@@ -21,7 +27,7 @@ class PackageNode:
     options: dict[str, str]
     scope: str | None = None
     editable: bool = False
-    kind: str | None = None
+    pkg_types: tuple[str, ...] = ()
     repeated: bool = False
     artifacts: ArtifactRoles = field(default_factory=dict)
     children: list[PackageNode] = field(default_factory=list)
@@ -42,17 +48,26 @@ class PackageNode:
         return tree
 
 
+def _node_types(node: NativeNode, recipe: PackageRecipe) -> tuple[str, ...]:
+    metadata = (recipe.conan_data or {}).get("vectra")
+    if node.recipe != "Editable" and isinstance(metadata, dict):
+        return package_types(metadata.get("pkg_types"))
+    return recipe._package_types
+
+
 def dependency_tree(graph: NativeGraph, *, include_artifacts: bool = False) -> PackageNode:
     """Expand each shared subtree once without loading package contents."""
     expanded: dict[str, bool] = {}
     editable = {node.ref for node in graph.nodes if node.recipe == "Editable"}
-    kinds = {
-        node.ref: node.conanfile.component_kind
+    pkg_types = {
+        node.ref: _node_types(node, node.conanfile)
         for node in graph.nodes
         if isinstance(node.conanfile, PackageRecipe)
     }
     consumer = graph.root.conanfile
-    root = PackageNode(str(consumer.ref), resolved_options(consumer), kind=kinds.get(consumer.ref))
+    root = PackageNode(
+        str(consumer.ref), resolved_options(consumer), pkg_types=pkg_types.get(consumer.ref, ())
+    )
 
     def add_children(
         branch: PackageNode, children: Iterable[tuple[NativeRequirement, NativePackage]]
@@ -64,10 +79,10 @@ def dependency_tree(graph: NativeGraph, *, include_artifacts: bool = False) -> P
                 resolved_options(package),
                 scope=input_scope(edge),
                 editable=package.ref in editable,
-                kind=kinds.get(package.ref),
+                pkg_types=pkg_types.get(package.ref, ()),
             )
             branch.children.append(node)
-            if include_artifacts and not node.editable and package.ref in kinds:
+            if include_artifacts and not node.editable and package.ref in pkg_types:
                 node.artifacts = published_artifacts((package.conan_data or {}).get("vectra"))
             if edge.build:
                 continue

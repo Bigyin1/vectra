@@ -9,7 +9,6 @@ from pathlib import Path
 from vectra._internal.packages.records import Record, Ref
 from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
-from vectra.api import ComponentKind
 from vectra.testing import LocalServer, local_server
 from vectra.testing.sandbox import TestEnvironment
 
@@ -31,6 +30,7 @@ class Sandbox(TestEnvironment):
         self,
         ref: Ref,
         *,
+        pkg_types: tuple[str, ...] | None = None,
         source: Path | None = None,
         sources: Mapping[str, str | bytes | FixtureFile] | None = None,
         files: Mapping[str, str | bytes | FixtureFile] | None = None,
@@ -52,8 +52,10 @@ class Sandbox(TestEnvironment):
             source = git_repository(directory / "source", sources)
             git_upstream(source, directory / "upstream.git")
         paths = write_files(directory / "artifacts", files or {})
-        kind = ComponentKind.SOFT_IP if sources and "sources.yaml" in sources else None
-        return PackageInput(ref, source=source, files=paths, component_kind=kind)
+        pkg_types = pkg_types or (
+            ("rtl",) if sources and "sources.yaml" in sources else ("fixture",)
+        )
+        return PackageInput(ref, source=source, files=paths, pkg_types=pkg_types)
 
     def ref(
         self,
@@ -64,7 +66,9 @@ class Sandbox(TestEnvironment):
         type: str | None = None,
     ) -> Ref:
         """Build fixture coordinates in this sandbox's namespace."""
-        return Ref.from_fields(self.namespace, component, team, type, version)
+        return Ref.from_fields(
+            ".".join(part for part in (self.namespace, component, team, type) if part), version
+        )
 
     def publish(
         self,

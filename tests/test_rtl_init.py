@@ -27,7 +27,7 @@ def test_init_rtl_project_keeps_existing_files(app: Typer, tmp_path: Path) -> No
     args = ["init-rtl-project", "--project-dir", str(root)]
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
-    assert 'name = "local.my_ip"' in (root / "conanfile.py").read_text()
+    assert 'name = "my_ip"' in (root / "conanfile.py").read_text()
     assert 'version = "0.1.0"' in (root / "conanfile.py").read_text()
     assert ignore.read_bytes().startswith(b"# local\r\n/conanws.yml\r\nwork/\r\nconanws.py\r\n")
     assert ignore.read_text().count("conanws.yml") == 1
@@ -48,12 +48,12 @@ def test_init_rtl_project_keeps_existing_files(app: Typer, tmp_path: Path) -> No
     assert {path: path.read_bytes() for path in root.iterdir()} == before
 
 
-@pytest.mark.parametrize("args", [["bad"], ["demo.cpu.be.gds"], ["demo.cpu", "--version", "[>1]"]])
+@pytest.mark.parametrize("args", [["bad/name"], ["Bad"], ["demo.cpu", "--version", "[>1]"]])
 def test_init_rtl_project_invalid_ref(app: Typer, tmp_path: Path, args: list[str]) -> None:
     root = tmp_path / "new"
     result = CliRunner().invoke(app, ["init-rtl-project", "--project-dir", str(root), *args])
     assert result.exit_code == 1
-    assert "namespace.component" in result.stderr
+    assert "name/version" in result.stderr
     assert not root.exists()
 
 
@@ -99,9 +99,7 @@ def test_flow_customizes_new_files_and_preserves_edits(tmp_path: Path) -> None:
     assert again.exit_code == 0, again.output
     assert config.read_text() == "# flow: custom\n"
     assert len(calls) == 2
-    assert calls[1] == RtlInitContext(
-        root, "local.my_ip", "0.1.0", frozenset({root / "sources.yaml"})
-    )
+    assert calls[1] == RtlInitContext(root, "my_ip", "0.1.0", frozenset({root / "sources.yaml"}))
 
 
 def test_flow_can_extend_an_already_initialized_project(tmp_path: Path) -> None:
@@ -126,7 +124,7 @@ def test_flow_hook_runs_only_after_success_and_can_fail(tmp_path: Path) -> None:
     add_lock_command(cli)
     runner = CliRunner()
     args = ["init", "--project-dir", str(tmp_path)]
-    invalid = runner.invoke(cli, [*args, "bad"])
+    invalid = runner.invoke(cli, [*args, "Bad/name"])
     assert invalid.exit_code == 1
     assert "Missing flow settings" not in invalid.stderr
     result = runner.invoke(cli, [*args, "demo.cpu"])

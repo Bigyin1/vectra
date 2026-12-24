@@ -19,7 +19,7 @@ from vectra._internal.publication import PackageInput
 
 
 def test_revision_identity_and_snapshots() -> None:
-    logical = Ref.from_fields("soc", "cpu", "rtl", None, "1.0")
+    logical = Ref("soc.cpu.rtl/1.0")
     first = Ref.from_fields(**logical.to_dict(), revision="a" * 32)
     second = Ref.from_fields(**logical.to_dict(), revision="b" * 32)
     assert len({logical, first, second}) == 3
@@ -27,14 +27,14 @@ def test_revision_identity_and_snapshots() -> None:
     assert first.without_revision() == logical
     assert str(first) == f"{logical}#{'a' * 32}"
     assert from_conan_reference(str(first) + "%123.0") == first
-    record = Record(first, {"generation": 1})
+    record = Record(first, {"generation": 1}, pkg_types=("fixture",))
     assert json.loads(json.dumps(record.to_dict()))["ref"] == first.to_dict()
-    assert "ref" not in PackageInput(first)._metadata()
+    assert "ref" not in PackageInput(first, pkg_types=("fixture",))._metadata()
 
 
 @pytest.mark.parametrize("operation", ["publish", "graph"])
 def test_local_roots_cannot_claim_a_revision(catalog: Catalog, operation: str) -> None:
-    local = PackageInput(Ref.from_fields("soc", "cpu", "rtl", None, "1.0", revision="a" * 32))
+    local = PackageInput(Ref(f"soc.cpu.rtl/1.0#{'a' * 32}"), pkg_types=("fixture",))
     with pytest.raises(InvalidPackage, match="local package root"):
         if operation == "publish":
             publish(catalog, FIXTURE_RECIPE, local)
@@ -46,11 +46,13 @@ def test_local_roots_cannot_claim_a_revision(catalog: Catalog, operation: str) -
 def test_lockfile_and_graph_keep_old_files_after_new_revision(
     catalog: Catalog, tmp_path: Path
 ) -> None:
-    ref = Ref.from_fields("soc", "cpu", "rtl", None, "1.0")
+    ref = Ref("soc.cpu.rtl/1.0")
     file = tmp_path / "report"
     file.write_text("first")
-    first = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, files={"report": file}))
-    root = PackageInput(Ref.from_fields("soc", "top", "rtl", None, "1.0"))
+    first = publish(
+        catalog, FIXTURE_RECIPE, PackageInput(ref, files={"report": file}, pkg_types=("fixture",))
+    )
+    root = PackageInput(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",))
     graph = Graph(catalog, root, dependencies=(ref,))
     lock = graph.create_lockfile(tmp_path / "project.lock")
     contents = lock.read_bytes()
@@ -58,7 +60,7 @@ def test_lockfile_and_graph_keep_old_files_after_new_revision(
     second = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(ref, {"generation": 2}, files={"report": file}),
+        PackageInput(ref, {"generation": 2}, files={"report": file}, pkg_types=("fixture",)),
         seed=True,
     )
     assert graph.requirements == (first.ref,)
@@ -75,8 +77,8 @@ def test_lockfile_and_graph_keep_old_files_after_new_revision(
 
 
 def test_missing_explicit_revision_does_not_fall_back(catalog: Catalog) -> None:
-    ref = Ref.from_fields("soc", "cpu", "rtl", None, "1.0")
-    publish(catalog, FIXTURE_RECIPE, PackageInput(ref))
+    ref = Ref("soc.cpu.rtl/1.0")
+    publish(catalog, FIXTURE_RECIPE, PackageInput(ref, pkg_types=("fixture",)))
     missing = Ref.from_fields(**ref.to_dict(), revision="a" * 32)
     with pytest.raises(NotFound):
         catalog.get(missing)
@@ -89,11 +91,11 @@ def test_external_unpinned_requirements_resolve_independently(
         publish(
             catalog,
             FIXTURE_RECIPE,
-            PackageInput(Ref.from_fields("soc", name, "rtl", None, "1.0")),
+            PackageInput(Ref(f"soc.{name}.rtl/1.0"), pkg_types=("fixture",)),
         )
         for name in ("left", "right")
     )
-    root = PackageInput(Ref.from_fields("soc", "external", "rtl", None, "1.0"))
+    root = PackageInput(Ref("soc.external.rtl/1.0"), pkg_types=("fixture",))
     LocalRecipe(
         root,
         tuple(str(record.ref.without_revision()) for record in leaves),

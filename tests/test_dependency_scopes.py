@@ -1,6 +1,8 @@
 """Exercise native Conan scopes through Vectra's CLI and an isolated registry."""
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -12,10 +14,11 @@ from tests.helpers import write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra._internal.conan.lockfile import create_lockfile
-from vectra._internal.errors import CatalogError
+from vectra._internal.errors import CatalogError, InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
 from vectra._internal.packages.workspace import Workspace
+from vectra._internal.rtl.inputs import source_list
 from vectra.testing import LocalServer
 from vectra.tools.main import app
 
@@ -35,12 +38,12 @@ def _command(catalog: Catalog, project: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def _rtl(env: Sandbox, name: str, *dependencies: str) -> None:
+def _rtl(env: Sandbox, name: str, *dependencies: str, manifest: str = _MANIFEST) -> None:
     env.publish(
         env.package(
             Ref(f"demo.{name}/1.0"),
             sources={
-                "sources.yaml": _MANIFEST,
+                "sources.yaml": manifest,
                 f"{name}.sv": f"module {name}; endmodule\n",
             },
             files={"result": name},
@@ -55,6 +58,7 @@ def _stage(env: Sandbox, name: str, declarations: str) -> Path:
     path = folder / "conanfile.py"
     path.write_text(
         "from vectra.api import PackageRecipe\nclass Stage(PackageRecipe):\n"
+        "    pkg_types = ('dft-rtl',)\n"
         f"    name = 'demo.{name}'\n    version = '1.0'\n"
         "    outputs = {'result': 'result.txt'}\n" + declarations
     )
@@ -97,6 +101,7 @@ def test_browse_published_requirements_without_installing(
         )
         assert json.loads(leaf.stdout) == {
             "ref": core,
+            "pkg_types": ["rtl"],
             "requires": [],
             "artifacts": {"result": ["result"]},
         }
@@ -118,6 +123,7 @@ def test_tree_and_package_search_share_published_artifacts(
     producer = tmp_path / "conanfile.py"
     producer.write_text(
         "from vectra.api import PackageRecipe\nclass Bundle(PackageRecipe):\n"
+        "    pkg_types = ('fixture',)\n"
         "    name = 'lab.bundle'\n    version = '1.0'\n"
         f"    outputs = {outputs!r}\n"
     )
@@ -164,6 +170,72 @@ def test_tree_and_package_search_share_published_artifacts(
     )
 
 
+def _publish_complete_macro(env: Sandbox) -> None:
+    manifest = _MANIFEST + "  synth: {filesets: [rtl]}\n"
+    _rtl(env, "base", manifest=manifest)
+    _rtl(env, "core", "base", manifest=manifest)
+    recipe = write_rtl_recipe(
+        env.root / "cpu",
+        Ref("demo.cpu/1.0"),
+        """    pkg_types = ("rtl", "hard-macro")
+    track_sources = False
+    outputs = {"rtl": {"directory": "rtl"}}
+
+    def requirements(self):
+        self.build_input("demo.core/1.0")
+""",
+    )
+    create_lockfile(env.catalog._client, recipe)
+
+    # The producer prepares the portable bundle before publication.
+    rtl = recipe.parent / "rtl"
+    rtl.mkdir()
+    inputs = _command(env.catalog, recipe, "rtl", "sources", "--input", "demo.core", "-t", "synth")
+    files = list(map(Path, inputs.splitlines()))
+    for path in files:
+        shutil.copyfile(path, rtl / path.name)
+    (rtl / "cpu.sv").write_text("module cpu; core u_core(); endmodule\n")
+    names = [path.name for path in files] + ["cpu.sv"]
+    (rtl / "sources.f").write_text("\n".join(names) + "\n")
+    env.catalog.publish(env.catalog.read_recipe(recipe))
+
+
+def test_dft_reads_complete_macro_rtl_without_its_build_inputs(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _publish_complete_macro(env)
+    dft = _stage(
+        env,
+        "cpu.dft.output",
+        "    def requirements(self):\n        self.build_input('demo.cpu/1.0')\n",
+    )
+    reader = env.new_catalog()
+    with trace_operations() as trace:
+        manifest = Path(_command(reader, dft, "install"))
+        groups = yaml.safe_load(manifest.read_text())["inputs"]
+        (cpu,) = groups["rtl"]
+        assert groups == {"rtl": [cpu], "hard-macro": [cpu]}
+        assert cpu["name"] == "demo.cpu" and cpu["direct"] and cpu["scope"] == "build"
+        assert "source" not in cpu
+        (folder,) = cpu["artifacts"]["rtl"]
+        rtl = Path(folder)
+        assert rtl.is_relative_to(reader._client.home)
+        assert not (rtl / "sources.yaml").exists()
+    assert trace.package_downloads == 1
+    assert trace.source_clones == 0
+
+    names = (rtl / "sources.f").read_text().splitlines()
+    assert names == ["base.sv", "core.sv", "cpu.sv"]
+    assert all((rtl / name).is_file() for name in names)
+    if compiler := shutil.which("iverilog"):
+        subprocess.run(  # noqa: S603
+            [compiler, "-g2012", "-t", "null", "-s", "cpu", "-f", "sources.f"],
+            cwd=rtl,
+            check=True,
+        )
+
+
 def test_private_rtl_is_available_to_dft_but_skipped_for_its_consumer(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
@@ -195,8 +267,8 @@ def test_private_rtl_is_available_to_dft_but_skipped_for_its_consumer(
     with trace_operations() as downstream:
         path = _command(env.new_catalog(), synthesis, "install", "--dev")
     groups = yaml.safe_load(Path(path).read_text())["inputs"]
-    assert list(groups) == ["dft.output"]
-    assert groups["dft.output"][0]["scope"] == "runtime"
+    assert list(groups) == ["dft-rtl"]
+    assert groups["dft-rtl"][0]["scope"] == "runtime"
     assert downstream.recipe_downloads == 3
     assert downstream.package_downloads == 1 and downstream.source_clones == 0
 
@@ -216,10 +288,15 @@ def _check_dev_inputs(reader: Catalog, dft: Path) -> None:
     )
     path = Path(_command(reader, dft, "install", "--dev"))
     rtl = yaml.safe_load(path.read_text())["inputs"]["rtl"]
-    assert [item["scope"] for item in rtl] == ["build", "dev"]
+    assert {item["name"]: item["scope"] for item in rtl if item["direct"]} == {
+        "demo.core": "build",
+        "demo.vip": "dev",
+    }
     _command(reader, dft, "install")
-    assert [item["scope"] for item in yaml.safe_load(path.read_text())["inputs"]["rtl"]] == [
-        "build"
+    rtl = yaml.safe_load(path.read_text())["inputs"]["rtl"]
+    assert [(item["name"], item["direct"]) for item in rtl] == [
+        ("demo.base", False),
+        ("demo.core", True),
     ]
 
 
@@ -249,6 +326,16 @@ def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
     files = [Path(f).name for f in dev.splitlines()]
     assert sorted(files) == ["helper.sv", "shared.sv", "top.sv", "vip.sv"]
     assert files.index("helper.sv") < files.index("vip.sv") < files.index("top.sv")
+    manifest = Path(_command(reader, top, "install", "--dev"))
+    entries = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
+    assert [item["name"] for item in entries] == [
+        f"demo.{Path(f).stem}" for f in dev.splitlines()[:-1]
+    ]
+    assert {item["name"]: item["scope"] for item in entries} == {
+        "demo.shared": "runtime",
+        "demo.helper": "dev",
+        "demo.vip": "dev",
+    }
     assert "passed" in _command(reader, top, "slang", "--dev")
     args = ("xcelium", "sim", "--generate-only")
     folder = Path(_command(reader, top, *args))
@@ -285,6 +372,11 @@ def test_private_edges_of_editable_dependency_stay_private(
     assert sorted(Path(f).name for f in files.splitlines()) == ["block.sv", "shared.sv", "top.sv"]
     tree = _command(env.catalog, top, "tree", "--dev")
     assert "demo.hidden" not in tree and tree.count("demo.shared") == 1
+    manifest = Path(_command(env.catalog, top, "install", "--dev"))
+    rtl = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
+    assert {item["name"] for item in rtl} == {"demo.shared", "demo.block"}
+    with pytest.raises(InvalidPackage, match=r"demo\.hidden"):
+        source_list(env.catalog, env.catalog.read_recipe(top), input_name="demo.hidden", dev=True)
 
 
 def test_native_tool_is_not_an_artifact_input(conan_server: LocalServer, tmp_path: Path) -> None:

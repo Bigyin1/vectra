@@ -18,7 +18,7 @@ checkout as the extension.
 
 ## Views
 
-- **Recipe** shows the reference, options, recipe path and available files.
+- **Recipe** shows the reference, package types, options, recipe path and available files.
   Open the recipe, lockfile, source manifest, declared output manifest or
   generated inputs. Use **Refresh lockfile** to create a missing lockfile.
   **Install inputs** runs Vectra in a VS Code task. Expand **Commands → RTL**
@@ -26,7 +26,7 @@ checkout as the extension.
   **Elab** and **GUI**. The play button follows the same menu. Enter a target
   for file list export and Slang when several are declared. Xcelium uses
   `sim` if left empty. Other recipes can export a list
-  from a direct RTL input. The recipe and its input types determine the
+  from a direct or transitive RTL input. The recipe and its input types determine the
   available commands, regardless of package names.
 - **Dependencies** shows the selected recipe and its resolved tree.
   Hover to see full references with revisions. Shared subtrees expand
@@ -34,7 +34,23 @@ checkout as the extension.
   the tree, install, file lists and Slang. Simulators use their normal
   CLI defaults. Refresh after changing a dependency or editing a lockfile.
 - **Packages** searches installed and published versions. Use the versions
-  button on a dependency to search its name and mark its selected version.
+  button on a dependency to search its name and mark its selected revision.
+
+## Check for dependency updates
+
+In **Dependencies**, run **Check Dependency Updates** and choose the local
+cache or one enabled remote. The check covers the displayed dependency tree,
+including shared dependencies once. It skips editable packages while still
+checking their published children. You can cancel the check.
+
+- `↑ 1.10` indicates a newer version according to Conan's version range rules.
+- `↑ Revision 87ac23de` indicates a newer recipe revision of the same version.
+- `Up to date` applies only to the selected source. Missing revisions and
+  ambiguous timestamps appear separately. For failed checks see **Vectra Output**.
+
+The check only runs on request and uses Conan listings. It leaves the recipe
+and lockfile unchanged and does not check binary availability or compatibility.
+Refreshing the recipe clears the results.
 
 ## Explore published dependencies and artifacts
 
@@ -42,10 +58,13 @@ checkout as the extension.
 2. Select **Local Cache**, one or more enabled Conan remotes, or both.
    The cache is preselected. With no enabled remotes, search runs locally.
    Check `conan remote list` in the same Conan home if a registry is missing.
-3. Expand a source, package and version. Expand each dependency to follow the
-   revisions recorded at publication. Hover to see the full reference or use
-   the copy button. Results from different registries stay in separate branches.
-4. Expand **Artifacts** under a published version in **Packages** or a resolved
+3. Expand a source, package and version to list recipe revisions by date.
+   `latest` marks the newest known revision in that source. `selected` marks a
+   reference from the resolved tree or the dependency used to start the search.
+   Hover to see the full reference or use the copy button.
+4. Expand a revision to see its published dependencies and package types.
+   Each child follows the exact reference recorded at publication.
+   Expand **Artifacts** under a revision in **Packages** or a resolved
    package in **Dependencies**. Each row shows an output role and its file or
    directory. Expand a multi-file role to see individual paths. Hover for the
    path inside the package. External files show their absolute paths.
@@ -54,7 +73,7 @@ The view uses the roles and paths recorded at publication. Expanding
 **Artifacts** makes no requests, installs no packages and never probes
 external paths. Packages without published outputs have no **Artifacts** row.
 
-Expansion reads the recipe metadata on demand. A remote lookup can cache a
+Listing revisions only reads the index. Expanding a remote revision can cache a
 recipe, without installing binaries or fetching Git checkouts. Local searches
 stay offline even when a dependency is missing. Dependency browsing requires
 Vectra publication metadata. It includes runtime and private build inputs
@@ -86,7 +105,7 @@ From `editors/vscode` with Node.js, npm and the `vsce` CLI installed, run
 `npm ci`, `npm test` and `npm run package`. The output is `vectra.vsix`.
 For a development session use `code --extensionDevelopmentPath="$PWD" PROJECT`.
 
-The optional Extension Host test creates two recipes and runs an install.
+The optional Extension Host test exports sample recipe revisions, checks updates and runs an install.
 Use an empty disposable workspace, a separate VS Code profile, and a
 test Conan home with a default profile. Run the following in a POSIX shell
 with Vectra and Conan on PATH.

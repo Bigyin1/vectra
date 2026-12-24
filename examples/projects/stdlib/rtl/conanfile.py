@@ -1,6 +1,10 @@
-from vectra.api import RtlRecipe
+from vectra.api import PackageRecipe
 
 
-class Recipe(RtlRecipe):
+class Recipe(PackageRecipe):
     name = "demo.stdlib"
+    pkg_types = (
+        "rtl",
+        "soft-ip",
+    )
     version = "1.0"

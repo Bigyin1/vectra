@@ -447,12 +447,12 @@ def _check_tree_json(app: typer.Typer, path: Path, shared_ref: Ref) -> None:
         result = runner.invoke(app, ["tree", "--json", "--recipe", str(path)])
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
-    assert data["recipe"] == "rtl" and data["root"]["kind"] == "soft-ip"
+    assert data["root"]["pkg_types"] == ["rtl"]
     assert data["root"]["ref"] == "demo.root/1.0"
     first, second = data["root"]["children"]
     node = first["children"][0]
     assert node["ref"] == str(shared_ref)
-    assert node["kind"] == "soft-ip"
+    assert node["pkg_types"] == ["rtl"]
     assert node["options"] == {"layout": "compact", "tracks": "9"}
     assert node["scope"] == "runtime" and not node["repeated"]
     assert second["children"][0]["repeated"]
@@ -465,6 +465,7 @@ def test_tree_json_uses_the_recipes_own_output_manifest(catalog: Catalog, tmp_pa
     path.write_text(
         "from vectra.api import PackageRecipe\n"
         "class Recipe(PackageRecipe):\n"
+        "    pkg_types = ('fixture',)\n"
         "    name = 'lab.board.reports.summary'\n"
         "    version = '2.0'\n"
         "    outputs = 'spec/deliverables.yml'\n"
@@ -475,10 +476,9 @@ def test_tree_json_uses_the_recipes_own_output_manifest(catalog: Catalog, tmp_pa
     result = runner.invoke(app, ["tree", "--json", "--recipe", str(path)])
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
-    assert data["recipe"] == "package"
     assert data["output_manifest"] == "spec/deliverables.yml"
     assert data["root"]["ref"] == "lab.board.reports.summary/2.0"
-    assert data["root"]["kind"] is None
+    assert data["root"]["pkg_types"] == ["fixture"]
 
 
 def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:

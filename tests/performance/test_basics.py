@@ -22,12 +22,17 @@ def test_cached_install(
     benchmark: BenchmarkFixture, conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path)
-    env.publish(env.package(Ref("demo.cpu.be.result/1.0"), files={"layout.gds": "layout"}))
+    env.publish(
+        env.package(
+            Ref("demo.cpu.be.result/1.0"), pkg_types=("pnr",), files={"layout.gds": "layout"}
+        )
+    )
     reader = env.new_catalog()
     recipe = tmp_path / "conanfile.py"
     recipe.write_text(
         "from vectra.api.recipes import PackageRecipe\n"
         "class Design(PackageRecipe):\n"
+        "    pkg_types = ('fixture',)\n"
         "    name = 'demo.soc.be'\n"
         "    version = '1.0'\n"
         "    requires = 'demo.cpu.be.result/1.0'\n"
@@ -35,7 +40,7 @@ def test_cached_install(
     project = locked_recipe(reader, recipe)
 
     manifest = benchmark.pedantic(install, args=(reader, project), warmup_rounds=1, rounds=3)
-    (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["be.result"]
+    (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["pnr"]
     assert entry["ref"].startswith("demo.cpu.be.result/1.0#")
     assert Path(entry["artifacts"]["layout.gds"][0]).read_text() == "layout"
 

@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path';
 import * as vscode from 'vscode';
+import type { UpdateStatus } from './revisions';
 import { Artifacts, CommandEntry, Dependency, RecipeTree, packageDetails, recipeActions } from './model';
 
 const State = vscode.TreeItemCollapsibleState;
@@ -70,12 +71,13 @@ export function artifactItems(artifacts: Artifacts = {}): Item[] {
     return [group];
 }
 
-export function dependencyItem(node: Dependency): Item {
+export function dependencyItem(node: Dependency, statuses?: ReadonlyMap<string, UpdateStatus>): Item {
     const icon = node.editable ? 'edit' : node.repeated ? 'references' : 'package';
-    const children = [...artifactItems(node.artifacts), ...node.children.map(dependencyItem)];
+    const children = [...artifactItems(node.artifacts), ...node.children.map(child => dependencyItem(child, statuses))];
     const item = new Item(node.ref.split('#')[0], icon, children, node.ref);
     item.contextValue = 'vectra.dependency';
-    item.description = packageDetails(node);
+    const status = node.scope && !node.editable && statuses?.get(node.ref)?.label;
+    item.description = [status, packageDetails(node)].filter(Boolean).join(' · ');
     item.tooltip = [node.ref, item.description, node.repeated && 'Subtree shown at its first occurrence']
         .filter(Boolean).join('\n');
     return item;
@@ -97,7 +99,7 @@ function commandItem(entry: CommandEntry, parents: string[]): Item {
 export function recipeItems(recipe: vscode.Uri, files: string[], tree?: RecipeTree) {
     const relative = vscode.workspace.asRelativePath(recipe, true);
     const heading = new Item(tree?.root.ref ?? 'conanfile.py', 'file-code').onClick('vscode.open', recipe);
-    heading.description = tree?.root.kind || tree?.recipe || relative;
+    heading.description = tree?.root.pkg_types.join(', ') || relative;
     heading.tooltip = recipe.fsPath;
     const items = [heading];
     if (tree) {

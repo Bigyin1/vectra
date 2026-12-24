@@ -1,8 +1,11 @@
-from vectra.api import ComponentKind, RtlRecipe
+from vectra.api import PackageRecipe
 
 
-class Recipe(RtlRecipe):
+class Recipe(PackageRecipe):
     name = "demo.cpu"
     version = "1.0"
-    component_kind = ComponentKind.HARD_MACRO
+    pkg_types = (
+        "rtl",
+        "hard-macro",
+    )
     requires = ("demo.stdlib/1.0",)

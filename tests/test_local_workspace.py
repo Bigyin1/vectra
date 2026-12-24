@@ -17,6 +17,7 @@ from vectra._internal.packages.install import install
 from vectra._internal.packages.records import Ref
 from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
+from vectra._internal.rtl.inputs import source_list
 
 pytestmark = pytest.mark.conan_remote
 
@@ -77,9 +78,12 @@ def test_native_recipe_reads_project_edits_without_sync(
     assert old.requirements == () and old.record.payload is None
 
 
-@pytest.mark.parametrize("base", ["PackageRecipe", "RtlRecipe"])
+@pytest.mark.parametrize("consumer_types", [("consumer",), ("rtl", "consumer")])
 def test_local_source_and_missing_artifact_paths_come_from_recipe(
-    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str
+    catalog: Catalog,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    consumer_types: tuple[str, ...],
 ) -> None:
     directory = tmp_path / "cpu"
     ref = local_package(directory)
@@ -99,7 +103,8 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
     assert not artifact.exists()
     path = workspace.path.parent / "conanfile.py"
     path.write_text(
-        f"from vectra.api import {base}\nclass Consumer({base}):\n"
+        "from vectra.api import PackageRecipe\nclass Consumer(PackageRecipe):\n"
+        f"    pkg_types = {consumer_types!r}\n"
         "    name = 'soc.cpu.be'\n    version = '1.0'\n"
         f"    requires = '{ref}'\n"
     )
@@ -113,7 +118,12 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
     assert graph.records[0].files["cpu.lib"].read_text() == "library"
     manifest = install(catalog, project)
     (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
-    assert entry["team"] == "rtl" and "type" not in entry and "revision" not in entry
+    assert (
+        entry["name"] == ref.package_name
+        and entry["pkg_types"] == ["rtl"]
+        and "type" not in entry
+        and "revision" not in entry
+    )
     assert entry["artifacts"]["timing"] == [str(artifact)]
 
 
@@ -181,7 +191,7 @@ def test_local_consumer_gets_editable_dependencies_automatically(
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
-    root = PackageInput(Ref("soc.top.rtl/1.0"))
+    root = PackageInput(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",))
     graph = Graph(catalog, root, dependencies=(ref,))
     assert graph.records[0].source == directory
 
@@ -210,7 +220,9 @@ def test_short_name_with_underscore_is_native_editable(
     workspace.add(directory)
     assert workspace.members == {ref: directory}
     monkeypatch.chdir(workspace.path.parent)
-    graph = Graph(catalog, PackageInput(Ref("soc.top.rtl/1.0")), dependencies=(ref,))
+    graph = Graph(
+        catalog, PackageInput(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",)), dependencies=(ref,)
+    )
     installed = graph.records[0]
     assert installed.ref == ref and installed.source == directory
     assert installed.is_editable
@@ -223,6 +235,7 @@ def test_installed_directory_tracks_local_dft_output(
     directory.mkdir()
     (directory / "conanfile.py").write_text(
         "from vectra.api import PackageRecipe\nclass Dft(PackageRecipe):\n"
+        "    pkg_types = ('dft-rtl',)\n"
         "    name = 'soc.cpu.dft.output'\n    version = '1.0'\n"
         "    outputs = {'dft_rtl': {'directory': 'build/rtl'}}\n"
     )
@@ -232,6 +245,7 @@ def test_installed_directory_tracks_local_dft_output(
     path = workspace.path.parent / "conanfile.py"
     path.write_text(
         "from vectra.api import PackageRecipe\nclass Synth(PackageRecipe):\n"
+        "    pkg_types = ('synth',)\n"
         "    name = 'soc.cpu.be'\n    version = '1.0'\n"
         "    requires = 'soc.cpu.dft.output/1.0'\n"
     )
@@ -242,7 +256,7 @@ def test_installed_directory_tracks_local_dft_output(
     rtl.mkdir(parents=True)
     (rtl / "cpu.sv").touch()
     manifest = install(catalog, project)
-    (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["dft.output"]
+    (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["dft-rtl"]
     assert entry["artifacts"] == {"dft_rtl": [str(rtl)]}
 
 
@@ -256,17 +270,18 @@ def test_synthesis_inputs_follow_workspace_edits(
         write_rtl_recipe(
             directory,
             Ref(f"soc.{name}.rtl/1.0"),
-            "    component_kind = ComponentKind.HARD_MACRO\n",
+            "    pkg_types = ('rtl', 'hard-macro')\n",
         )
         (directory / f"{name}.sv").write_text(f"module {name}; endmodule\n")
         (directory / "sources.yaml").write_text(
-            "filesets: {rtl: {add: ['*.sv']}}\ntargets: {synth: {filesets: [rtl]}}\n"
+            "filesets: {rtl: {add: ['*.sv']}}\ntargets: {custom: {filesets: [rtl]}}\n"
         )
         workspace.add(directory)
     monkeypatch.chdir(project)
     recipe = project / "conanfile.py"
     recipe.write_text(
         "from vectra.api import PackageRecipe\nclass Synth(PackageRecipe):\n"
+        "    pkg_types = ('synth',)\n"
         "    name = 'soc.top.be.netlist'\n    version = '1.0'\n"
         "    def requirements(self):\n"
         "        self.build_input('soc.cpu.rtl/1.0')\n"
@@ -279,15 +294,12 @@ def test_synthesis_inputs_follow_workspace_edits(
     assert trace.installs == 1
     entries = yaml.safe_load((output / "inputs.yaml").read_text())["inputs"]["rtl"]
     assert len(entries) == trace.recipe_reads == 2
+    assert not (output / "rtl").exists()
     for entry in entries:
-        name = entry["component"]
-        (folder,) = entry["artifacts"]["synth_rtl"]
-        assert Path(folder) == project / output / "rtl" / f"soc.{name}.rtl"
-        assert (Path(folder) / "sources.f").read_text() == f"{tmp_path}/{name}/{name}.sv\n"
+        name = Path(entry["source"]).name
+        sources = source_list(catalog, consumer, input_name=entry["name"], target="custom")
+        assert sources.files == (tmp_path / name / f"{name}.sv",)
     (tmp_path / "cpu/extra.sv").touch()
-    install(catalog, consumer, output_dir=output)
-    assert (output / "rtl/soc.cpu.rtl/sources.f").read_text().splitlines() == [
-        str(tmp_path / "cpu/cpu.sv"),
-        str(tmp_path / "cpu/extra.sv"),
-    ]
+    sources = source_list(catalog, consumer, input_name="soc.cpu.rtl", target="custom")
+    assert sources.files == (tmp_path / "cpu/cpu.sv", tmp_path / "cpu/extra.sv")
     assert not (project / ".vectra").exists()

@@ -13,7 +13,7 @@ from .._internal.conan.lockfile import create_lockfile
 from .._internal.errors import InvalidPackage
 from .._internal.packages.catalog import Catalog
 from .._internal.rtl.inputs import BuildContext, source_list
-from ..api import RtlRecipe
+from ..api import PackageRecipe
 from ._completion import RtlTarget, RtlTop, _empty_build_context
 from ._init import RtlInitContext, initialize_project
 from ._options import (
@@ -49,7 +49,7 @@ def add_init_rtl_project_command(
     def init_rtl_project(
         package: Annotated[
             str | None,
-            typer.Argument(help="namespace.component[.rtl] (default local.<directory>)."),
+            typer.Argument(help="Conan package name (default directory name in lowercase)."),
         ] = None,
         *,
         version: Annotated[str, typer.Option(help="Initial Conan version.")] = "0.1.0",
@@ -85,10 +85,10 @@ def add_lock_command(
             typer.echo(create_lockfile(catalog._client, path.resolve(), update=update))
 
 
-def _rtl_recipe(catalog: Catalog, path: Path) -> RtlRecipe:
+def _rtl_recipe(catalog: Catalog, path: Path) -> PackageRecipe:
     recipe = catalog.read_recipe(path)
-    if not isinstance(recipe, RtlRecipe):
-        raise InvalidPackage(f"{path} must inherit from RtlRecipe")
+    if "rtl" not in recipe.pkg_types:
+        raise InvalidPackage(f"{path} must declare 'rtl' in pkg_types")
     return recipe
 
 
@@ -153,7 +153,6 @@ def add_tree_command(
                 typer.echo(
                     json.dumps(
                         {
-                            "recipe": "rtl" if isinstance(recipe, RtlRecipe) else "package",
                             "output_manifest": recipe.outputs
                             if isinstance(recipe.outputs, str)
                             else None,

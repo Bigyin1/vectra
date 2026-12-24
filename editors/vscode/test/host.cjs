@@ -23,40 +23,84 @@ async function checkPackageSearch() {
             if (remote === 'unavailable') { throw new Error('offline'); }
             return [['lab.board', ['lab.board/1.0']]];
         },
+        revisions: async ref => [
+            {ref: ref + '#zzz', timestamp: 200},
+            {ref: ref + '#aaa', timestamp: 100},
+        ],
         requirements: async (ref, remote) => {
             calls.push([ref, remote]);
-            return ref === 'lab.board/1.0'
-                ? {ref: 'lab.board/1.0#aaa', requires: ['lab.child/1.0#bbb'], artifacts}
-                : {ref, requires: [], artifacts: {}};
+            return ref === 'lab.board/1.0#aaa'
+                ? {ref: 'lab.board/1.0#aaa', pkg_types: ['pnr'], requires: ['lab.child/1.0#bbb'], artifacts}
+                : {ref, pkg_types: ['rtl'], requires: [], artifacts: {}};
         },
     };
     const source = remote => packageSource(stub, 'lab.*/*', remote, controller.signal,
-        {appendLine: text => errors.push(text)});
+        {appendLine: text => errors.push(text)}, new Set(['lab.board/1.0#aaa']));
     const [failure] = await source('unavailable').getChildren();
     assert.equal(failure.command.command, 'vectra.log');
     assert.deepEqual(errors, ['offline']);
     const [group] = await source('office').getChildren();
     const [version] = group.children;
     assert.equal(calls.length, 0);
-    const [schema, child] = await version.getChildren();
+    const [latest, selected] = await version.getChildren();
+    assert.equal(calls.length, 0);
+    assert.equal(version.description, 'selected');
+    assert.match(latest.description, /latest/);
+    assert.match(selected.description, /selected/);
+    assert.equal(selected.ref, 'lab.board/1.0#aaa');
+    const [schema, child] = await selected.getChildren();
     assert.equal(schema.label, 'Artifacts');
+    assert.match(selected.tooltip, /pnr/);
     const [library, reports, models, optional] = schema.children;
     assert.equal(library.description, 'external · /nfs/lib/cells.lib');
     assert.deepEqual((await reports.getChildren()).map(file => file.label), ['a.txt', 'b.txt']);
     assert.equal(calls.length, 1);
     assert.equal(models.description, 'rtl/');
     assert.equal(optional.description, 'No files');
-    const dependency = dependencyItem({ref: 'lab.board/1.0#aaa', artifacts, children: [], options: {}});
+    const dependency = dependencyItem({
+        ref: selected.ref, scope: 'build', pkg_types: ['pnr'], artifacts, children: [], options: {},
+    }, new Map([[selected.ref, {kind: 'available', label: '↑ 1.2'}]]));
+    assert.equal(dependency.description, '↑ 1.2 · build · pnr');
     assert.equal(dependency.children[0].label, 'Artifacts');
     assert.equal(child.ref, 'lab.child/1.0#bbb');
     assert.equal((await child.getChildren())[0].label, 'No published dependencies');
-    await version.getChildren();
-    assert.deepEqual(calls, [['lab.board/1.0', 'office'], ['lab.child/1.0#bbb', 'office']]);
+    await selected.getChildren();
+    assert.deepEqual(calls, [['lab.board/1.0#aaa', 'office'], ['lab.child/1.0#bbb', 'office']]);
     const [local] = await source(undefined).getChildren();
-    await local.children[0].getChildren();
-    assert.deepEqual(calls[2], ['lab.board/1.0', undefined]);
+    const [, localRevision] = await local.children[0].getChildren();
+    await localRevision.getChildren();
+    assert.deepEqual(calls[2], ['lab.board/1.0#aaa', undefined]);
     controller.abort();
     assert.deepEqual(await source('office').getChildren(), []);
+}
+
+async function checkLocalRevisions(client, root, conan, env, signal) {
+    const cwd = join(root, 'catalog');
+    fs.mkdirSync(cwd);
+    const lock = join(root, 'conan.lock');
+    const before = fs.readFileSync(lock);
+    function publishRecipe(version, kind) {
+        fs.writeFileSync(join(cwd, 'conanfile.py'), [
+            'from conan import ConanFile', 'class Example(ConanFile):',
+            '    name = "lab.catalog"', '    version = "' + version + '"',
+        ].join('\n'));
+        fs.writeFileSync(join(cwd, 'conandata.yml'), JSON.stringify({
+            requires: [], vectra: {payload: null, pkg_types: [kind]},
+        }));
+        execFileSync(conan, ['export', '.', '-vquiet'], {cwd, env});
+    }
+    publishRecipe('1.0', 'old');
+    publishRecipe('1.0', 'new');
+    const rows = await client.revisions('lab.catalog/1.0', undefined, signal);
+    assert.equal(rows.length, 2);
+    assert.equal((await client.updateStatus(rows[1].ref, undefined, signal)).kind, 'available');
+    assert.equal((await client.updateStatus(rows[0].ref, undefined, signal)).kind, 'current');
+    assert.deepEqual((await client.requirements(rows[1].ref, undefined, signal)).pkg_types, ['old']);
+    publishRecipe('1.2', 'new');
+    publishRecipe('1.10', 'new');
+    publishRecipe('2.0-rc1', 'candidate');
+    assert.equal((await client.updateStatus(rows[1].ref, undefined, signal)).label, '↑ 1.10');
+    assert.deepEqual(fs.readFileSync(lock), before);
 }
 
 exports.run = async () => {
@@ -74,6 +118,7 @@ exports.run = async () => {
     fs.writeFileSync(join(nested, 'conanfile.py'), [
         'from vectra.api import PackageRecipe',
         'class Report(PackageRecipe):',
+        '    pkg_types = ("report",)',
         '    name = "lab.board.reports.summary"',
         '    version = "2.0"',
         '    outputs = "deliverables.yml"',
@@ -93,7 +138,7 @@ exports.run = async () => {
     await execute('vectra.dev');
     const client = new Client(folder, file);
     const rtl = await client.tree(false, signal);
-    assert.equal(rtl.recipe, 'rtl');
+    assert.deepEqual(rtl.root.pkg_types, ['rtl', 'soft-ip']);
     const commands = recipeItems(file, [], rtl).find(item => item.label === 'Commands');
     const group = commands.children.find(item => item.label === 'RTL');
     const xcelium = group.children.find(item => item.label === 'Xcelium');
@@ -105,11 +150,12 @@ exports.run = async () => {
     assert.ok(Array.isArray(await client.versions('lab.*/*', undefined, signal)));
     await execute('vectra.packages.focus');
     await checkPackageSearch();
+    await checkLocalRevisions(client, root, config.get('conanExecutable') || 'conan', env, signal);
 
     const report = vscode.Uri.file(join(nested, 'conanfile.py'));
     await execute('vectra.select', report);
     const data = await new Client(folder, report).tree(false, signal);
-    assert.equal(data.recipe, 'package');
+    assert.deepEqual(data.root.pkg_types, ['report']);
     assert.equal(data.output_manifest, 'deliverables.yml');
     const done = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('Task timeout')), 20000);

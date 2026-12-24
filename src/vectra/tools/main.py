@@ -18,7 +18,6 @@ from .._internal.rtl.formats import as_yaml, file_list
 from .._internal.rtl.inputs import BuildContext, source_list
 from .._internal.rtl.model import SourceList
 from .._internal.rtl.simulation import XceliumMode, run_simulation
-from ..api import RtlRecipe
 from ._completion import RtlTarget, RtlTop
 from ._options import (
     DevOption,
@@ -83,6 +82,7 @@ def requirements(
                         "ref": recipe.reference,
                         "requires": refs,
                         "artifacts": recipe.artifacts,
+                        "pkg_types": recipe.record.pkg_types,
                     }
                 )
             )
@@ -99,7 +99,7 @@ def install_command(
     output_dir: Path | None = None,
     dev: DevOption = False,
 ) -> None:
-    """Install dependencies and write direct inputs to inputs.yaml."""
+    """Install dependencies and group inputs by type in inputs.yaml."""
     with command_errors():
         catalog = catalog_for_context(ctx)
         path = install(catalog, catalog.read_recipe(recipe), output_dir=output_dir, dev=dev)
@@ -127,18 +127,21 @@ def sources(  # noqa: PLR0913
     *,
     recipe: RecipeOption = Path("conanfile.py"),
     target: RtlTarget = None,
-    input_name: Annotated[str | None, typer.Option("--input")] = None,
+    input_name: Annotated[
+        str | None,
+        typer.Option("--input", help="Conan name of a direct or transitive RTL dependency."),
+    ] = None,
     output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
     fmt: Annotated[str, typer.Option("--format")] = "f",
     exclude_macros: bool = False,
     dev: DevOption = False,
 ) -> None:
-    """Export a native file list or YAML for this recipe or a direct RTL input."""
+    """Export a native file list or YAML for this recipe or an RTL input."""
     with command_errors():
         catalog = catalog_for_context(ctx)
         project = catalog.read_recipe(recipe)
-        if input_name is None and not isinstance(project, RtlRecipe):
-            raise InvalidPackage("Specify --input NAME to select a direct RTL input")
+        if input_name is None and "rtl" not in project.pkg_types:
+            raise InvalidPackage("Specify --input NAME to select an RTL input")
         if fmt not in ("yaml", "f"):
             raise InvalidPackage("Choose --format f or yaml")
         data = source_list(
@@ -178,7 +181,7 @@ def _add_xcelium_mode(commands: typer.Typer, mode: XceliumMode) -> None:
         with command_errors():
             catalog = catalog_for_context(ctx)
             project = catalog.read_recipe(recipe)
-            if not isinstance(project, RtlRecipe):
+            if "rtl" not in project.pkg_types:
                 raise InvalidPackage("Simulation requires an RTL project")
             data = source_list(
                 catalog,

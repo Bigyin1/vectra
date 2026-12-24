@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { dirname } from 'node:path';
 import { promisify } from 'node:util';
 import * as vscode from 'vscode';
+import { Listings, UpdateStatus, newerVersion, recipeRevisions, revisionStatus, updatePattern } from './revisions';
 import { PublishedRequirements, RecipeTree, groupVersions, tools } from './model';
 
 const exec = promisify(execFile);
@@ -42,7 +43,7 @@ export class Client {
         const args = [...this.globalArgs, 'tree', '--json'];
         if (dev) { args.push('--dev'); }
         const data = await this.read<RecipeTree>(this.programs.vectra, args, signal);
-        if (!data.root?.ref || !Array.isArray(data.root.children)) {
+        if (!data.root?.ref || !Array.isArray(data.root.pkg_types) || !Array.isArray(data.root.children)) {
             throw new Error('Expected a Vectra recipe tree. Check vectra tree --json.');
         }
         return data;
@@ -54,17 +55,33 @@ export class Client {
         return remotes.filter(r => r.enabled).map(r => r.name);
     }
 
-    async versions(pattern: string, remote: string | undefined, signal: AbortSignal) {
+    private async list(pattern: string, remote: string | undefined, signal: AbortSignal) {
         const args = ['list', pattern, '--format=json'];
         if (remote) { args.push('--remote', remote); }
-        return groupVersions(await this.read<Parameters<typeof groupVersions>[0]>(this.programs.conan, args, signal));
+        return this.read<Listings>(this.programs.conan, args, signal);
+    }
+
+    async versions(pattern: string, remote: string | undefined, signal: AbortSignal) {
+        return groupVersions(await this.list(pattern, remote, signal));
+    }
+
+    async revisions(ref: string, remote: string | undefined, signal: AbortSignal) {
+        return recipeRevisions(await this.list(ref + '#*', remote, signal), ref);
+    }
+
+    async updateStatus(ref: string, remote: string | undefined, signal: AbortSignal): Promise<UpdateStatus> {
+        const versions = await this.list(updatePattern(ref), remote, signal);
+        const newer = newerVersion(versions, ref);
+        if (newer) { return {kind: 'available', label: '↑ ' + newer}; }
+        const revisions = await this.revisions(ref.split('#')[0], remote, signal);
+        return revisionStatus(ref, revisions);
     }
 
     async requirements(ref: string, remote: string | undefined, signal: AbortSignal) {
         const source = remote ? ['--remote', remote] : ['--no-remote'];
         const result = await this.read<PublishedRequirements>(
             this.programs.vectra, [...source, 'requirements', ref, '--json'], signal);
-        if (!result.ref || !Array.isArray(result.requires)) {
+        if (!result.ref || !Array.isArray(result.pkg_types) || !Array.isArray(result.requires)) {
             throw new Error('Expected published requirements for ' + ref);
         }
         return result;

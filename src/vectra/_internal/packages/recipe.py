@@ -11,7 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from ..conan.types import NativeNode, NativePackage
 from ..errors import CatalogError, InvalidPackage
-from .records import ArtifactRoles, ComponentKind, Record, Ref, _validate_packaged_name
+from .records import ArtifactRoles, Record, Ref, _validate_packaged_name, package_types
 from .references import from_conan_reference
 from .repository import Repository
 
@@ -134,11 +134,14 @@ class StoredRecipe:
         value = self._metadata
         if any(name in value for name in ("source", "source_path", "scm")):
             raise ValueError("Git source must be stored in Conan SCM metadata")
-        kind = value.get("component_kind")
+        if "pkg_types" not in value:
+            raise InvalidPackage(
+                "Missing package types. Republish the package with explicit pkg_types."
+            )
         return Record(
             expected,
             value["payload"],
-            component_kind=ComponentKind(kind) if kind is not None else None,
+            pkg_types=package_types(value["pkg_types"]),
             file_names=self._read_file_names(value.get("files", [])),
             has_source=has_source,
             _external_files=self._read_external_files(value.get("external_files", {})),
@@ -188,7 +191,7 @@ class StoredRecipe:
                     for name in self.record._packaged_names
                 },
             )
-        files = self._files_in(self._artifact_root(package)) if self.record._packaged_names else {}
+        files = self._files_in(self.artifact_root(package)) if self.record._packaged_names else {}
         source = None
         if source_client is not None:
             # Conan sets source_folder only on the first node of a shared binary.
@@ -199,7 +202,8 @@ class StoredRecipe:
         binary = package.pref.repr_notime()
         return self.record._with_contents(source=source, files=files, binary_ref=binary)
 
-    def _artifact_root(self, package: NativePackage) -> Path:
+    def artifact_root(self, package: NativePackage) -> Path:
+        """Resolve the base for output paths in a workspace or installed binary."""
         if self.is_editable:
             return self.directory.resolve()
         if package.package_folder is None:
@@ -209,7 +213,7 @@ class StoredRecipe:
     def artifact_directory(self, package: NativePackage, name: str) -> Path:
         """Resolve a declared directory from the workspace or the installed binary."""
         _validate_packaged_name(name)
-        return self._artifact_root(package) / name
+        return self.artifact_root(package) / name
 
     def artifact(self, package_folder: Path, binary_ref: str) -> Record:
         return self.record._with_contents(

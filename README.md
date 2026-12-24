@@ -3,15 +3,16 @@
 Vectra uses Conan to prepare hardware projects for EDA tools. Each project
 declares its dependencies in `conanfile.py` and pins revisions in `conan.lock`.
 
-`vectra install` writes paths to all direct inputs in
+`vectra install` groups direct inputs and their runtime dependencies by
+[package type](docs/recipes.md#package-types) in
 [`.vectra/inputs.yaml`](docs/recipes.md#dependency-installation) for both
-[RtlRecipe](examples/projects/soc/rtl/conanfile.py) and
-[PackageRecipe](examples/projects/soc/backend/synth/conanfile.py).
-DFT and synthesis projects also receive a ready-to-use [synthesis file list](docs/recipes.md#synthesis-inputs)
-for each direct RTL macro. RTL projects use `vectra rtl sources` on demand.
+[RTL projects](examples/projects/soc/rtl/conanfile.py) and
+[downstream projects](examples/projects/soc/backend/synth/conanfile.py).
+Use `vectra rtl sources` on demand for the current RTL project or
+[select an RTL dependency](docs/recipes.md#synthesis-inputs) from a downstream project.
 
 **Your tools produce the results.** `vectra publish` records the RTL checkout
-or packages the files you declare in [`output.yaml`](docs/recipes.md#outputs).
+or packages the files you declare in [`outputs.yaml`](docs/recipes.md#outputs).
 See [how artifacts are published](docs/recipes.md#publishing-artifacts).
 
 ## Try RTL locally
@@ -23,7 +24,7 @@ Skip `conan profile detect` if you already have a default profile.
 python -m pip install .
 conan profile detect
 mkdir example && cd example
-vectra rtl init demo.counter.rtl
+vectra rtl init counter
 echo 'module counter; endmodule' > counter.sv
 vectra lock
 vectra rtl sources

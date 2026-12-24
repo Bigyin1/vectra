@@ -15,6 +15,7 @@ def test_recipe_api_and_lightweight_internal_models(catalog: Catalog, tmp_path: 
     recipe = tmp_path / "conanfile.py"
     recipe.write_text(
         "from vectra.api import PackageRecipe\nclass Project(PackageRecipe):\n"
+        "    pkg_types = ('fixture',)\n"
         '    name = "public.rtl.rtl"\n    version = "v1"\n'
         '    payload = {"views": ["rtl", "timing"]}\n'
     )
@@ -36,13 +37,12 @@ def test_recipe_api_and_lightweight_internal_models(catalog: Catalog, tmp_path: 
         assert {"pyslang", "networkx", "typer", "conan", "yaml", "pydantic"}.isdisjoint(sys.modules)
 
         from vectra import api
-        from vectra.api import ComponentKind, PackageRecipe, RtlRecipe
+        from vectra.api import PackageRecipe
 
-        assert set(api.__all__) == {"ComponentKind", "PackageRecipe", "RtlRecipe"}
-        assert issubclass(RtlRecipe, PackageRecipe)
-        assert RtlRecipe.component_kind is ComponentKind.SOFT_IP
+        assert set(api.__all__) == {"PackageRecipe"}
+        assert not hasattr(api, "RtlRecipe")
         assert not hasattr(PackageRecipe, "publish")
-        assert not hasattr(api.records, "Record")
+        assert not hasattr(api, "records")
         removed = ("catalog", "config", "edam", "errors", "install", "rtl", "slang", "workspace")
         for module in removed:
             assert find_spec(f"vectra.api.{module}") is None

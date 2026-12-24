@@ -19,20 +19,20 @@ def test_metadata_access_reads_the_captured_diamond_without_io(catalog: Catalog)
     leaf = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc", "leaf", "rtl", None, "1.0")),
+        PackageInput(Ref("soc.leaf.rtl/1.0"), pkg_types=("fixture",)),
     )
     parent = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc", "parent", "rtl", None, "1.0")),
+        PackageInput(Ref("soc.parent.rtl/1.0"), pkg_types=("fixture",)),
         dependencies=(leaf.ref,),
     )
-    local = PackageInput(Ref.from_fields("soc", "top", "rtl", None, "1.0"), {"root": True})
+    local = PackageInput(Ref("soc.top.rtl/1.0"), {"root": True}, pkg_types=("fixture",))
     graph = Graph(catalog, local, dependencies=(parent.ref, leaf.ref))
     newer = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(leaf.ref.without_revision(), {"generation": 2}),
+        PackageInput(leaf.ref.without_revision(), {"generation": 2}, pkg_types=("fixture",)),
         seed=True,
     )
     with patch.object(
@@ -47,7 +47,7 @@ def test_metadata_access_reads_the_captured_diamond_without_io(catalog: Catalog)
             with pytest.raises(InvalidPackage, match="Revision"):
                 operation(newer.ref)
             with pytest.raises(InvalidPackage, match="Unknown reference"):
-                operation(Ref.from_fields("soc", "absent", "rtl", None, "1.0"))
+                operation(Ref("soc.absent.rtl/1.0"))
         assert graph.root_ref == local.ref
         with pytest.raises(InvalidPackage, match="Unknown reference"):
             graph.info(local.ref)

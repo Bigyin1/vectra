@@ -19,7 +19,7 @@ from vectra._internal.packages.workspace import Workspace
 from vectra._internal.rtl import inputs as rtl
 from vectra._internal.rtl.slang import run_slang
 from vectra._internal.rtl.sources.manifest import SourcesManifest
-from vectra.api.recipes import RtlRecipe
+from vectra.api.recipes import PackageRecipe
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -42,7 +42,7 @@ targets:
 
 
 @pytest.fixture
-def project(tmp_path: Path) -> tuple[Catalog, RtlRecipe]:
+def project(tmp_path: Path) -> tuple[Catalog, PackageRecipe]:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -68,7 +68,7 @@ def project(tmp_path: Path) -> tuple[Catalog, RtlRecipe]:
         },
     )
     recipe = locked_recipe(catalog, path)
-    assert isinstance(recipe, RtlRecipe)
+    assert "rtl" in recipe.pkg_types
     return catalog, recipe
 
 
@@ -76,7 +76,7 @@ def project(tmp_path: Path) -> tuple[Catalog, RtlRecipe]:
     "stderr", ["tool not loaded", b"tool not loaded https://user:example-secret@example.test/"]
 )
 def test_failed_source_hook_keeps_stderr_and_component(
-    project: tuple[Catalog, RtlRecipe], stderr: str | bytes
+    project: tuple[Catalog, PackageRecipe], stderr: str | bytes
 ) -> None:
     catalog, recipe = project
     error = CalledProcessError(1, ["module", "load", "tool"], stderr=stderr)
@@ -92,7 +92,7 @@ def test_failed_source_hook_keeps_stderr_and_component(
 
 
 def test_unreadable_source_directory_warns_at_default_level(
-    project: tuple[Catalog, RtlRecipe], caplog: pytest.LogCaptureFixture
+    project: tuple[Catalog, PackageRecipe], caplog: pytest.LogCaptureFixture
 ) -> None:
     catalog, recipe = project
     with patch("vectra._internal.rtl.sources.paths.scandir", side_effect=PermissionError("denied")):
@@ -101,7 +101,9 @@ def test_unreadable_source_directory_warns_at_default_level(
     assert "denied" in caplog.text
 
 
-def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, RtlRecipe]) -> None:
+def test_common_sources_include_the_full_candidate_set(
+    project: tuple[Catalog, PackageRecipe],
+) -> None:
     catalog, recipe = project
     common = rtl.source_list(catalog, recipe, target="synth")
     assert tuple(path.name for path in common.files) == (
@@ -123,7 +125,7 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
 
 
 def test_manual_order_preserves_files_and_tracks_explicit_exclusions(
-    project: tuple[Catalog, RtlRecipe],
+    project: tuple[Catalog, PackageRecipe],
 ) -> None:
     catalog, recipe = project
     design = rtl.source_list(catalog, recipe, target="synth", config=MANUAL_ORDER)
@@ -778,7 +780,7 @@ targets:
         },
     )
     recipe = locked_recipe(catalog, path)
-    assert isinstance(recipe, RtlRecipe)
+    assert "rtl" in recipe.pkg_types
 
     common = rtl.source_list(catalog, recipe, target="synth")
     assert common.files == (
@@ -840,7 +842,7 @@ targets: {synth: {filesets: [config, packages, declarations, rtl]}}
 
 
 def test_target_edits_sources_and_can_provide_multiple_tops(
-    project: tuple[Catalog, RtlRecipe],
+    project: tuple[Catalog, PackageRecipe],
 ) -> None:
     catalog, recipe = project
     sim = rtl.source_list(catalog, recipe, target="sim")
@@ -869,7 +871,7 @@ def test_target_edits_sources_and_can_provide_multiple_tops(
 
 
 def test_target_replacement_controls_discovered_packages(
-    project: tuple[Catalog, RtlRecipe],
+    project: tuple[Catalog, PackageRecipe],
 ) -> None:
     catalog, recipe = project
     minimal = rtl.source_list(catalog, recipe, target="fpga")
@@ -1609,7 +1611,7 @@ def test_conan_options_select_model_binaries_and_sources(  # noqa: PLR0914 - Two
             "conanfile.py": rtl_recipe(
                 ref,
                 """\
-    component_kind = ComponentKind.TECHLIB
+    pkg_types = ('rtl', 'techlib')
     options = {"tracks": ["7", "9"]}
     default_options = {"tracks": "7"}
 """,
@@ -2026,7 +2028,7 @@ def test_macro_benches_share_preprocessing_and_ordering(tmp_path: Path) -> None:
         },
     )
     recipe = locked_recipe(catalog, path)
-    assert isinstance(recipe, RtlRecipe)
+    assert "rtl" in recipe.pkg_types
     with patch("pyslang.driver.Driver", wraps=Driver) as driver:
         benches = rtl.testbench_sources(catalog, recipe)
     driver.assert_not_called()

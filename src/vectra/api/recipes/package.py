@@ -11,27 +11,46 @@ from conan.errors import ConanException  # type: ignore[import-untyped]
 from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
+from ..._internal import PACKAGED_SOURCES_MANIFEST
 from ..._internal.errors import InvalidPackage
 from ..._internal.log_sections import error_detail
-from ..._internal.packages.records import JSON, ComponentKind, Ref
+from ..._internal.packages.records import JSON, Ref, package_types
 from ..._internal.publication.inputs import PackageInput, publication_for, require_publication
 
 
 class PackageRecipe(ConanFile):  # type: ignore[misc]
     """Declare one Vectra package in a checked-in ``conanfile.py``.
 
+    Declare pkg_types to group installed inputs. Include "rtl" for RTL projects.
     Each recipe owns its version. Use Conan requires to declare dependencies.
     Set outputs to a mapping of artifact names or the path to a YAML manifest.
     """
 
     outputs: ClassVar[str | Mapping[str, str | Mapping[str, str | bool]] | None] = None
     payload: ClassVar[JSON] = None
-    track_sources: ClassVar[bool] = False
-    component_kind: ClassVar[ComponentKind | None] = None
+    pkg_types: ClassVar[tuple[str, ...] | list[str]] = ()
 
     name: str | None
     version: str | None
     conan_data: dict[str, object] | None
+
+    @property
+    def _package_types(self) -> tuple[str, ...]:
+        return package_types(self.pkg_types)
+
+    @property
+    def track_sources(self) -> bool:
+        """Track Git by default for RTL. Recipes can override this with a boolean."""
+        return "rtl" in self.pkg_types
+
+    def source_variables_hook(self, _root: Path) -> Mapping[str, str]:
+        """Provide path variable overrides for this component's source manifest.
+
+        Called when the flow resolves RTL inputs. The root is the directory
+        containing the manifest in the checkout or Conan package. The returned
+        values take precedence over the process environment for this component.
+        """
+        return {}
 
     def build_input(self, ref: str) -> None:
         """Declare a private host dependency in requirements()."""
@@ -54,12 +73,14 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             self._package_ref,
             self.payload,
             source=root if self.track_sources else None,
-            component_kind=self.component_kind,
+            pkg_types=self._package_types,
         )
         if self.outputs is not None:
             from ..._internal.publication.outputs import collect_outputs
 
             collect_outputs(record, root, self.outputs, editable=editable)
+        if "rtl" in record.pkg_types and not self.track_sources:
+            _include_rtl_manifest(record, root)
         return record
 
     @property
@@ -124,3 +145,14 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         """Copy the selected output files from their original locations."""
         publication = require_publication(Path(self.recipe_folder))
         publication.copy_files(Path(self.package_folder) / "artifacts")
+
+
+def _include_rtl_manifest(record: PackageInput, root: Path) -> None:
+    name = PACKAGED_SOURCES_MANIFEST
+    path = root / name
+    if name in record.external_names:
+        raise InvalidPackage(f"{name} must be included in the Conan package")
+    if name in record.files and record.files[name].resolve() != path.resolve():
+        raise InvalidPackage(f"Publication must use the declared {name}")
+    if path.is_file():
+        record.files[name] = path

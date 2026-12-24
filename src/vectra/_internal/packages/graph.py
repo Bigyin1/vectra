@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ...api import PackageRecipe
+from .. import PACKAGED_SOURCES_MANIFEST
 from ..conan.graph import host_inputs, host_nodes, validate_graph
 from ..conan.types import NativeGraph, NativeNode, NativePackage, resolved_options
 from ..errors import InvalidPackage
@@ -43,18 +46,28 @@ class Dependency:
             raise InvalidPackage("Working package sources point into package storage")
         return cls(node.conanfile, recipe, record)
 
-    def recipe_source_directory(self) -> Path:
-        """Locate the published recipe within its checkout or use its editable directory."""
+    def source_directory(self) -> Path | None:
+        """Prefer the installed RTL manifest over the recipe's source checkout."""
         record = self.record
+        if "rtl" in record.pkg_types:
+            manifest = record.files.get(PACKAGED_SOURCES_MANIFEST)
+            if manifest is not None:
+                return manifest.parent.resolve()
+            if (
+                record.is_editable
+                and isinstance(self.package, PackageRecipe)
+                and not self.package.track_sources
+            ):
+                return None
         if record.source is None:
-            raise InvalidPackage(f"Package has no source checkout: {record.ref}")
+            return None
         if record.is_editable:
             return record.source.resolve()
         return self.recipe.repository.recipe_directory(record.source)
 
 
 class Graph:
-    """Index the Vectra metadata needed for RTL traversal in Conan host order."""
+    """Index installed inputs and RTL metadata in Conan host order."""
 
     def __init__(
         self,
@@ -68,12 +81,14 @@ class Graph:
             validate_graph(native)
         self._dependencies: dict[str, Dependency] = {}
         self._local = local
-        for _, node in host_nodes(native):
+        self._scopes: dict[Ref, str] = {}
+        for scope, node in host_nodes(native):
             dep = Dependency.load(catalog, node, installed=installed)
             key = dep.record.ref._logical
             if key in self._dependencies:
                 raise InvalidPackage(f"Conan selected multiple revisions for {key}")
             self._dependencies[key] = dep
+            self._scopes[dep.record.ref] = scope
 
         if local is None:
             (direct,) = native.root.conanfile.dependencies.direct_host.values()
@@ -135,6 +150,18 @@ class Graph:
                 key=lambda record: record.ref,
             )
         )
+
+    def installation_inputs(self) -> Iterator[tuple[Dependency, str, bool]]:
+        """Keep all direct inputs, following only public runtime edges below them."""
+        direct = {record.ref for record in self.dependencies()}
+        reachable = direct.copy()
+        for ref in self.consumers_first:
+            if ref in reachable:
+                reachable.update(record.ref for record in self.dependencies(ref))
+        for dep in self._dependencies.values():
+            ref = dep.record.ref
+            if ref in reachable:
+                yield dep, self._scopes[ref], ref in direct
 
     @property
     def consumers_first(self) -> tuple[Ref, ...]:

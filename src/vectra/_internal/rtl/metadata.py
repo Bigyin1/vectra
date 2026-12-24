@@ -2,26 +2,13 @@
 
 from __future__ import annotations
 
-from .. import PACKAGED_SOURCES_MANIFEST
-from ..packages.records import ComponentKind, Record
+from ..packages.records import Record
 
 
 def has_rtl_inputs(record: Record) -> bool:
     """Identify a package that can contribute to an RTL source list."""
-    return record.component_kind is not None
-
-
-def is_rtl_model_package(record: Record) -> bool:
-    """Identify packages that can supply RTL models as artifacts."""
-    if record.component_kind in (ComponentKind.TECHLIB, ComponentKind.COMPILED_MEMORY):
-        return True
-    return (
-        record.component_kind is ComponentKind.SOFT_IP
-        and (record.is_editable or not record.has_source)
-        and PACKAGED_SOURCES_MANIFEST in record.file_names
-    )
+    return "rtl" in record.pkg_types
 
 
 def is_macro(record: Record) -> bool:
-    kind = record.component_kind
-    return kind is not None and kind.is_macro
+    return bool({"hard-macro", "compiled-memory"}.intersection(record.pkg_types))

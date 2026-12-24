@@ -20,12 +20,16 @@ from vectra.testing import LocalServer
 
 @pytest.fixture
 def tree(catalog: Catalog) -> tuple[Record, Record, Record]:
-    left = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.left.rtl/1.0")))
-    right = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.right.rtl/1.0")))
+    left = publish(
+        catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.left.rtl/1.0"), pkg_types=("fixture",))
+    )
+    right = publish(
+        catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.right.rtl/1.0"), pkg_types=("fixture",))
+    )
     root = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.root.rtl/1.0")),
+        PackageInput(Ref("soc.root.rtl/1.0"), pkg_types=("fixture",)),
         dependencies=(left.ref, right.ref),
     )
     return left, right, root
@@ -41,7 +45,7 @@ def test_cached_exact_tree_needs_no_network(
         assert Graph(catalog, root.ref).dependencies() == (left, right)
         graph = Graph(catalog, root.ref)
         assert graph.records == tuple(sorted(tree, key=lambda record: record.ref))
-        local = PackageInput(Ref("soc.consumer.rtl/1.0"))
+        local = PackageInput(Ref("soc.consumer.rtl/1.0"), pkg_types=("fixture",))
         assert Graph(catalog, local, dependencies=(root.ref,)).requirements == (root.ref,)
 
 
@@ -55,7 +59,7 @@ def test_fresh_graph_reads_recipes_from_native_paths(
 ) -> None:
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     ref = Ref(str(tree[-1].ref))
-    local = PackageInput(Ref("soc.consumer.rtl/1.0"))
+    local = PackageInput(Ref("soc.consumer.rtl/1.0"), pkg_types=("fixture",))
     with (
         patch.object(reader._client, "run", wraps=reader._client.run) as commands,
         patch.object(reader._client, "download_recipe", side_effect=AssertionError("Reload")),
@@ -74,7 +78,7 @@ def test_unpinned_graph_resolves_before_metadata_reads(
 ) -> None:
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     ref = Ref(str(tree[-1].ref.without_revision()))
-    local = PackageInput(Ref("soc.consumer.rtl/1.0"))
+    local = PackageInput(Ref("soc.consumer.rtl/1.0"), pkg_types=("fixture",))
     with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
         graph = Graph(reader, local, dependencies=(ref,))
         assert commands.call_count == 1
@@ -90,11 +94,16 @@ def test_unpinned_graph_resolves_before_metadata_reads(
 
 def test_floating_requirements_use_latest_revision(catalog: Catalog, tmp_path: Path) -> None:
     ref = Ref("soc.leaf.rtl/1.0")
-    publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 1}))
-    root = PackageInput(Ref("soc.external.rtl/1.0"))
+    publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 1}, pkg_types=("fixture",)))
+    root = PackageInput(Ref("soc.external.rtl/1.0"), pkg_types=("fixture",))
     LocalRecipe(root, (str(ref),)).write(tmp_path / "recipe")
     catalog._client.upload(export_recipe(catalog, tmp_path / "recipe"))
-    second = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}), seed=True)
+    second = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(ref, {"generation": 2}, pkg_types=("fixture",)),
+        seed=True,
+    )
     assert Graph(catalog, root.ref).dependencies() == (second,)
 
 
@@ -111,15 +120,22 @@ def test_pinned_external_recipe_refreshes_floating_dependencies(
     catalog: Catalog, conan_server: LocalServer, tmp_path: Path
 ) -> None:
     logical = Ref("soc.leaf.rtl/1.0")
-    first = publish(catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 1}))
-    external = PackageInput(Ref("soc.external.rtl/1.0"))
+    first = publish(
+        catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 1}, pkg_types=("fixture",))
+    )
+    external = PackageInput(Ref("soc.external.rtl/1.0"), pkg_types=("fixture",))
     LocalRecipe(external, (str(logical),)).write(tmp_path / "recipe")
     pinned = export_recipe(catalog, tmp_path / "recipe")
     catalog._client.upload(pinned)
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     ref = Ref(pinned)
     lock = Graph(reader, ref).create_lockfile(tmp_path / "external.lock")
-    second = publish(catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}), seed=True)
+    second = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(logical, {"generation": 2}, pkg_types=("fixture",)),
+        seed=True,
+    )
     with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
         assert Graph(reader, ref).requirements == (second.ref,)
         calls = [call.args for call in commands.call_args_list]
@@ -127,5 +143,5 @@ def test_pinned_external_recipe_refreshes_floating_dependencies(
         assert all(args[:2] == ("graph", "info") for args in calls)
         assert "--update" not in calls[0] and "--update" in calls[1]
     assert Graph(reader, ref, lockfile=lock).requirements == (first.ref,)
-    local = PackageInput(Ref("soc.consumer.rtl/1.0"))
+    local = PackageInput(Ref("soc.consumer.rtl/1.0"), pkg_types=("fixture",))
     assert second in Graph(reader, local, dependencies=(ref,)).records

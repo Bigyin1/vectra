@@ -1,7 +1,8 @@
-from vectra.api.recipes import RtlRecipe
+from vectra.api.recipes import PackageRecipe
 
 
-class Recipe(RtlRecipe):
+class Recipe(PackageRecipe):
+    pkg_types = ("rtl",)
     name = "demo.stdlib.rtl"
     version = "1.0"
     requires = ()

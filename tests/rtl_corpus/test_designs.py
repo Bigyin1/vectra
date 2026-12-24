@@ -22,7 +22,7 @@ from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
 from vectra._internal.rtl.inputs import SourceList, sort_packages, source_list
 from vectra._internal.rtl.slang import run_slang
-from vectra.api.recipes import RtlRecipe
+from vectra.api.recipes import PackageRecipe
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -115,7 +115,7 @@ def test_pulp_axi_rtl_corpus(
     copy2(rtl_corpus / "axi" / "test" / bench.name, bench)
     copy2(_FIXTURES / "crossbar.yaml", consumer / "sources.yaml")
     recipe = locked_recipe(reader, path)
-    assert isinstance(recipe, RtlRecipe)
+    assert "rtl" in recipe.pkg_types
 
     # Without the bench, implicit AXI roots lack their concrete parameter types.
     design = source_list(reader, recipe, target="synth")
@@ -273,7 +273,7 @@ def test_cva6_rtl_corpus(
         project, Ref(_benchmark_ref(project, "core")), f"    requires = {requires!r}\n"
     )
     recipe = locked_recipe(reader, path)
-    assert isinstance(recipe, RtlRecipe)
+    assert "rtl" in recipe.pkg_types
 
     inputs = source_list(reader, recipe, target="synth")
     files = tuple(path.name for path in inputs.files)
@@ -294,7 +294,7 @@ def test_cva6_rtl_corpus(
 
 def _prepare_cheshire(
     rtl_corpus: Path, conan_server: LocalServer, tmp_path: Path
-) -> tuple[Catalog, RtlRecipe]:
+) -> tuple[Catalog, PackageRecipe]:
     project = tmp_path / "cheshire"
     copytree(rtl_corpus / "eda-benchmarks" / "cheshire", project)
     benchmark = BenchmarkInputs.read(project / "variants/default/filelist.f")
@@ -314,7 +314,7 @@ def _prepare_cheshire(
         project, Ref(_benchmark_ref(project, "soc")), f"    requires = {requires!r}\n"
     )
     recipe = locked_recipe(reader, path)
-    assert isinstance(recipe, RtlRecipe)
+    assert "rtl" in recipe.pkg_types
     return reader, recipe
 
 

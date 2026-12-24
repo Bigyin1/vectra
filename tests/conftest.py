@@ -6,10 +6,13 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from hypothesis import settings
 
 from tests.fixture_git import git_repository, git_upstream
 from vectra._internal.packages.catalog import Catalog
 from vectra.testing import LocalServer, local_server
+
+settings.register_profile("extended", max_examples=2000, deadline=None)
 
 
 @pytest.fixture
