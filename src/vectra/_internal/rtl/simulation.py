@@ -41,6 +41,14 @@ def _project(edam: Edam, folder: Path) -> Any:
 
 
 def _configure_xcelium(project: Any, mode: XceliumMode) -> None:
+    # Edalize adds this for per-file defines. Vectra uses only global defines
+    # in xrun.f, and some Xcelium releases reject the option.
+    flag = "-enable_cmdline_define_redefinition"
+    for rule in project.commands.commands:
+        for argv in rule.commands:
+            if argv[:2] == ["xrun", "-elaborate"] and flag in argv:
+                argv.remove(flag)
+
     # Edalize normally runs the snapshot outside Make. Include that step in
     # the generated project so make also reproduces --generate-only runs.
     if mode != XceliumMode.ELAB:

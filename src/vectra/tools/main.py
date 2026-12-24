@@ -12,6 +12,8 @@ from .._internal.errors import InvalidPackage
 from .._internal.log_sections import file_links
 from .._internal.packages.catalog import Catalog
 from .._internal.packages.install import install
+from .._internal.packages.lookup import StoredPackage
+from .._internal.packages.records import Ref
 from .._internal.rtl.formats import as_yaml, file_list
 from .._internal.rtl.inputs import BuildContext, source_list
 from .._internal.rtl.model import SourceList
@@ -40,8 +42,12 @@ app = typer.Typer(no_args_is_help=True, help="Prepare hardware dependencies and 
 @app.callback()
 def configure(
     ctx: typer.Context,
+    *,
     conan_home: Path | None = None,
     remote: str | None = None,
+    no_remote: Annotated[
+        bool, typer.Option("--no-remote", help="Use only the Conan cache.")
+    ] = False,
     _log_level: LogLevelOption = None,
     _log_file: LogFileOption = None,
     links: Annotated[
@@ -51,13 +57,38 @@ def configure(
 ) -> None:
     if links is not None:
         ctx.with_resource(file_links(enabled=links))
-    ctx.obj = partial(Catalog, conan_home, remote=remote)
+    if no_remote and remote is not None:
+        raise typer.BadParameter("Choose either --remote or --no-remote")
+    ctx.obj = partial(Catalog, conan_home, remote="" if no_remote else remote)
 
 
 add_lock_command(app)
 add_tree_command(app)
 add_slang_command(app)
 app.add_typer(create_workspace_app(), name="workspace")
+
+
+@app.command()
+def requirements(
+    ctx: typer.Context, ref: str, *, as_json: Annotated[bool, typer.Option("--json")] = False
+) -> None:
+    """List direct dependencies recorded in a published Vectra recipe."""
+    with command_errors():
+        recipe = StoredPackage(catalog_for_context(ctx), Ref(ref)).recipe()
+        refs = sorted(map(str, recipe.requirements))
+        if as_json:
+            typer.echo(
+                json.dumps(
+                    {
+                        "ref": recipe.reference,
+                        "requires": refs,
+                        "artifacts": recipe.artifacts,
+                    }
+                )
+            )
+        else:
+            for dependency in refs:
+                typer.echo(dependency)
 
 
 @app.command("install")
@@ -126,16 +157,14 @@ def sources(  # noqa: PLR0913
             output.write_text(text, encoding="utf-8")
 
 
-def _add_simulation(commands: typer.Typer, mode: XceliumMode | None = None) -> None:
-    command = mode.value if mode else "run"
+def _add_xcelium_mode(commands: typer.Typer, mode: XceliumMode) -> None:
     help_text = {
-        None: "Run an Icarus simulation.",
         XceliumMode.SIM: "Compile, elaborate and simulate with Xcelium.",
         XceliumMode.ELAB: "Compile and elaborate without running simulation.",
         XceliumMode.GUI: "Start an interactive Xcelium simulation.",
     }
 
-    @commands.command(command, help=help_text[mode])
+    @commands.command(mode.value, help=help_text[mode])
     def run(  # noqa: PLR0913 - CLI options.
         ctx: typer.Context,
         top: RtlTop = None,
@@ -151,37 +180,30 @@ def _add_simulation(commands: typer.Typer, mode: XceliumMode | None = None) -> N
             project = catalog.read_recipe(recipe)
             if not isinstance(project, RtlRecipe):
                 raise InvalidPackage("Simulation requires an RTL project")
-            vendor = "cadence" if mode else "icarus"
             data = source_list(
                 catalog,
                 project,
                 top,
                 target=target,
-                context=BuildContext(eda_vendor=vendor),
+                context=BuildContext(eda_vendor="cadence"),
                 dev=dev,
             )
             _run_tops(data, recipe.resolve().parent / ".vectra", mode, generate_only=generate_only)
 
 
-def _run_tops(
-    data: SourceList, root: Path, mode: XceliumMode | None, *, generate_only: bool
-) -> None:
+def _run_tops(data: SourceList, root: Path, mode: XceliumMode, *, generate_only: bool) -> None:
     if not data.tops:
         raise InvalidPackage("Pass TOP or list tops in sources.yaml")
     for name in dict.fromkeys(data.tops):
         if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", name):
             raise InvalidPackage(f"Expected a simple module name, got {name!r}")
-        folder = root / "xcelium" / name / mode.value if mode else root / "icarus" / name
+        folder = root / "xcelium" / name / mode.value
         folder.mkdir(parents=True, exist_ok=True)
         run_simulation(data, name, folder, mode=mode, generate_only=generate_only)
         typer.echo(folder)
 
 
-icarus = typer.Typer(no_args_is_help=True)
-_add_simulation(icarus)
-app.add_typer(icarus, name="icarus")
-
 xcelium = typer.Typer(no_args_is_help=True)
 for mode in XceliumMode:
-    _add_simulation(xcelium, mode)
+    _add_xcelium_mode(xcelium, mode)
 app.add_typer(xcelium, name="xcelium")

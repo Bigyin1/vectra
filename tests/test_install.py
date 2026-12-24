@@ -18,7 +18,8 @@ from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.install import install
 from vectra._internal.packages.records import Ref
-from vectra._internal.rtl.inputs import source_list
+from vectra._internal.rtl.inputs import BuildContext, source_list
+from vectra._internal.rtl.simulation import run_simulation
 from vectra.testing import LocalServer
 from vectra.tools.main import app
 
@@ -147,6 +148,20 @@ def _check_dft_inputs(client: Catalog, dft: Path) -> None:
     assert Path(result["files"][-1]).name == "soc.sv"
 
 
+def _check_icarus(catalog: Catalog, project: Path, expected: tuple[str, ...]) -> None:
+    recipe = catalog.read_recipe(project / "conanfile.py")
+    sources = source_list(
+        catalog, recipe, target="sim", context=BuildContext(eda_vendor="icarus"), dev=True
+    )
+    assert sources.tops == expected
+    generate_only = not (shutil.which("iverilog") and shutil.which("vvp"))
+    for top in sources.tops:
+        folder = project / ".vectra/icarus" / top
+        folder.mkdir(parents=True)
+        run_simulation(sources, top, folder, mode=None, generate_only=generate_only)
+        assert json.loads((folder / "edam.json").read_text())["toplevel"] == top
+
+
 @pytest.mark.conan_remote
 def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> None:
     env = Sandbox(conan_server, tmp_path)
@@ -172,10 +187,7 @@ def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> 
             for path in files
         )
         _check_dft_inputs(client, soc / "dft/dft-rtl")
-        if shutil.which("iverilog") and shutil.which("vvp"):
-            _cli(client, soc / "rtl", "icarus", "run")
-            for top in ("soc_tb", "soc_trace_tb"):
-                assert (soc / "rtl/.vectra/icarus" / top / "edam.json").is_file()
+        _check_icarus(client, soc / "rtl", ("soc_tb", "soc_trace_tb"))
 
 
 @pytest.mark.conan_remote
@@ -199,10 +211,13 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
     manifest.write_text(
         manifest.read_text().replace("filesets: [rtl]", "filesets: [rtl], tops: [bench]")
     )
-    options = [] if shutil.which("iverilog") and shutil.which("vvp") else ["--generate-only"]
-    _cli(catalog, tmp_path, "icarus", "run", *options)
-    edam = tmp_path / ".vectra/icarus/bench/edam.json"
-    assert json.loads(edam.read_text())["toplevel"] == "bench"
+    _check_icarus(catalog, tmp_path, ("bench",))
+
+
+def test_icarus_is_not_a_cli_command() -> None:
+    result = CliRunner().invoke(app, ["icarus", "run", "--help"])
+    assert result.exit_code == 2
+    assert "icarus" not in CliRunner().invoke(app, ["--help"]).output.lower()
 
 
 def _publish_layout(catalog: Catalog, directory: Path, shared: Path, *, inline: bool) -> None:
@@ -409,8 +424,7 @@ def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.Mon
         first = Path(_cli(catalog, tmp_path, *args, "first"))
         assert first == Path(folders[0])
         elaborate, *simulate = (first / "actual-args").read_text().splitlines()
-        assert elaborate.startswith("-elaborate -f xrun.f ")
-        assert elaborate.endswith(str(tmp_path / "bench.sv"))
+        assert elaborate == f"-elaborate -f xrun.f {tmp_path / 'bench.sv'}"
         assert simulate == runs
         assert not (Path(folders[1]) / "actual-args").exists()
 
@@ -419,7 +433,7 @@ def _check_xcelium_project(folder: Path, root: Path, top: str) -> None:
     edam = json.loads((folder / "edam.json").read_text())
     assert edam["toplevel"] == top
     assert edam["flow_options"]["tool"] == "xcelium"
-    assert (folder / "Makefile").is_file()
+    assert "-enable_cmdline_define_redefinition" not in (folder / "Makefile").read_text()
     assert not (folder / "run.sh").exists()
     assert not (folder / "sources.f").exists()
     assert (folder / "xrun.f").read_text().splitlines() == [
@@ -441,7 +455,7 @@ def test_xcelium_elaboration_failure_stops_simulation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from vectra._internal.rtl.model import SourceList
-    from vectra._internal.rtl.simulation import XceliumMode, run_simulation
+    from vectra._internal.rtl.simulation import XceliumMode
 
     rtl = tmp_path / "bench.v"
     rtl.touch()

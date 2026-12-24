@@ -1,5 +1,6 @@
 """Exercise native Conan scopes through Vectra's CLI and an isolated registry."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -56,6 +57,107 @@ def _stage(env: Sandbox, name: str, declarations: str) -> Path:
     (folder / "result.txt").write_text(name)
     create_lockfile(env.catalog._client, path)
     return path
+
+
+def test_browse_published_requirements_without_installing(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _rtl(env, "core")
+    _rtl(env, "vip")
+    path = _stage(
+        env,
+        "board.reports.summary",
+        "    test_requires = 'demo.vip/1.0'\n"
+        "    def requirements(self):\n"
+        "        self.build_input('demo.core/1.0')\n",
+    )
+    published = env.catalog.publish(env.catalog.read_recipe(path))
+    home = env.new_catalog()._client.home
+    common = ["--conan-home", str(home)]
+    query = ["requirements", str(published.ref.without_revision()), "--json"]
+    with trace_operations() as trace:
+        assert CliRunner().invoke(app, [*common, "--no-remote", *query]).exit_code == 1
+        assert trace.recipe_downloads == 0
+        remote = CliRunner().invoke(app, [*common, "--remote", conan_server.remote, *query])
+        assert remote.exit_code == 0, remote.output
+        result = json.loads(remote.stdout)
+        assert result["ref"] == str(published.ref)
+        assert result["artifacts"] == {"result": ["result.txt"]}
+        (core,) = result["requires"]
+        assert core.startswith("demo.core/1.0#")
+        assert trace.recipe_downloads == 1
+        assert CliRunner().invoke(app, [*common, "--no-remote", *query]).stdout == remote.stdout
+        leaf = CliRunner().invoke(
+            app, [*common, "--remote", conan_server.remote, "requirements", core, "--json"]
+        )
+        assert json.loads(leaf.stdout) == {
+            "ref": core,
+            "requires": [],
+            "artifacts": {"result": ["result"]},
+        }
+        assert trace.recipe_downloads == 2
+        assert trace.installs == trace.package_downloads == trace.source_clones == 0
+
+
+def test_tree_and_package_search_share_published_artifacts(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    library = tmp_path / "cells.lib"
+    library.write_text("external")
+    outputs = {
+        "library": {"path": str(library), "external": True},
+        "reports": "*.txt",
+        "models": {"directory": "rtl"},
+        "optional": {"path": "*.csv", "required": False},
+    }
+    producer = tmp_path / "conanfile.py"
+    producer.write_text(
+        "from vectra.api import PackageRecipe\nclass Bundle(PackageRecipe):\n"
+        "    name = 'lab.bundle'\n    version = '1.0'\n"
+        f"    outputs = {outputs!r}\n"
+    )
+    (tmp_path / "rtl").mkdir()
+    (tmp_path / "rtl" / "model.v").touch()
+    for name in ("b.txt", "a.txt"):
+        (tmp_path / name).touch()
+    create_lockfile(catalog._client, producer)
+    published = catalog.publish(catalog.read_recipe(producer))
+    library.unlink()  # Inspecting published metadata must work without the external mount.
+    consumer = write_rtl_recipe(
+        tmp_path / "consumer", Ref("lab.consumer/1.0"), "    requires = 'lab.bundle/1.0'\n"
+    )
+    create_lockfile(catalog._client, consumer)
+    with trace_operations() as trace:
+        tree = json.loads(_command(catalog, consumer, "tree", "--json"))
+        result = CliRunner().invoke(
+            app,
+            [
+                "--conan-home",
+                str(catalog._client.home),
+                "--no-remote",
+                "requirements",
+                str(published.ref),
+                "--json",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    (node,) = tree["root"]["children"]
+    expected = {
+        "library": [str(library)],
+        "reports": ["a.txt", "b.txt"],
+        "models": {"directory": "rtl"},
+        "optional": [],
+    }
+    assert node["artifacts"] == expected
+    assert json.loads(result.stdout)["artifacts"] == expected
+    assert (
+        trace.recipe_downloads
+        == trace.installs
+        == trace.package_downloads
+        == trace.source_clones
+        == 0
+    )
 
 
 def test_private_rtl_is_available_to_dft_but_skipped_for_its_consumer(
@@ -144,12 +246,11 @@ def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
     assert sorted(files) == ["helper.sv", "shared.sv", "top.sv", "vip.sv"]
     assert files.index("helper.sv") < files.index("vip.sv") < files.index("top.sv")
     assert "passed" in _command(reader, top, "slang", "--dev")
-    for tool in ("xcelium", "icarus"):
-        args = (tool, "sim" if tool == "xcelium" else "run", "--generate-only")
-        folder = Path(_command(reader, top, *args))
-        assert "vip.sv" in (folder / "edam.json").read_text()
-        _command(reader, top, *args, "--no-dev")
-        assert "vip.sv" not in (folder / "edam.json").read_text()
+    args = ("xcelium", "sim", "--generate-only")
+    folder = Path(_command(reader, top, *args))
+    assert "vip.sv" in (folder / "edam.json").read_text()
+    _command(reader, top, *args, "--no-dev")
+    assert "vip.sv" not in (folder / "edam.json").read_text()
 
 
 def test_private_edges_of_editable_dependency_stay_private(

@@ -10,11 +10,30 @@ logs the preparation and elaboration steps. Use `--file-links` or
 | --- | --- |
 | `vectra rtl init demo.counter.rtl` | Create missing RTL templates and update `.gitignore`. |
 | `vectra lock` | Refresh `conan.lock`. Add `--update` to check remote revisions. |
-| `vectra tree` | Show scopes and options without installing binaries. |
+| `vectra tree` | Show scopes and options without installing binaries. Use `--json` for editor integration. |
+| `vectra --remote NAME requirements demo.cpu/1.0` | Show direct dependencies recorded at publication. Use `--no-remote` instead of `--remote NAME` for the local cache. |
 | `vectra install` | Write [`inputs.yaml`](recipes.md#dependency-installation) and prepare [macro synthesis inputs](recipes.md#synthesis-inputs) for downstream stages. Use `--output-dir` to change the directory. |
 | `vectra rtl sources -t synth -o sources.f` | Write the file list. Omit `-o` for stdout or use `--format yaml` for scripts. |
 | `vectra rtl sources --input demo.soc -t synth -o soc.f` | Select a direct RTL input with the consumer's Conan options. |
 | `vectra --remote NAME publish` | Publish the checkout or prepared files. |
+
+The [VS Code extension](../editors/vscode/README.md) uses `vectra tree --json`
+from the selected recipe directory. The result contains `recipe` (`rtl` or
+`package`), `output_manifest` (a declared filename or null) and a `root` node.
+Nodes expose `ref`, `kind`, `options`, `scope`, `editable`, `repeated`, `artifacts` and
+`children`. Shared subtrees appear once. Add `--dev` to include test inputs.
+
+`vectra requirements REF --json` returns the resolved recipe `ref`, its
+published `requires` list and `artifacts`. Pass a reference with a revision to follow a
+specific dependency. The command reads Vectra metadata without running
+the recipe or installing binaries. An empty list means no recorded direct
+dependencies. A missing recipe or missing metadata produces an error.
+
+Both JSON commands group published artifacts by role. File lists use paths
+relative to the package's `artifacts/` directory or absolute paths for external
+files. A directory has a single entry such as `{"directory": "rtl"}`. An empty
+list means the role matched no files. The working recipe, editable inputs
+and packages without published artifacts have an empty `artifacts` object.
 
 ## Development dependencies
 
@@ -23,7 +42,7 @@ Only the working recipe contributes [`test_requires`](recipes.md#dependency-scop
 | Commands | Development inputs |
 | --- | --- |
 | `install`, `rtl sources`, `tree`, `slang` | Off by default. Add `--dev`. |
-| `icarus run`, `xcelium sim`, `xcelium elab`, `xcelium gui` | On by default. Add `--no-dev` to skip. |
+| `xcelium sim`, `xcelium elab`, `xcelium gui` | On by default. Add `--no-dev` to skip. |
 | `lock` | Included. Conan checks version conflicts. |
 | `publish` | Excluded from resolution and `conandata.yml` requirements. |
 
@@ -45,10 +64,9 @@ without active editables.
 ## Simulation
 
 Install `vectra[edalize]` to generate simulation projects. Running them
-also requires Make and either Cadence Xcelium (`xrun`) or Icarus Verilog
-(`iverilog` and `vvp`).
+also requires Make and Cadence Xcelium (`xrun`).
 
-Both simulators select the `sim` target by default. Pass `-t NAME` to change
+Xcelium selects the `sim` target by default. Pass `-t NAME` to change
 the target. A positional top selects one testbench. Omit it to run each
 declared top in order. Add `--generate-only` to prepare the project without
 running Make or the simulator.
@@ -58,10 +76,9 @@ running Make or the simulator.
 | `vectra xcelium sim soc_tb` | Compile, elaborate and run the snapshot. |
 | `vectra xcelium elab soc_tb` | Stop after compilation and elaboration. |
 | `vectra xcelium gui soc_tb` | Compile, elaborate and run the snapshot with the GUI. |
-| `vectra icarus run soc_tb` | Compile and run with Icarus Verilog. |
 
 Vectra saves the resolved inputs as `edam.json`. Edalize generates the
-Makefile in `.vectra/icarus/<top>/` or `.vectra/xcelium/<top>/<mode>/`.
+Makefile in `.vectra/xcelium/<top>/<mode>/`.
 Xcelium requires `single_unit: true`. Its Makefile lists the RTL files
 in compilation order and reads the top, defines, include directories
 and libraries from `xrun.f`.

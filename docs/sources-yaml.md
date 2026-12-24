@@ -146,7 +146,6 @@ filesets:
       - context: eda_vendor
         cases:
           default: {}
-          icarus: {add: [models/icarus]}
           cadence: {add: [models/cadence]}
 targets:
   verif: {filesets: [models]}
@@ -156,5 +155,5 @@ Declare each selector once per File Set. Quote numeric keys. Use `{}` for
 a case that adds nothing. The `default` context case applies only when the
 field is absent. A supplied value must match a case.
 
-Icarus supplies `icarus` and Xcelium supplies `cadence`. Context applies
+Xcelium supplies `cadence`. Context applies
 across the graph without changing Conan package IDs.
