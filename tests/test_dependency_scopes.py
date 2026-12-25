@@ -335,6 +335,42 @@ def _check_dev_inputs(reader: Catalog, dft: Path) -> None:
     ]
 
 
+def test_simulator_vendor_selects_transitive_models(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    models = env.package(
+        Ref("demo.models/1.0"),
+        sources={
+            "sources.yaml": """\
+filesets:
+  models:
+    select:
+      - context: eda_vendor
+        cases:
+          cadence: {add: [cadence.sv]}
+          synopsys: {add: [synopsys.sv]}
+targets: {verif: {filesets: [models]}}
+""",
+            "cadence.sv": "module cell_model; endmodule",
+            "synopsys.sv": "module cell_model; endmodule",
+        },
+    )
+    env.publish(models)
+    _rtl(env, "core", "models")
+    top = write_rtl_recipe(tmp_path, Ref("demo.top/1.0"), "    requires = 'demo.core/1.0'\n")
+    (tmp_path / "sources.yaml").write_text(
+        "filesets: {tb: {add: [tb.sv]}}\ntargets: {sim: {filesets: [tb], tops: [tb]}}\n"
+    )
+    (tmp_path / "tb.sv").write_text("module tb; endmodule\n")
+    create_lockfile(env.catalog._client, top)
+    reader = env.new_catalog()
+    for tool, vendor in (("xcelium", "cadence"), ("vcs", "synopsys")):
+        folder = Path(_command(reader, top, tool, "sim", "--generate-only"))
+        files = json.loads((folder / "edam.json").read_text())["files"]
+        assert [Path(f["name"]).name for f in files] == [f"{vendor}.sv", "core.sv", "tb.sv"]
+
+
 def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
@@ -372,11 +408,12 @@ def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
         "demo.vip": "dev",
     }
     assert "passed" in _command(reader, top, "slang", "--dev")
-    args = ("xcelium", "sim", "--generate-only")
-    folder = Path(_command(reader, top, *args))
-    assert "vip.sv" in (folder / "edam.json").read_text()
-    _command(reader, top, *args, "--no-dev")
-    assert "vip.sv" not in (folder / "edam.json").read_text()
+    for tool in ("xcelium", "vcs"):
+        args = (tool, "sim", "--generate-only")
+        folder = Path(_command(reader, top, *args))
+        assert "vip.sv" in (folder / "edam.json").read_text()
+        _command(reader, top, *args, "--no-dev")
+        assert "vip.sv" not in (folder / "edam.json").read_text()
 
 
 def test_private_edges_of_editable_dependency_stay_private(

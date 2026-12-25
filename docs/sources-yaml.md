@@ -24,7 +24,7 @@ targets:
 
 - Declare only the targets you use. With one target, `vectra rtl sources`
   and `vectra slang` select it automatically. With several, pass `-t NAME`.
-  Xcelium requests `sim` unless you pass another target.
+  Xcelium and VCS request `sim` unless you pass another target.
 - Use `-t sim` in this example to include the testbench. Add
   [`--dev`](cli.md#development-dependencies) for verification packages.
 - **List tops explicitly.** Simulation and Slang need a top. A positional
@@ -57,19 +57,20 @@ targets:
         args: ["-access", "+rwc"]
         run_args: ["+seed=42"]
       vcs:
-        args: ["-full64"]
+        args: ["-timescale=1ns/1ps"]
+        run_args: ["+seed=42"]
 ```
 
 - `single_unit` defaults to `true` independently for each built-in tool.
-  Xcelium requires `true`. In this example only Slang compiles files separately.
+  Xcelium and VCS require `true`. In this example only Slang compiles files separately.
 - `slang.tool_cwd` defaults to the invocation directory (`.`). Slang searches
   it before include directories. Use `null` for source-relative lookup.
 - List arguments as strings. [Slang](cli.md#slang) uses `slang.args`.
-  [Xcelium](cli.md#simulation) uses `xcelium.args` for compilation and elaboration
-  and `xcelium.run_args` for the simulation step of `sim` and `gui`.
-- `vectra rtl sources --format yaml` exports the declared `tools` mapping.
-  Custom scripts can read additional entries such as `vcs`. Vectra has no
-  built-in VCS command.
+  [Xcelium and VCS](cli.md#simulation) read `args` for compilation and elaboration
+  and `run_args` for the simulation step of `sim` and `gui`. Each simulator
+  reads only its own entry under `tools`.
+- `vectra rtl sources --format yaml` exports the declared `tools` mapping,
+  including custom tool entries.
 
 ## Dependency targets
 
@@ -210,6 +211,7 @@ filesets:
         cases:
           default: {}
           cadence: {add: [models/cadence]}
+          synopsys: {add: [models/synopsys]}
 targets:
   verif: {filesets: [models]}
 ```
@@ -218,5 +220,7 @@ Declare each selector once per File Set. Quote numeric keys. Use `{}` for
 a case that adds nothing. The `default` context case applies only when the
 field is absent. A supplied value must match a case.
 
-Xcelium supplies `cadence`. Context applies
-across the graph without changing Conan package IDs.
+`vectra xcelium` sets `eda_vendor` to `cadence` and `vectra vcs` sets it to
+`synopsys`, including for `--generate-only`. The selection applies to the
+working recipe and all its RTL dependencies without changing Conan package IDs.
+`vectra rtl sources` leaves the vendor unset and uses the `default` case above.

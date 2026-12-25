@@ -118,7 +118,7 @@
       },
       {
         "command": "vectra.generateOnly",
-        "title": "Toggle Xcelium Generate Only",
+        "title": "Toggle Simulator Generate Only",
         "category": "Vectra"
       },
       {

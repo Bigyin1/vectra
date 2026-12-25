@@ -9,7 +9,7 @@ from typing import Any
 
 from ..errors import InvalidPackage
 from .model import SourceList
-from .sources.tools import CompilationOptions, XceliumOptions
+from .sources.tools import CompilationOptions, SimulationOptions
 
 Edam = dict[str, Any]
 Adapter = Callable[[SourceList, Edam], None]
@@ -84,22 +84,41 @@ def icarus(sources: SourceList, edam: Edam) -> None:
     }
 
 
-def xcelium(settings: XceliumOptions, sources: SourceList, edam: Edam) -> None:
-    """Keep Xcelium arguments in the adapter's xrun.f."""
-    if not settings.single_unit:
-        raise InvalidPackage("The Xcelium adapter requires single_unit: true")
-
+def _compile_options(sources: SourceList, edam: Edam, sv_flag: str) -> list[str]:
     options = [f"+incdir+{path.absolute()}" for path in sources.incdirs]
     # Edalize quotes string parameters, changing raw Verilog macro values.
     edam["parameters"] = {}
     options.extend(f"+define+{define}" for define in sources.defines)
     for path in sources.vlibs:
         options.extend(("-y" if path.is_dir() else "-v", str(path.absolute())))
-    # Edalize adds -sv automatically when at least one source is SystemVerilog.
+    # Edalize adds the language flag automatically for SystemVerilog sources.
     if all(file["file_type"] == "verilogSource" for file in edam["files"]):
-        options.append("-sv")
+        options.append(sv_flag)
+    return options
+
+
+def xcelium(settings: SimulationOptions, sources: SourceList, edam: Edam) -> None:
+    """Keep Xcelium arguments in the adapter's xrun.f."""
+    options = _compile_options(sources, edam, "-sv")
     edam["flow_options"] = {
         "tool": "xcelium",
         "xrun_options": [*options, *settings.args],
+        "flow_make_options": ["-B"],
+    }
+
+
+def vcs(
+    settings: SimulationOptions, sources: SourceList, edam: Edam, *, gui: bool, run_args: list[str]
+) -> None:
+    """Compile the ordered source list in one vcs invocation, then run simv."""
+    options = _compile_options(sources, edam, "-sverilog")
+    if gui and not any(arg.startswith("-debug_access") for arg in settings.args):
+        options.append("-debug_access+all")
+    edam["flow_options"] = {
+        "tool": "vcs",
+        "2_stage_flow": True,
+        "binary_name": "simv",
+        "vcs_options": [*options, *settings.args],
+        "run_options": run_args,
         "flow_make_options": ["-B"],
     }

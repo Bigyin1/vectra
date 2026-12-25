@@ -39,6 +39,6 @@ class SlangOptions(CompilationOptions):
     tool_cwd: DirectoryPath | None = Path(".")
 
 
-class XceliumOptions(CompilationOptions):
+class SimulationOptions(CompilationOptions):
     args: tuple[Argument, ...] = ()
     run_args: tuple[Argument, ...] = ()

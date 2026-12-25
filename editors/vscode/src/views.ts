@@ -134,8 +134,8 @@ function settingsItems(tree: RecipeTree, launch: Launch, targets?: Targets) {
         rows.push(exclude);
     }
     if (rtl) {
-        const generate = toggle('Xcelium · Generate only', launch.generateOnly, 'vectra.generateOnly');
-        generate.tooltip = 'Prepare the Xcelium environment without launching xrun';
+        const generate = toggle('Simulators · Generate only', launch.generateOnly, 'vectra.generateOnly');
+        generate.tooltip = 'Prepare an Xcelium or VCS project without launching the simulator';
         rows.push(generate);
     }
     const group = new Item('Configuration', 'settings', rows);

@@ -15,7 +15,7 @@ from ...errors import InvalidPackage
 from ...log_sections import source_location
 from ..model import RtlTarget
 from .fileset import FileSet, Name, TopName
-from .tools import SlangOptions, XceliumOptions
+from .tools import SimulationOptions, SlangOptions
 
 TargetName = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$")]
 
@@ -35,7 +35,8 @@ class Target(BaseModel):
         json_schema_extra={
             "properties": {
                 "slang": SlangOptions.model_json_schema(),
-                "xcelium": XceliumOptions.model_json_schema(),
+                "xcelium": SimulationOptions.model_json_schema(),
+                "vcs": SimulationOptions.model_json_schema(),
             }
         },
     )

@@ -252,6 +252,36 @@
               "title": "SlangOptions",
               "type": "object"
             },
+            "vcs": {
+              "additionalProperties": false,
+              "properties": {
+                "args": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[^\\x00\\r\\n]+$",
+                    "type": "string"
+                  },
+                  "title": "Args",
+                  "type": "array"
+                },
+                "run_args": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[^\\x00\\r\\n]+$",
+                    "type": "string"
+                  },
+                  "title": "Run Args",
+                  "type": "array"
+                },
+                "single_unit": {
+                  "default": true,
+                  "title": "Single Unit",
+                  "type": "boolean"
+                }
+              },
+              "title": "SimulationOptions",
+              "type": "object"
+            },
             "xcelium": {
               "additionalProperties": false,
               "properties": {
@@ -279,7 +309,7 @@
                   "type": "boolean"
                 }
               },
-              "title": "XceliumOptions",
+              "title": "SimulationOptions",
               "type": "object"
             }
           },

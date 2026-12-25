@@ -3,7 +3,7 @@ import { Client } from './client';
 import { dependencyViews, lockedReferenceOffset, referenceText } from './dependencies';
 import type { CommandEntry, Launch, RecipeTree, Targets } from './model';
 import {
-    launchArgs, packagePattern, packageSources,
+    isSimulator, launchArgs, packagePattern, packageSources,
     recipeActions, rememberSearch, rtlDependencies, validLaunch,
 } from './model';
 import { inputTarget, searchPattern, selectLaunch } from './pickers';
@@ -396,7 +396,7 @@ class Explorer {
                 settings = next;
                 await this.saveLaunch(next);
             }
-            if (tool === 'xcelium' && !settings.top && settings.target && !targets[settings.target].length) {
+            if (isSimulator(tool) && !settings.top && settings.target && !targets[settings.target].length) {
                 const next = await selectLaunch(settings, targets, 'top');
                 if (!next?.top || signal.aborted) { return; }
                 settings = next;

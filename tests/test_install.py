@@ -19,7 +19,7 @@ from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.install import install
 from vectra._internal.packages.records import Ref
 from vectra._internal.rtl.inputs import BuildContext, source_list
-from vectra._internal.rtl.simulation import run_simulation
+from vectra._internal.rtl.simulation import Simulator, run_simulation
 from vectra.testing import LocalServer
 from vectra.tools.main import app
 
@@ -184,7 +184,7 @@ def _check_icarus(catalog: Catalog, project: Path, expected: tuple[str, ...]) ->
     for top in sources.tops:
         folder = project / ".vectra/icarus" / top
         folder.mkdir(parents=True)
-        run_simulation(sources, top, folder, mode=None, generate_only=generate_only)
+        run_simulation(sources, top, folder, tool=Simulator.ICARUS, generate_only=generate_only)
         assert json.loads((folder / "edam.json").read_text())["toplevel"] == top
 
 
@@ -494,43 +494,127 @@ def _check_xcelium_project(folder: Path, root: Path, top: str) -> None:
     ]
 
 
+@pytest.mark.conan_remote
+def test_vcs_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    locked_recipe(catalog, write_rtl_recipe(tmp_path, Ref("demo.sim/1.0")))
+    for name in ("before.v", "bench.sv", "cells.v"):
+        (tmp_path / name).touch()
+    (tmp_path / "inc").mkdir()
+    (tmp_path / "models").mkdir()
+    (tmp_path / "sources.yaml").write_text(
+        "filesets:\n  tb:\n    add: [before.v]\n    incdirs: [inc]\n    vlibs: [cells.v, models]\n"
+        "    select:\n      - context: eda_vendor\n        cases:\n"
+        "          synopsys: {add: [bench.sv]}\n"
+        "targets:\n  smoke:\n    filesets: [tb]\n    tops: [first, second]\n"
+        "    defines: [FAST, WIDTH=8]\n    tools:\n"
+        "      xcelium: {single_unit: false}\n"
+        "      vcs:\n        args: [-timescale=1ns/1ps]\n"
+        "        run_args: [+seed=42, '+label=one $two']\n"
+    )
+    executable = tmp_path / "vcs"
+    executable.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$@" > build-args\n'
+        "cat > simv <<'END'\n#!/bin/sh\n"
+        'printf "%s\\n" "$@" > run-args\nEND\nchmod +x simv\n'
+    )
+    executable.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    for mode in ("elab", "sim", "gui"):
+        args = ("vcs", mode, "-t", "smoke")
+        paths = _cli(catalog, tmp_path, *args, "--generate-only").splitlines()
+        for top, path in zip(("first", "second"), paths, strict=True):
+            folder = tmp_path / ".vectra/vcs" / top / mode
+            assert Path(path) == folder
+            _check_vcs_project(folder, tmp_path, top, mode)
+            assert not (folder / "build-args").exists()
+
+        first = Path(_cli(catalog, tmp_path, *args, "first"))
+        assert first == Path(paths[0])
+        assert (first / "build-args").read_text().splitlines() == [
+            "-full64",
+            "-o",
+            "simv",
+            "-file",
+            "vcs.f",
+            "-parameters",
+            "parameters.txt",
+            str(tmp_path / "before.v"),
+            str(tmp_path / "bench.sv"),
+        ]
+        if mode == "elab":
+            assert not (first / "run-args").exists()
+        else:
+            flags = ["-gui"] if mode == "gui" else []
+            assert (first / "run-args").read_text().splitlines() == [
+                *flags,
+                "+seed=42",
+                "+label=one $two",
+            ]
+        assert not (Path(paths[1]) / "build-args").exists()
+
+
+def _check_vcs_project(folder: Path, root: Path, top: str, mode: str) -> None:
+    edam = json.loads((folder / "edam.json").read_text())
+    assert edam["toplevel"] == top
+    assert edam["flow_options"]["tool"] == "vcs"
+    assert edam["flow_options"]["2_stage_flow"] is True
+    assert (folder / "vcs.f").read_text().split() == [
+        "-top",
+        top,
+        "-sverilog",
+        f"+incdir+{root}/inc",
+        "+define+FAST",
+        "+define+WIDTH=8",
+        "-v",
+        str(root / "cells.v"),
+        "-y",
+        str(root / "models"),
+        *(["-debug_access+all"] if mode == "gui" else []),
+        "-timescale=1ns/1ps",
+    ]
+
+
 @pytest.mark.parametrize(
     "options",
     [{"args": "-access +rwc"}, {"run_args": ["+first\n+second"]}, {"single_unit": "true"}],
 )
-def test_invalid_xcelium_options_report_target(tmp_path: Path, options: dict[str, object]) -> None:
+@pytest.mark.parametrize("tool", [Simulator.XCELIUM, Simulator.VCS])
+def test_invalid_simulator_options_report_target(
+    tmp_path: Path, options: dict[str, object], tool: Simulator
+) -> None:
     from vectra._internal.rtl.model import SourceList
-    from vectra._internal.rtl.simulation import XceliumMode
 
-    sources = SourceList((tmp_path / "bench.sv",), "smoke", tools={"xcelium": options})
-    with pytest.raises(InvalidPackage, match=r"targets\.smoke\.tools\.xcelium"):
-        run_simulation(sources, "bench", tmp_path, mode=XceliumMode.SIM, generate_only=True)
+    sources = SourceList((tmp_path / "bench.sv",), "smoke", tools={tool.key: options})
+    with pytest.raises(InvalidPackage, match=rf"targets\.smoke\.tools\.{tool.key}"):
+        run_simulation(sources, "bench", tmp_path, tool=tool, generate_only=True)
     assert not (tmp_path / "Makefile").exists()
 
 
-def test_xcelium_elaboration_failure_stops_simulation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("tool", [Simulator.XCELIUM, Simulator.VCS])
+def test_elaboration_failure_stops_simulation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: Simulator
 ) -> None:
     from vectra._internal.rtl.model import SourceList
-    from vectra._internal.rtl.simulation import XceliumMode
 
     rtl = tmp_path / "bench.v"
     rtl.touch()
-    executable = tmp_path / "xrun"
+    executable = tmp_path / ("vcs" if tool is Simulator.VCS else "xrun")
     executable.write_text('#!/bin/sh\necho "$1" >> calls\nexit 1\n')
     executable.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
-    with pytest.raises(InvalidPackage, match="Xcelium sim failed for bench"):
-        run_simulation(
-            SourceList((rtl,), "sim"), "bench", tmp_path, mode=XceliumMode.SIM, generate_only=False
-        )
-    assert (tmp_path / "calls").read_text().splitlines() == ["-elaborate"]
-    assert "-sv" in (tmp_path / "xrun.f").read_text().splitlines()
+    with pytest.raises(InvalidPackage, match=f"{tool.label} sim failed for bench"):
+        run_simulation(SourceList((rtl,), "sim"), "bench", tmp_path, tool=tool, generate_only=False)
+    if tool is Simulator.VCS:
+        assert (tmp_path / "calls").read_text().splitlines() == ["-full64"]
+        assert "-sverilog" in (tmp_path / "vcs.f").read_text().split()
+    else:
+        assert (tmp_path / "calls").read_text().splitlines() == ["-elaborate"]
+        assert "-sv" in (tmp_path / "xrun.f").read_text().splitlines()
     with pytest.raises(InvalidPackage, match="single_unit: true"):
         run_simulation(
-            SourceList((rtl,), "sim", tools={"xcelium": {"single_unit": False}}),
+            SourceList((rtl,), "sim", tools={tool.key: {"single_unit": False}}),
             "bench",
             tmp_path,
-            mode=XceliumMode.SIM,
+            tool=tool,
             generate_only=True,
         )

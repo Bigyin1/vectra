@@ -152,7 +152,9 @@ def _complete(app: typer.Typer, arguments: tuple[str, ...]) -> list[str]:
     return completed.stdout.split()
 
 
-@pytest.mark.parametrize("command", [("rtl", "sources"), ("slang",), ("xcelium", "sim")])
+@pytest.mark.parametrize(
+    "command", [("rtl", "sources"), ("slang",), ("xcelium", "sim"), ("vcs", "gui")]
+)
 def test_target_completion_only_lists_local_declarations(
     tmp_path: Path, command: tuple[str, ...]
 ) -> None:

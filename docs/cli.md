@@ -60,7 +60,7 @@ Only the working recipe contributes [`test_requires`](recipes.md#dependency-scop
 | Commands | Development inputs |
 | --- | --- |
 | `install`, `rtl sources`, `rtl targets --input`, `tree`, `slang` | Off by default. Add `--dev`. |
-| `xcelium sim`, `xcelium elab`, `xcelium gui` | On by default. Add `--no-dev` to skip. |
+| `xcelium` and `vcs` (all modes) | On by default. Add `--no-dev` to skip. |
 | `lock` | Included. Conan checks version conflicts. |
 | `publish` | Excluded from resolution and `conandata.yml` requirements. |
 
@@ -82,35 +82,33 @@ without active editables.
 ## Simulation
 
 Install `vectra[edalize]` to generate simulation projects. Running them
-also requires Make and Cadence Xcelium (`xrun`).
+requires Make and the chosen simulator. Both commands default to the `sim`
+target. Use `-t NAME` to change it. Select one top by name or omit it to run
+all declared tops in order.
 
-Xcelium selects the `sim` target by default. Pass `-t NAME` to change
-the target. A positional top selects one testbench. Omit it to run each
-declared top in order. Add `--generate-only` to prepare the project without
-running Make or the simulator.
+| Xcelium | VCS | Action |
+| --- | --- | --- |
+| `vectra xcelium sim soc_tb` | `vectra vcs sim soc_tb` | Compile, elaborate and simulate. |
+| `vectra xcelium elab soc_tb` | `vectra vcs elab soc_tb` | Stop after compilation and elaboration. |
+| `vectra xcelium gui soc_tb` | `vectra vcs gui soc_tb` | Compile and start an interactive simulation. |
 
-| Command | Action |
-| --- | --- |
-| `vectra xcelium sim soc_tb` | Compile, elaborate and run the snapshot. |
-| `vectra xcelium elab soc_tb` | Stop after compilation and elaboration. |
-| `vectra xcelium gui soc_tb` | Compile, elaborate and run the snapshot with the GUI. |
-
-Vectra saves the resolved inputs as `edam.json`. Edalize generates the
-Makefile in `.vectra/xcelium/<top>/<mode>/`.
-Configure [`targets.<name>.tools.xcelium`](sources-yaml.md#rtl-settings)
-in `sources.yaml`. Vectra adds `args` to `xrun.f` for all three modes and
-passes `run_args` to `xrun -R` only for `sim` and `gui`.
-Xcelium requires `single_unit: true` (the default). Its Makefile lists the RTL files
-in compilation order and reads the top, defines, include directories
-and libraries from `xrun.f`.
-
-To run a generated Xcelium project later, use Make in its directory.
-The default target performs the selected mode.
+Use `--generate-only` to save the EDAM description and Edalize Makefile
+under `.vectra/<tool>/<top>/<mode>/` without starting Make or the simulator.
+The default Make target performs the selected mode.
 
 ```sh
-vectra xcelium gui soc_tb --generate-only
-make -B -C .vectra/xcelium/soc_tb/gui
+vectra vcs gui soc_tb --generate-only
+make -B -C .vectra/vcs/soc_tb/gui
 ```
+
+Set [per-target tool options](sources-yaml.md#rtl-settings) in `sources.yaml`.
+Both adapters require `single_unit: true` (the default). Vectra passes
+`args` at build time and `run_args` only for `sim` and `gui`.
+
+- Xcelium uses `xrun.f` and runs the snapshot with `xrun -R`.
+- VCS uses Edalize's two-stage flow. One `vcs` invocation reads `vcs.f` and
+  the ordered sources and builds `simv`. GUI mode adds `-debug_access+all`
+  unless `args` already contains a `-debug_access` option, then runs `./simv -gui`.
 
 ## Slang
 

@@ -48,3 +48,6 @@ targets:
   #     xcelium:
   #       args: ["-access", "+rwc"]
   #       run_args: ["+seed=42"]
+  #     vcs:
+  #       args: ["-timescale=1ns/1ps"]
+  #       run_args: ["+seed=42"]

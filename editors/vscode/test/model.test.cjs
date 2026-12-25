@@ -41,10 +41,13 @@ test('actions follow the selected recipe and distinguish RTL from tool inputs', 
     const rtl = commands(['hard-macro', 'rtl']);
     assert.deepEqual(labels(rtl), ['Install inputs', 'Refresh lockfile', 'RTL']);
     const tools = rtl[2].children;
-    assert.deepEqual(labels(tools), ['Export file list', 'Slang', 'Xcelium']);
+    assert.deepEqual(labels(tools), ['Export file list', 'Slang', 'Xcelium', 'VCS']);
     assert.deepEqual(tools[1].args, ['slang']);
     assert.deepEqual(tools[2].children.map(entry => entry.args), [
         ['xcelium', 'sim'], ['xcelium', 'elab'], ['xcelium', 'gui'],
+    ]);
+    assert.deepEqual(tools[3].children.map(entry => entry.args), [
+        ['vcs', 'sim'], ['vcs', 'elab'], ['vcs', 'gui'],
     ]);
     assert.equal(packageDetails({pkg_types:['rtl', 'hard-macro'], scope:'dev', editable:true, repeated:true, options:{width:'32'}}),
         'dev · rtl, hard-macro · editable · shared · width=32');
@@ -79,6 +82,8 @@ test('each task receives only the settings it supports', () => {
         ['rtl', 'sources', '--input', 'core', '--target', 'build', '--exclude-macros', '--no-dev']);
     assert.deepEqual(launchArgs(['xcelium', 'sim'], settings),
         ['xcelium', 'sim', '--target', 'sim', 'tb', '--generate-only', '--no-dev']);
+    assert.deepEqual(launchArgs(['vcs', 'elab'], settings),
+        ['vcs', 'elab', '--target', 'sim', 'tb', '--generate-only', '--no-dev']);
     assert.deepEqual(launchArgs(['xcelium', 'gui'], {dev: true, target: 'test'}),
         ['xcelium', 'gui', '--target', 'test', '--dev']);
 });

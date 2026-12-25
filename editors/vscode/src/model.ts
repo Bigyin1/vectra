@@ -100,6 +100,10 @@ export function rtlDependencies(tree: RecipeTree) {
     return inputs;
 }
 
+const simulators = new Map([['xcelium', 'Xcelium'], ['vcs', 'VCS']]);
+
+export function isSimulator(tool: string) { return simulators.has(tool); }
+
 export function recipeActions(tree?: RecipeTree): CommandEntry[] {
     const commands: CommandEntry[] = [
         { label: 'Install inputs', icon: 'cloud-download', args: ['install'] },
@@ -114,16 +118,16 @@ export function recipeActions(tree?: RecipeTree): CommandEntry[] {
         { label: 'Export file list', icon: 'list-ordered', args: ['rtl', 'sources'] },
     ];
     if (isRtl) {
-        rtl.push(
-            { label: 'Slang', icon: 'checklist', args: ['slang'] },
-            {
-                label: 'Xcelium', icon: 'circuit-board', children: [
-                    { label: 'Sim', icon: 'play', args: ['xcelium', 'sim'] },
-                    { label: 'Elab', icon: 'tools', args: ['xcelium', 'elab'] },
-                    { label: 'GUI', icon: 'window', args: ['xcelium', 'gui'] },
+        rtl.push({ label: 'Slang', icon: 'checklist', args: ['slang'] });
+        for (const [tool, label] of simulators) {
+            rtl.push({
+                label, icon: 'circuit-board', children: [
+                    { label: 'Sim', icon: 'play', args: [tool, 'sim'] },
+                    { label: 'Elab', icon: 'tools', args: [tool, 'elab'] },
+                    { label: 'GUI', icon: 'window', args: [tool, 'gui'] },
                 ],
-            },
-        );
+            });
+        }
     }
     commands.push({ label: 'RTL', icon: 'code', children: rtl });
     return commands;
@@ -156,7 +160,7 @@ export function launchArgs(command: string[], settings: Launch, input?: string):
         if (input) { args.push('--input', input); }
         if (settings.target) { args.push('--target', settings.target); }
         if (!input && settings.top) { args.push(settings.top); }
-        if (tool === 'xcelium') {
+        if (isSimulator(tool)) {
             if (settings.generateOnly) { args.push('--generate-only'); }
         } else if (settings.excludeMacros) { args.push('--exclude-macros'); }
     }

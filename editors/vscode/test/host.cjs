@@ -168,11 +168,13 @@ exports.run = async () => {
     assert.equal(dependencyItem(child).children.length, 2);
     const commands = rows.find(item => item.label === 'Commands');
     const group = commands.children.find(item => item.label === 'RTL');
-    const xcelium = group.children.find(item => item.label === 'Xcelium');
-    assert.equal(xcelium.collapsibleState, vscode.TreeItemCollapsibleState.Collapsed);
-    assert.deepEqual(xcelium.children.map(item => item.command.arguments), [
-        ['RTL', 'Xcelium', 'Sim'], ['RTL', 'Xcelium', 'Elab'], ['RTL', 'Xcelium', 'GUI'],
-    ]);
+    for (const label of ['Xcelium', 'VCS']) {
+        const simulator = group.children.find(item => item.label === label);
+        assert.equal(simulator.collapsibleState, vscode.TreeItemCollapsibleState.Collapsed);
+        assert.deepEqual(simulator.children.map(item => item.command.arguments), [
+            ['RTL', label, 'Sim'], ['RTL', label, 'Elab'], ['RTL', label, 'GUI'],
+        ]);
+    }
     assert.ok(Array.isArray(await client.remotes(signal)));
     assert.ok(Array.isArray(await client.versions('lab.*/*', undefined, signal)));
     await execute('vectra.packages.focus');
@@ -197,10 +199,14 @@ exports.run = async () => {
     ].join('\n'));
     await execute('vectra.refresh');
     await execute('vectra.generateOnly');
-    await checkTask(execute, ['RTL', 'Xcelium', 'Sim'],
-        ['xcelium', 'sim', '--target', 'smoke', '--generate-only', '--dev']);
-    const edam = join(root, '.vectra', 'xcelium', 'lab_tb', 'sim', 'edam.json');
-    assert.equal(JSON.parse(fs.readFileSync(edam, 'utf8')).toplevel, 'lab_tb');
+    for (const [label, tool] of [['Xcelium', 'xcelium'], ['VCS', 'vcs']]) {
+        await checkTask(execute, ['RTL', label, 'Sim'],
+            [tool, 'sim', '--target', 'smoke', '--generate-only', '--dev']);
+        const file = join(root, '.vectra', tool, 'lab_tb', 'sim', 'edam.json');
+        const edam = JSON.parse(fs.readFileSync(file, 'utf8'));
+        assert.equal(edam.toplevel, 'lab_tb');
+        assert.equal(edam.flow_options.tool, tool);
+    }
     const consumer = join(root, 'lock-navigation');
     fs.mkdirSync(consumer);
     fs.writeFileSync(join(consumer, 'conanfile.py'), [

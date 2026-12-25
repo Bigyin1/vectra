@@ -17,7 +17,7 @@ from .._internal.packages.records import Ref
 from .._internal.rtl.formats import as_yaml, file_list
 from .._internal.rtl.inputs import BuildContext, source_list
 from .._internal.rtl.model import SourceList
-from .._internal.rtl.simulation import XceliumMode, run_simulation
+from .._internal.rtl.simulation import SimulationMode, Simulator, run_simulation
 from ._completion import RtlTarget, RtlTop
 from ._options import (
     DevOption,
@@ -162,11 +162,11 @@ def sources(  # noqa: PLR0913
             output.write_text(text, encoding="utf-8")
 
 
-def _add_xcelium_mode(commands: typer.Typer, mode: XceliumMode) -> None:
+def _add_simulation_mode(commands: typer.Typer, tool: Simulator, mode: SimulationMode) -> None:
     help_text = {
-        XceliumMode.SIM: "Compile, elaborate and simulate with Xcelium.",
-        XceliumMode.ELAB: "Compile and elaborate without running simulation.",
-        XceliumMode.GUI: "Start an interactive Xcelium simulation.",
+        SimulationMode.SIM: f"Compile, elaborate and simulate with {tool.label}.",
+        SimulationMode.ELAB: "Compile and elaborate without running simulation.",
+        SimulationMode.GUI: f"Start an interactive {tool.label} simulation.",
     }
 
     @commands.command(mode.value, help=help_text[mode])
@@ -190,25 +190,32 @@ def _add_xcelium_mode(commands: typer.Typer, mode: XceliumMode) -> None:
                 project,
                 top,
                 target=target,
-                context=BuildContext(eda_vendor="cadence"),
+                context=BuildContext(eda_vendor=tool.vendor),
                 dev=dev,
             )
-            _run_tops(data, recipe.resolve().parent / ".vectra", mode, generate_only=generate_only)
+            _run_tops(
+                data, recipe.resolve().parent / ".vectra", tool, mode, generate_only=generate_only
+            )
 
 
-def _run_tops(data: SourceList, root: Path, mode: XceliumMode, *, generate_only: bool) -> None:
+def _run_tops(
+    data: SourceList, root: Path, tool: Simulator, mode: SimulationMode, *, generate_only: bool
+) -> None:
     if not data.tops:
         raise InvalidPackage("Pass TOP or list tops in sources.yaml")
     for name in dict.fromkeys(data.tops):
         if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", name):
             raise InvalidPackage(f"Expected a simple module name, got {name!r}")
-        folder = root / "xcelium" / name / mode.value
+        folder = root / tool.key / name / mode.value
         folder.mkdir(parents=True, exist_ok=True)
-        run_simulation(data, name, folder, mode=mode, generate_only=generate_only)
+        run_simulation(data, name, folder, tool=tool, mode=mode, generate_only=generate_only)
         typer.echo(folder)
 
 
-xcelium = typer.Typer(no_args_is_help=True)
-for mode in XceliumMode:
-    _add_xcelium_mode(xcelium, mode)
-app.add_typer(xcelium, name="xcelium")
+for simulator in (Simulator.XCELIUM, Simulator.VCS):
+    commands = typer.Typer(
+        no_args_is_help=True, help=f"Run RTL simulations with {simulator.label}."
+    )
+    for mode in SimulationMode:
+        _add_simulation_mode(commands, simulator, mode)
+    app.add_typer(commands, name=simulator.key)
