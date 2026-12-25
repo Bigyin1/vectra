@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="406" viewBox="0 0 1080 406"
+     role="img" aria-labelledby="title description">
+  <title id="title">How the example SoC shares hardware design files</title>
+  <desc id="description">CPU RTL, the IRQ router and library models feed SoC RTL.
+    The RTL feeds simulation and DFT insertion. Synthesis consumes the DFT RTL.
+    The synthesized netlist feeds both scan script generation and place and route.
+    Place and route also uses the scan script. Synthesis and place and route
+    share physical inputs and Tcl scripts.</desc>
+  <style>
+    svg {
+      --paper: #fff; --ink: #122a46; --muted: #435b72;
+      --area: #f1f6fc; --border: #c9d9ed; --stage: #fff; --blue: #255eae;
+      --input: #edf9f6; --teal: #097061; --line: #91c6bb;
+      --action: #fff6e8; --amber: #97510c;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --paper: #0d1117; --ink: #f0f5fc; --muted: #becfe2;
+        --area: #121f31; --border: #304864; --stage: #1c3049; --blue: #89baff;
+        --input: #112e2c; --teal: #70dbc4; --line: #3d796f;
+        --action: #35291d; --amber: #ffc27d;
+      }
+    }
+    text { fill: var(--ink); font-size: 19px; }
+    .heading { font-size: 25px; font-weight: 700; }
+    .name { font-weight: 650; }
+    .caption { fill: var(--muted); font-size: 17px; }
+    .file { fill: var(--blue); font: 16px "SFMono-Regular", Consolas, monospace; }
+    .stage { fill: var(--stage); stroke: var(--blue); stroke-width: 1.6; }
+    .inputs { fill: var(--input); stroke: var(--teal); stroke-width: 1.6; }
+    .symbol { fill: none; stroke: var(--blue); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+    .flow, .feed, .run { fill: none; stroke-width: 2.4; stroke-linejoin: round; }
+    .flow { stroke: var(--blue); marker-end: url(#arrow); }
+    .feed { stroke: var(--teal); marker-end: url(#input); }
+    .run { stroke: var(--amber); stroke-dasharray: 6 5; marker-end: url(#tool); }
+  </style>
+  <defs>
+    <marker id="arrow" markerWidth="5" markerHeight="5" refX="5" refY="2.5" orient="auto">
+      <path d="M0 0 5 2.5 0 5Z" fill="var(--blue)"/>
+    </marker>
+    <marker id="input" markerWidth="5" markerHeight="5" refX="5" refY="2.5" orient="auto">
+      <path d="M0 0 5 2.5 0 5Z" fill="var(--teal)"/>
+    </marker>
+    <marker id="tool" markerWidth="5" markerHeight="5" refX="5" refY="2.5" orient="auto">
+      <path d="M0 0 5 2.5 0 5Z" fill="var(--amber)"/>
+    </marker>
+  </defs>
+
+  <rect width="1080" height="406" rx="14" fill="var(--paper)"/>
+  <rect x="232" y="12" width="836" height="382" rx="16" fill="var(--area)" stroke="var(--border)"/>
+  <text class="heading" x="257" y="58">Example SoC</text>
+  <text class="caption" x="257" y="86">Each package has its own recipe.</text>
+
+  <!-- Runtime dependencies of demo.soc -->
+  <g text-anchor="middle">
+    <rect class="inputs" x="12" y="73" width="190" height="252" rx="12"/>
+    <text class="name" x="107" y="110" style="fill:var(--teal)">RTL inputs</text>
+    <path d="M33 128H181" stroke="var(--line)"/>
+    <text x="107" y="159">CPU RTL</text>
+    <text x="107" y="194">IRQ router</text>
+    <text x="107" y="229">Standard library</text>
+    <text x="107" y="264">SRAM models</text>
+    <text x="107" y="299">Cell models</text>
+  </g>
+  <path class="feed" d="M203 199H256"/>
+
+  <!-- Independently published packages -->
+  <g class="stage">
+    <rect x="257" y="142" width="165" height="114" rx="10"/>
+    <rect x="464" y="142" width="165" height="114" rx="10"/>
+    <rect x="671" y="142" width="165" height="114" rx="10"/>
+    <rect x="878" y="142" width="165" height="114" rx="10"/>
+    <rect x="753" y="35" width="208" height="64" rx="10"/>
+  </g>
+  <g class="flow">
+    <path d="M423 199H463"/>
+    <path d="M630 199H670"/>
+    <path d="M837 199H877"/>
+    <path d="M712 141V75Q712 67 720 67H752"/>
+    <path d="M962 67H994Q1002 67 1002 75V141"/>
+  </g>
+  <g class="symbol">
+    <path d="M332 162 324 170 332 178M347 162 355 170 347 178M342 159 337 181"/>
+    <path d="M529 175H535M543 175H550M558 175H565M535 171H543V179H535ZM550 171H558V179H550ZM539 171V162H554V171"/>
+    <path d="M741 162H750V170H741ZM758 173H767V181H758ZM750 166H762V173M745 170V177H758"/>
+    <path d="M947 160H974V181H947ZM957 160V181M957 173H974M966 160V173M947 168H957"/>
+  </g>
+  <g text-anchor="middle">
+    <text class="name" x="339" y="209">SoC RTL</text>
+    <text class="file" x="339" y="235">sources.yaml</text>
+    <text class="name" x="546" y="209">DFT insertion</text>
+    <text class="file" x="546" y="235">rtl/sources.f</text>
+    <text class="name" x="753" y="209">Synthesis</text>
+    <text class="file" x="753" y="235">synth.v</text>
+    <text class="name" x="960" y="209">Place &amp; route</text>
+    <text class="file" x="960" y="235">soc.gds</text>
+    <text class="name" x="857" y="61">Scan script</text>
+    <text class="file" x="857" y="84">scan.tcl</text>
+  </g>
+
+  <!-- A local tool run and the private inputs of the backend recipes -->
+  <path class="run" d="M339 257V303"/>
+  <rect x="257" y="304" width="372" height="68" rx="10" stroke="var(--amber)" fill="var(--action)" stroke-width="1.6"/>
+  <path d="M281 346H293V330H305V346H317V330H329" fill="none" stroke="var(--amber)" stroke-width="2.5"/>
+  <text class="name" x="350" y="333">RTL simulation</text>
+  <text class="caption" x="350" y="357">soc_tb or soc_trace_tb</text>
+  <g class="feed">
+    <path d="M753 303V257"/>
+    <path d="M960 303V257"/>
+  </g>
+  <rect class="inputs" x="671" y="304" width="372" height="68" rx="10"/>
+  <g text-anchor="middle">
+    <text class="name" x="857" y="333" style="fill:var(--teal)">Backend inputs</text>
+    <text class="caption" x="857" y="357">CPU layout · SRAM · Tech library · Tcl</text>
+  </g>
+</svg>
