@@ -16,7 +16,6 @@ from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.install import install
 from vectra._internal.packages.records import Ref
-from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
 from vectra._internal.rtl.inputs import source_list
 from vectra.testing import LocalServer
@@ -67,18 +66,18 @@ targets:
         str(project / "conanfile.py")
     ]
     assert record.has_source and record.ref.revision is not None
-    exported = catalog._package(record.ref).recipe().directory
+    exported = catalog.published_recipe(record.ref).directory
     assert (exported / "conanfile.py").read_text() == _RTL
     assert set(yaml.safe_load((exported / "conandata.yml").read_text())) == {
         "scm",
         "requires",
         "vectra",
     }
-    assert catalog.info(record.ref).pkg_types == ("rtl", "hard-macro")
+    assert catalog.published_recipe(record.ref).record.pkg_types == ("rtl", "hard-macro")
     assert not (project / "record.json").exists()
     assert not (project / "conandata.yml").exists()
 
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     checkout = workspace.open(record.ref)
     assert (checkout / "conanfile.py").read_text() == _RTL
     assert (checkout / "conan.lock").read_bytes() == recipe.lockfile.read_bytes()
@@ -254,7 +253,7 @@ def test_get_files_uses_only_the_requested_package_metadata(
 
     assert catalog.get(root.ref).files[output.name].read_text() == "result"
     with pytest.raises(InvalidPackage, match="metadata must be a mapping"):
-        catalog.info(leaf.ref)
+        catalog.published_recipe(leaf.ref)
 
 
 @pytest.mark.parametrize(

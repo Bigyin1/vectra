@@ -12,7 +12,6 @@ from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
-from vectra._internal.packages.workspace import Workspace
 from vectra._internal.rtl.inputs import source_list
 from vectra._internal.rtl.resolution.ordering import sort_packages
 from vectra._internal.rtl.sources.manifest import RtlOptions
@@ -30,7 +29,7 @@ _TOP = "module top; leaf dut(); endmodule\n"
 
 def _workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Catalog:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     library = tmp_path / "library"
     write_rtl_recipe(library, Ref("ip.library/1.0"))
     workspace.add(library)
@@ -98,7 +97,7 @@ def test_manual_root_preserves_every_transitive_group(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     library = tmp_path / "library"
     write_rtl_recipe(library, Ref("ip.library/1.0"))
     write_files(

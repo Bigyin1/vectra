@@ -9,7 +9,6 @@ from typing import Annotated
 import typer
 from rich.console import Console
 
-from .._internal.conan.lockfile import create_lockfile
 from .._internal.errors import InvalidPackage
 from .._internal.packages.catalog import Catalog
 from .._internal.rtl.inputs import source_list
@@ -83,7 +82,7 @@ def add_lock_command(
         """Create or refresh conan.lock next to the recipe."""
         with command_errors():
             catalog = catalog_factory(ctx)
-            typer.echo(create_lockfile(catalog._client, path.resolve(), update=update))
+            typer.echo(catalog.lock(path, update=update))
 
 
 def _rtl_recipe(catalog: Catalog, path: Path) -> PackageRecipe:

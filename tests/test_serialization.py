@@ -35,7 +35,7 @@ def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog
     original = tuple(
         publish(catalog, FIXTURE_RECIPE, local_record(record)) for record in (a, execution)
     )
-    records = tuple(catalog.info(record.ref) for record in original)
+    records = tuple(catalog.published_recipe(record.ref).record for record in original)
     assert records == original
     assert tuple(json.dumps(record.payload, allow_nan=False) for record in records) == tuple(
         json.dumps(record.payload, allow_nan=False) for record in original
@@ -50,7 +50,7 @@ def test_invalid_envelopes(payload: str, *, catalog: Catalog) -> None:
     directory = catalog._client.cache_path(str(record.ref))
     (directory / "conandata.yml").write_text(f"vectra: {payload}\n")
     with pytest.raises(InvalidPackage):
-        catalog.info(record.ref)
+        catalog.published_recipe(record.ref)
 
 
 def test_minimal_record() -> None:

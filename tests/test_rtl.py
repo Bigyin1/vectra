@@ -50,12 +50,12 @@ targets:
     local = source_list(catalog, recipe, target="sim")
     assert local.tops == ("macro_tb",) and local.files == (macro / "tb.sv",)
     published = catalog.publish(recipe)
-    rtl = catalog.info(published.ref)
+    rtl = catalog.published_recipe(published.ref).record
     assert rtl.ref == published.ref and rtl.source is None
     assert rtl.pkg_types == ("rtl", "hard-macro")
     assert source_list(catalog, rtl.ref, target="synth").files[0].name == "macro_impl.sv"
     assert source_list(catalog, rtl.ref, "other", target="synth").tops == ("other",)
-    assert catalog.get_with_sources(published.ref).source is not None
+    assert catalog.get(published.ref, with_sources=True).source is not None
 
     consumer = tmp_path / "consumer"
     path = write_rtl_recipe(consumer, Ref("ip.soc/1.0"), '    requires = ("ip.macro/1.0",)\n')

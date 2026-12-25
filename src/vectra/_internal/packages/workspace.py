@@ -5,16 +5,17 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..conan import workspace
+from ..conan.client import ConanClient
 from ..errors import InvalidPackage
-from .catalog import Catalog
+from .lookup import published_recipe, read_recipe
 from .records import Ref
 
 
 class Workspace:
     """Let Conan own workspace discovery, membership and editable selection."""
 
-    def __init__(self, catalog: Catalog, path: str | Path = "conanws.yml") -> None:
-        self._catalog = catalog
+    def __init__(self, client: ConanClient, path: str | Path) -> None:
+        self._client = client
         self._path = Path(path).expanduser().resolve()
         if self._path.name != "conanws.yml":
             raise InvalidPackage("A workspace must be named conanws.yml")
@@ -29,13 +30,11 @@ class Workspace:
             return {}
         return {
             Ref(ref): path
-            for ref, path in workspace.workspace_members(
-                self._catalog._client, self.path.parent
-            ).items()
+            for ref, path in workspace.workspace_members(self._client, self.path.parent).items()
         }
 
     def init(self) -> None:
-        self._catalog._client.run("workspace", "init", str(self.path.parent))
+        self._client.run("workspace", "init", str(self.path.parent))
 
     def add(self, directory: str | Path) -> None:
         """Register a directory that already contains a Conan recipe."""
@@ -44,11 +43,11 @@ class Workspace:
             raise InvalidPackage(f"Workspace package requires a conanfile.py in {source}")
         if not self.path.exists():
             self.init()
-        self._catalog._client.run("workspace", "add", str(source), workspace=self.path.parent)
+        self._client.run("workspace", "add", str(source), workspace=self.path.parent)
 
     def open(self, ref: Ref, *, directory: str | Path | None = None) -> Path:
         """Open the published Git checkout and register the recipe within it."""
-        recipe = self._catalog._package(ref).recipe()
+        recipe = published_recipe(self._client, ref)
         repository = recipe.repository
         checkout = (
             Path(directory).expanduser().resolve()
@@ -57,19 +56,19 @@ class Workspace:
         )
         if checkout.exists():
             workspace.check_checkout(
-                self._catalog._client, checkout, repository, recipe.directory / "conanfile.py"
+                self._client, checkout, repository, recipe.directory / "conanfile.py"
             )
         else:
-            workspace.open_sources(self._catalog._client, recipe.reference, checkout)
+            workspace.open_sources(self._client, recipe.reference, checkout)
         source = repository.recipe_directory(checkout)
         expected = ref.without_revision()
-        if self._catalog.read_recipe(source / "conanfile.py")._package_ref != expected:
+        if read_recipe(self._client, source / "conanfile.py")._package_ref != expected:
             raise InvalidPackage(f"Workspace recipe at {source} does not match {expected}")
         self.add(source)
         return source
 
     def remove(self, directory: str | Path) -> None:
-        self._catalog._client.run(
+        self._client.run(
             "workspace",
             "remove",
             str(Path(directory).expanduser().resolve()),

@@ -16,7 +16,6 @@ from tests.helpers import locked_recipe, rtl_recipe
 from vectra._internal.errors import CatalogError, InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Record, Ref
-from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
 
 pytestmark = pytest.mark.conan_remote
@@ -33,7 +32,7 @@ def rtl(catalog: Catalog, checkout: Path, git_origin: Path) -> Record:
 def test_open_reuses_repository_recipe_and_preserves_work(
     catalog: Catalog, rtl: Record, tmp_path: Path
 ) -> None:
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     source = workspace.open(rtl.ref)
     assert workspace.members == {rtl.ref.without_revision(): source}
     assert (source / "conanfile.py").is_file()
@@ -66,7 +65,7 @@ def test_open_keeps_declared_exact_version_in_editable_recipe(
     declaration = f"    requires = ({str(dependency)!r},)\n"
     git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl/1.0"), declaration)}, push=True)
     cpu = catalog.publish(locked_recipe(catalog, path, commit=True))
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     workspace.open(cpu.ref)
     publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("shared.stdlib/1.3"), pkg_types=("fixture",)))
     monkeypatch.chdir(workspace.path.parent)
@@ -77,17 +76,17 @@ def test_open_keeps_declared_exact_version_in_editable_recipe(
 def test_native_discovery_supplies_working_sources_instead_of_cached_sources(
     catalog: Catalog, rtl: Record, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cached = catalog.get_with_sources(rtl.ref)
+    cached = catalog.get(rtl.ref, with_sources=True)
     assert not cached.is_editable and cached.source is not None
     assert cached.source.is_relative_to(catalog._client.cache_directory)
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     source = workspace.open(rtl.ref)
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, rtl.ref.without_revision())
     installed = graph.records[0]
     assert installed.is_editable and installed.source == source
     assert not installed.source.is_relative_to(catalog._client.cache_directory)
-    assert catalog.get_with_sources(rtl.ref).source == source
+    assert catalog.get(rtl.ref, with_sources=True).source == source
     output = json.loads(json.dumps(installed.to_dict()))
     assert output["is_editable"] is True and output["source"] == str(source)
     with pytest.raises(AttributeError):
@@ -97,7 +96,7 @@ def test_native_discovery_supplies_working_sources_instead_of_cached_sources(
     assert ready_source is not None and (ready_source / "cpu.sv").read_text() == "working version"
     workspace.remove(source)
     assert (source / "conanfile.py").is_file()
-    assert not catalog.get_with_sources(rtl.ref).is_editable
+    assert not catalog.get(rtl.ref, with_sources=True).is_editable
     workspace.add(source)
     assert catalog.get(rtl.ref).is_editable
 
@@ -116,7 +115,7 @@ def test_mixed_graph_batches_cached_and_editable_packages(
         PackageInput(Ref("soc.parent.rtl/1.0"), source=checkout, pkg_types=("fixture",)),
         dependencies=(rtl.ref,),
     )
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     source = workspace.open(rtl.ref)
     monkeypatch.chdir(workspace.path.parent)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
@@ -148,7 +147,7 @@ def test_editable_artifact_paths_can_exist_only_after_local_build(
     artifact.parent.mkdir(parents=True)
     artifact.write_text("published library")
     record = catalog.publish(recipe)
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     source = workspace.open(record.ref)
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, record.ref)
@@ -165,7 +164,7 @@ def test_editable_artifact_paths_can_exist_only_after_local_build(
 def test_workspace_consumer_can_save_and_reuse_native_lockfile(
     catalog: Catalog, rtl: Record, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     source = workspace.open(rtl.ref)
     monkeypatch.chdir(workspace.path.parent)
     local = PackageInput(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",))
@@ -180,7 +179,7 @@ def test_open_without_repository_source_is_rejected(catalog: Catalog, tmp_path: 
     record = publish(
         catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.meta.data/1.0"), pkg_types=("fixture",))
     )
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     with pytest.raises(InvalidPackage, match="no repository source"):
         workspace.open(record.ref)
     assert not workspace.path.exists()
@@ -189,7 +188,7 @@ def test_open_without_repository_source_is_rejected(catalog: Catalog, tmp_path: 
 def test_failed_clone_exposes_sdk_error_and_preserves_original_cause(
     catalog: Catalog, rtl: Record, git_origin: Path, tmp_path: Path
 ) -> None:
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     git_origin.rename(tmp_path / "offline.git")
     with pytest.raises(CatalogError, match="Could not obtain repository sources") as error:
         workspace.open(rtl.ref)
@@ -203,9 +202,9 @@ def test_malformed_workspace_is_reported_as_catalog_error(catalog: Catalog, tmp_
     path = tmp_path / "conanws.yml"
     path.write_text("packages: [\n")
     with pytest.raises(CatalogError, match="Could not read the workspace"):
-        _ = Workspace(catalog, path).members
+        _ = catalog.workspace(path).members
     with pytest.raises(InvalidPackage, match=r"conanws\.yml"):
-        Workspace(catalog, tmp_path / "workspace.yaml")
+        catalog.workspace(tmp_path / "workspace.yaml")
 
 
 def test_open_does_not_adopt_an_unrelated_existing_directory(
@@ -214,7 +213,7 @@ def test_open_does_not_adopt_an_unrelated_existing_directory(
     source = tmp_path / "existing"
     source.mkdir()
     (source / "user.txt").write_text("keep me")
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     with pytest.raises(CatalogError, match="Could not obtain repository sources"):
         workspace.open(rtl.ref, directory=source)
     assert (source / "user.txt").read_text() == "keep me"

@@ -40,7 +40,7 @@ def test_cached_exact_tree_needs_no_network(
 ) -> None:
     left, right, root = tree
     with patch("requests.sessions.Session.send", side_effect=AssertionError("Unexpected HTTP")):
-        assert catalog.info(root.ref) == root
+        assert catalog.published_recipe(root.ref).record == root
         assert catalog.get(root.ref) == root
         assert Graph(catalog, root.ref).dependencies() == (left, right)
         graph = Graph(catalog, root.ref)

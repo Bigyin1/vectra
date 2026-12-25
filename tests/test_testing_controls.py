@@ -103,4 +103,4 @@ def test_public_test_environment_supports_two_independent_clients(tmp_path: Path
         )
         reader = env.new_catalog()
         assert reader._client.home != writer._client.home
-        assert reader.info(release.ref) == release
+        assert reader.published_recipe(release.ref).record == release

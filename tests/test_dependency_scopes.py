@@ -13,12 +13,10 @@ from tests.fixture_publication import create_lockfile as editable_lock
 from tests.helpers import write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
-from vectra._internal.conan.lockfile import create_lockfile
 from vectra._internal.errors import CatalogError, InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.install import install
 from vectra._internal.packages.records import Record, Ref
-from vectra._internal.packages.workspace import Workspace
 from vectra._internal.rtl.inputs import source_list
 from vectra.testing import LocalServer
 from vectra.tools.main import app
@@ -64,7 +62,7 @@ def _stage(env: Sandbox, name: str, declarations: str) -> Path:
         "    outputs = {'result': 'result.txt'}\n" + declarations
     )
     (folder / "result.txt").write_text(name)
-    create_lockfile(env.catalog._client, path)
+    env.catalog.lock(path)
     return path
 
 
@@ -120,12 +118,12 @@ def _publish_bundle(
         "    name = 'lab.bundle'\n    version = '1.0'\n"
         f"    outputs = {outputs!r}\n"
     )
-    create_lockfile(catalog._client, producer)
+    catalog.lock(producer)
     published = catalog.publish(catalog.read_recipe(producer))
     consumer = write_rtl_recipe(
         tmp_path / "consumer", Ref("lab.consumer/1.0"), "    requires = 'lab.bundle/1.0'\n"
     )
-    create_lockfile(catalog._client, consumer)
+    catalog.lock(consumer)
     return published, consumer
 
 
@@ -229,7 +227,7 @@ def _publish_complete_macro(env: Sandbox) -> None:
         self.build_input("demo.core/1.0")
 """,
     )
-    create_lockfile(env.catalog._client, recipe)
+    env.catalog.lock(recipe)
 
     # The producer prepares the portable bundle before publication.
     rtl = recipe.parent / "rtl"
@@ -436,7 +434,7 @@ targets: {verif: {filesets: [models]}}
         "filesets: {tb: {add: [tb.sv]}}\ntargets: {sim: {filesets: [tb], tops: [tb]}}\n"
     )
     (tmp_path / "tb.sv").write_text("module tb; endmodule\n")
-    create_lockfile(env.catalog._client, top)
+    env.catalog.lock(top)
     reader = env.new_catalog()
     for tool, vendor in (("xcelium", "cadence"), ("vcs", "synopsys")):
         folder = Path(_command(reader, top, tool, "sim", "--generate-only"))
@@ -462,7 +460,7 @@ def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
         "filesets: {rtl: {add: [top.sv]}}\ntargets: {sim: {filesets: [rtl], tops: [top]}}\n"
     )
     (tmp_path / "top.sv").write_text("module top; vip dut(); endmodule\n")
-    create_lockfile(env.catalog._client, top)
+    env.catalog.lock(top)
     reader = env.new_catalog()
     normal = _command(reader, top, "rtl", "sources", "-t", "sim")
     assert [Path(f).name for f in normal.splitlines()] == ["shared.sv", "top.sv"]
@@ -508,7 +506,7 @@ def test_private_edges_of_editable_dependency_stay_private(
         write_rtl_recipe(directory, Ref(f"demo.{name}/1.0"), fields)
         (directory / "sources.yaml").write_text(_MANIFEST)
         (directory / f"{name}.sv").write_text(f"module {name}; endmodule\n")
-    workspace = Workspace(env.catalog, tmp_path / "top/conanws.yml")
+    workspace = env.catalog.workspace(tmp_path / "top/conanws.yml")
     workspace.add(tmp_path / "block")
     monkeypatch.chdir(tmp_path / "top")
     editable_lock(env.catalog, tmp_path / "top")
@@ -549,4 +547,4 @@ def test_lock_checks_versions_shared_by_runtime_and_dev(
     client = env.catalog._client
     assert len(client.graph(top).nodes) == 2
     with pytest.raises(CatalogError, match=r"demo\.common"):
-        create_lockfile(client, top)
+        env.catalog.lock(top)

@@ -76,7 +76,7 @@ def publish(  # noqa: PLR0913 - explicit test fixture inputs
                 save_lockfile(graph, lockfile)
         if not seed:
             return publish_recipe(
-                catalog, recipe_file, record, dependencies=dependencies, lockfile=lockfile
+                catalog._client, recipe_file, record, dependencies=dependencies, lockfile=lockfile
             )
 
         publication = Publication(

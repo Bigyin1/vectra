@@ -20,7 +20,6 @@ from tests.operation_trace import trace_operations
 from vectra._internal.errors import CatalogError, InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Record, Ref
-from vectra._internal.packages.workspace import Workspace
 from vectra._internal.rtl.sources.manifest import SourcesManifest
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
@@ -532,7 +531,7 @@ def test_dotted_editable_names_are_quiet_during_workspace_reads(
     ref = Ref("demo.design/1.0")
     write_rtl_recipe(package, ref)
     project = tmp_path / "workspace"
-    workspace = Workspace(catalog, project / "conanws.yml")
+    workspace = catalog.workspace(project / "conanws.yml")
     workspace.add(package)
     monkeypatch.setattr(ConanOutput, "_conan_output_level", LEVEL_WARNING)
     monkeypatch.chdir(project)
@@ -544,7 +543,7 @@ def test_dotted_editable_names_are_quiet_during_workspace_reads(
     assert "Name containing special chars" not in result.stderr
 
     capsys.readouterr()
-    assert catalog.get_with_sources(ref).is_editable
+    assert catalog.get(ref, with_sources=True).is_editable
     assert "Name containing special chars" not in capsys.readouterr().err
     assert ConanOutput.get_output_level() == LEVEL_WARNING
 
@@ -594,7 +593,7 @@ def test_cli_workspace_lifecycle_preserves_working_copy(
     result = runner.invoke(app, ["workspace", "remove", str(source), *options])
     assert result.exit_code == 0, result.output
     assert (source / "cpu.sv").read_text() == "local work"
-    assert Workspace(catalog, project / "conanws.yml").members == {}
+    assert catalog.workspace(project / "conanws.yml").members == {}
     result = runner.invoke(app, ["workspace", "remove", str(source), *options])
     assert result.exit_code == 1
     assert "Could not update the workspace" in result.stderr
@@ -629,11 +628,11 @@ def test_cli_opens_two_nested_recipes_in_one_checkout(
     assert synth == route.parent / "synth"
     assert route.name == "route" and (route.parent / ".git").is_dir()
     assert local_file.read_text() == "local edits"
-    assert Workspace(catalog, project / "conanws.yml").members == {
+    assert catalog.workspace(project / "conanws.yml").members == {
         first.ref.without_revision(): synth,
         second.ref.without_revision(): route,
     }
-    installed = catalog.get_with_sources(second.ref)
+    installed = catalog.get(second.ref, with_sources=True)
     assert installed.source is not None
     assert (installed.source / "route/conanfile.py").is_file()
 
@@ -670,7 +669,7 @@ def test_cli_adds_an_existing_package_with_a_recipe(catalog: Catalog, tmp_path: 
     assert not (package / ".git").exists()
     assert (package / "cpu.sv").read_text() == "uncommitted local source"
     ref = Ref("soc.cpu.rtl/1.0")
-    assert Workspace(catalog, project / "conanws.yml").members == {ref: package}
+    assert catalog.workspace(project / "conanws.yml").members == {ref: package}
     result = runner.invoke(app, ["remove", str(package), "--project-dir", str(project)])
     assert result.exit_code == 0
     assert recipe.is_file()

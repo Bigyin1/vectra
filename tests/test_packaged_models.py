@@ -16,7 +16,6 @@ from vectra._internal.errors import Conflict, InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.install import install
 from vectra._internal.packages.records import Ref
-from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
 from vectra._internal.rtl.formats import file_list
 from vectra._internal.rtl.inputs import source_list
@@ -141,7 +140,7 @@ def test_rtl_batches_git_sources_and_packaged_models(
             tmp_path / "local",
             {"sources.yaml": fileset % "local.sv", "local.sv": "module local_design; endmodule\n"},
         )
-        Workspace(env.catalog, root / "conanws.yml").add(tmp_path / "local")
+        env.catalog.workspace(root / "conanws.yml").add(tmp_path / "local")
         requirements += (str(local),)
 
     recipe = write_rtl_recipe(root, Ref("demo.top/1.0"), f"    requires = {requirements!r}\n")
@@ -198,7 +197,7 @@ def test_packaged_manifest_takes_priority_over_git_for_rtl_input(
     project = locked_recipe(catalog, recipe)
     packaged = catalog.get(published.ref).files["rtl/sources.yaml"].parent
     _check_model_root(catalog, project, packaged)
-    workspace = Workspace(catalog, consumer / "conanws.yml")
+    workspace = catalog.workspace(consumer / "conanws.yml")
     workspace.add(producer)
     monkeypatch.chdir(consumer)
     _check_model_root(catalog, project, producer / "rtl")
@@ -252,7 +251,7 @@ def test_technology_library_models_can_come_from_git(
     assert source.is_relative_to(reader._client.home)
     assert source.read_text() == model
 
-    workspace = Workspace(reader, tmp_path / "workspace/conanws.yml")
+    workspace = reader.workspace(tmp_path / "workspace/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
     assert source_list(reader, _TECH, target="synth").files == (directory / "rtl/cells.sv",)
@@ -448,7 +447,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
         selected = source_list(reader, recipe, input_name="demo.designware", target="synth")
         assert file_list(selected) == f"-y {installation}/models\n"
 
-    workspace = Workspace(reader, tmp_path / "workspace/conanws.yml")
+    workspace = reader.workspace(tmp_path / "workspace/conanws.yml")
     workspace.add(tmp_path / "designware")
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(reader, path)
@@ -525,7 +524,7 @@ def test_git_rtl_uses_generated_package_outputs(
     assert selected.incdirs == (folder / "include",)
     assert source_list(reader, project).files == (*selected.files, consumer / "top.sv")
 
-    workspace = Workspace(reader, tmp_path / "workspace/conanws.yml")
+    workspace = reader.workspace(tmp_path / "workspace/conanws.yml")
     workspace.add(producer)
     monkeypatch.chdir(workspace.path.parent)
     project = locked_recipe(reader, path)

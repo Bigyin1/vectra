@@ -11,7 +11,6 @@ from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
-from vectra._internal.packages.workspace import Workspace
 from vectra._internal.rtl.inputs import source_list
 from vectra._internal.rtl.sources.manifest import RtlOptions
 from vectra._internal.rtl.tools.slang import run_slang
@@ -199,7 +198,7 @@ def test_discovery_in_workspace_keeps_all_explicit_paths_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     dep = tmp_path / "dep"
     write_rtl_recipe(dep, Ref("ip.lib/1.0"))
     write_files(
@@ -235,7 +234,7 @@ def test_dependency_can_override_discovery_without_affecting_children(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, enabled: bool
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     leaf, dep, root = (tmp_path / name for name in ("leaf", "dep", "top"))
     for package, child in ((leaf, None), (dep, leaf), (root, dep)):
         write_rtl_recipe(

@@ -115,7 +115,7 @@ def test_recipe_changes_preserve_published_recipe_readability(
     recipe.write_text(FIXTURE_RECIPE.read_text() + "\n# Recipe documentation changed.\n")
     second = publish(catalog, recipe, local, seed=True)
     assert first.ref != second.ref
-    assert catalog.info(first.ref) == first
+    assert catalog.published_recipe(first.ref).record == first
     assert Graph(catalog, first.ref).records == (first,)
     assert catalog.get(first.ref) == first
     assert catalog.get(second.ref) == second

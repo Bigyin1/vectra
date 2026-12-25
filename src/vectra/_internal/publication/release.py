@@ -15,20 +15,20 @@ from ..packages.records import Record, Ref
 from .inputs import PackageInput, Publication, _prepare, publishing
 
 if TYPE_CHECKING:
-    from ..packages.catalog import Catalog
+    from ..conan.client import ConanClient
 
 log = logging.getLogger(__name__)
 
 
 def publish(
-    catalog: Catalog,
+    client: ConanClient,
     recipe_file: Path,
     record: PackageInput,
     *,
     dependencies: tuple[Ref, ...],
     lockfile: Path,
 ) -> Record:
-    remote = catalog._client.require_remote()
+    remote = client.require_remote()
     log.info("Preparing %s for publication to %s", record.ref, remote)
     publication = Publication(
         recipe_file.resolve(), _prepare(record), tuple(map(str, dependencies))
@@ -41,14 +41,13 @@ def publish(
         len(publication.requirements),
     )
     with publishing(publication), TemporaryDirectory(prefix="vectra-publish-") as temporary:
-        native = catalog._client.export_package(
+        native = client.export_package(
             publication.recipe_file, lockfile=lockfile, output=Path(temporary)
         )
-    return _upload(catalog, native)
+    return _upload(client, native)
 
 
-def _upload(catalog: Catalog, native: NativeGraph) -> Record:
-    client = catalog._client
+def _upload(client: ConanClient, native: NativeGraph) -> Record:
     reference = native.root.ref
     if reference is None:
         raise InvalidPackage("Conan did not return the exported recipe reference")

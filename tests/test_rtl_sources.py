@@ -14,7 +14,6 @@ from tests.sandbox import Sandbox
 from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
-from vectra._internal.packages.workspace import Workspace
 from vectra._internal.rtl import inputs as rtl
 from vectra._internal.rtl.model import BuildContext
 from vectra._internal.rtl.sources.manifest import RtlOptions, SourcesManifest
@@ -363,7 +362,7 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
             "top.sv": "module top; endmodule\n",
         },
     )
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     workspace.add(library)
     monkeypatch.chdir(workspace.path.parent)
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path), config=MANUAL_ORDER)
@@ -378,7 +377,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     library = tmp_path / "library"
     root = tmp_path / "project"
     write_rtl_recipe(library, Ref("ip.library/1.0"))
@@ -464,7 +463,7 @@ def test_blackbox_filesets_protect_only_the_owning_component(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     tech = tmp_path / "tech"
     root = tmp_path / "project"
     write_rtl_recipe(tech, Ref("ip.tech/1.0"))
@@ -547,7 +546,7 @@ def test_sorting_never_loads_blackbox_models_without_module_names(
     from pyslang.driver import Driver
 
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     tech = tmp_path / "tech"
     root = tmp_path / "project"
     write_rtl_recipe(tech, Ref("ip.tech/1.0"))
@@ -894,7 +893,7 @@ def test_conflicting_defines_warn_and_preserve_tool_arguments(
     (library / "sources.yaml").write_text(
         "targets:\n  synth: &flags {defines: [WIDTH=8, FLAG, 'EXPR=a=b']}\n  verif: *flags\n"
     )
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     workspace.add(library)
     monkeypatch.chdir(workspace.path.parent)
 
@@ -1385,7 +1384,7 @@ targets: {synth: {filesets: [rtl, ram], tops: [ram_1]}}
             "top.sv": "module top; pkg::word_t v; ram_1 a(); ram_2 b(); ram_3 c(); endmodule\n",
         },
     )
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     workspace.add(memory)
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, path)
@@ -1639,13 +1638,13 @@ targets: {verif: {filesets: [models]}}
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["7t.sv", "custom.sv"]
     first = publisher.publish(recipe)
-    first = publisher.get_with_sources(first.ref)
+    first = publisher.get(first.ref, with_sources=True)
 
     profile.write_text(initial_profile + "\n[options]\nip.cells/*:tracks=9\n")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["9t.sv", "custom.sv"]
     assert publisher.publish(recipe).ref == first.ref
-    second = publisher.get_with_sources(first.ref)
+    second = publisher.get(first.ref, with_sources=True)
     assert first.binary_ref is not None
     assert second.binary_ref is not None and second.binary_ref != first.binary_ref
     assert first.file_names == second.file_names == ()
@@ -1698,7 +1697,7 @@ def test_usage_propagates_through_transitive_rtl_dependencies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expected: tuple[str, ...]
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     for name, requirements in (("leaf", ""), ("mid", '    requires = ("ip.leaf/1.0",)\n')):
         root = tmp_path / name
         write_rtl_recipe(root, Ref(f"ip.{name}/1.0"), requirements)
@@ -1766,7 +1765,7 @@ targets:
 @pytest.fixture
 def shared_rtl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Catalog, Path]:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     leaf = tmp_path / "leaf"
     write_rtl_recipe(leaf, Ref("ip.leaf/1.0"))
     write_files(
@@ -1908,7 +1907,7 @@ def test_dependency_target_selection_diagnoses_invalid_graph(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: str, message: str
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     for package in ("leaf", "left", "right"):
         root = tmp_path / package
         requirements = "" if package == "leaf" else '    requires = ("ip.leaf/1.0",)\n'
@@ -1980,7 +1979,7 @@ def test_rejects_conflicting_options_in_a_conan_diamond(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     library = tmp_path / "cells"
     write_rtl_recipe(
         library,

@@ -20,7 +20,7 @@ SourceDirectory = Annotated[
 
 
 def _workspace(ctx: typer.Context, project_dir: Path) -> Workspace:
-    return Workspace(catalog_for_context(ctx), project_dir / "conanws.yml")
+    return catalog_for_context(ctx).workspace(project_dir / "conanws.yml")
 
 
 def _init(ctx: typer.Context, project_dir: ProjectDir = Path(".")) -> None:

@@ -12,7 +12,6 @@ from .._internal.errors import InvalidPackage
 from .._internal.log_sections import file_links
 from .._internal.packages.catalog import Catalog
 from .._internal.packages.install import install
-from .._internal.packages.lookup import StoredPackage
 from .._internal.packages.records import Ref
 from .._internal.rtl.formats import as_yaml, file_list
 from .._internal.rtl.inputs import source_list
@@ -75,7 +74,7 @@ def requirements(
 ) -> None:
     """List direct dependencies recorded in a published Vectra recipe."""
     with command_errors():
-        recipe = StoredPackage(catalog_for_context(ctx), Ref(ref)).recipe()
+        recipe = catalog_for_context(ctx).published_recipe(Ref(ref))
         refs = sorted(map(str, recipe.requirements))
         if as_json:
             typer.echo(

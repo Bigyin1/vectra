@@ -34,7 +34,7 @@ def test_one_reference_can_be_used_with_distinct_catalogs(
         FIXTURE_RECIPE,
         PackageInput(ref, {"origin": "second"}, pkg_types=("fixture",)),
     )
-    assert catalog.info(ref).payload == {"origin": "first"}
+    assert catalog.published_recipe(ref).record.payload == {"origin": "first"}
     assert other_catalog.get(ref).payload == {"origin": "second"}
     assert Graph(catalog, ref).record.ref == first.ref
     assert Graph(other_catalog, ref).record.ref == second.ref

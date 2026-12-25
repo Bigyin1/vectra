@@ -42,7 +42,7 @@ def test_metadata_operations_leave_artifacts_on_the_server(
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     ref = Ref.from_fields(**leaf.ref.to_dict())
     with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
-        metadata = reader.info(ref)
+        metadata = reader.published_recipe(ref).record
         assert type(metadata) is Record and metadata.file_names == ("cpu.lib",)
         assert not metadata.files and metadata.source is None
         assert registry_refs(reader) == tuple(sorted((leaf.ref, parent.ref)))
@@ -78,14 +78,14 @@ def test_native_binary_identity_and_immutable_recipe_revision(
         FIXTURE_RECIPE,
         PackageInput(ref, files={"result.bin": artifact}, pkg_types=("fixture",)),
     )
-    folder = catalog._package(first.ref).recipe().directory
+    folder = catalog.published_recipe(first.ref).directory
     metadata = yaml.safe_load((folder / "conandata.yml").read_text())["vectra"]
     assert metadata == {"files": ["result.bin"], "payload": None, "pkg_types": ["fixture"]}
     assert not (folder / "record.json").exists()
     assert not (folder / "artifacts").exists()
     assert first.binary_ref is not None
     assert first.binary_ref.startswith(f"{first.ref}:")
-    assert catalog.get(first.binary_ref).files["result.bin"].read_bytes() == contents
+    assert catalog.get_binary(first.binary_ref).files["result.bin"].read_bytes() == contents
     relocated = tmp_path / "another.bin"
     relocated.write_bytes(artifact.read_bytes())
     assert (
@@ -119,7 +119,7 @@ def test_native_binary_identity_and_immutable_recipe_revision(
     assert catalog.get(first.ref).files["result.bin"].read_bytes() == artifact.read_bytes()
     assert second.files["result.bin"].read_bytes() == b"new contents"
     reader = Catalog(conan_server.configure(tmp_path / "cold-reader"))
-    assert reader.get(first.binary_ref).files["result.bin"].read_bytes() == contents
+    assert reader.get_binary(first.binary_ref).files["result.bin"].read_bytes() == contents
 
 
 def test_source_presence_and_source_readiness_are_distinct(
@@ -130,10 +130,10 @@ def test_source_presence_and_source_readiness_are_distinct(
         FIXTURE_RECIPE,
         PackageInput(Ref("soc.cpu.rtl/1.0"), source=checkout, pkg_types=("fixture",)),
     )
-    metadata = catalog.info(record.ref)
+    metadata = catalog.published_recipe(record.ref).record
     assert type(metadata) is Record and metadata.has_source
     assert record.has_source and record.source is None
-    fetched = catalog.get_with_sources(record.ref)
+    fetched = catalog.get(record.ref, with_sources=True)
     assert fetched.has_source and fetched.source is not None
     assert (fetched.source / "cpu.sv").is_file()
     empty = publish(
@@ -159,7 +159,7 @@ def test_missing_package_file_is_not_reported_as_installed(
         ),
     )
     record.files["file"].unlink()
-    assert catalog.info(record.ref).file_names == ("file",)
+    assert catalog.published_recipe(record.ref).record.file_names == ("file",)
     with pytest.raises(InvalidPackage, match="missing a declared file") as caught:
         catalog.get(record.ref)
     assert str(record.ref) in str(caught.value)
