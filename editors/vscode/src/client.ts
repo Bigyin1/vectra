@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { promisify } from 'node:util';
 import * as vscode from 'vscode';
 import { Listings, UpdateStatus, newerVersion, recipeRevisions, revisionStatus, updatePattern } from './revisions';
-import { PublishedRequirements, RecipeTree, groupVersions, tools } from './model';
+import { PublishedRequirements, RecipeTree, Targets, groupVersions, tools } from './model';
 
 const exec = promisify(execFile);
 
@@ -45,6 +45,16 @@ export class Client {
         const data = await this.read<RecipeTree>(this.programs.vectra, args, signal);
         if (!data.root?.ref || !Array.isArray(data.root.pkg_types) || !Array.isArray(data.root.children)) {
             throw new Error('Expected a Vectra recipe tree. Check vectra tree --json.');
+        }
+        return data;
+    }
+
+    async targets(signal: AbortSignal, input?: string) {
+        const args = [...this.globalArgs, 'rtl', 'targets', '--json'];
+        if (input) { args.push('--input', input); }
+        const data = await this.read<{ref: string; targets: Targets}>(this.programs.vectra, args, signal);
+        if (!data.ref || !data.targets || !Object.values(data.targets).every(Array.isArray)) {
+            throw new Error('Expected RTL declarations from vectra rtl targets --json.');
         }
         return data;
     }

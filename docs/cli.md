@@ -18,6 +18,7 @@ With `--input` it skips target and top suggestions to avoid fetching dependencie
 | `vectra tree` | Show scopes and options without installing binaries. Use `--json` for editor integration. |
 | `vectra --remote NAME requirements demo.cpu/1.0` | Show direct dependencies recorded at publication. Use `--no-remote` instead of `--remote NAME` for the local cache. |
 | `vectra install` | Write [`inputs.yaml`](recipes.md#dependency-installation) without generating RTL file lists. Use `--output-dir` to change the directory. |
+| `vectra rtl targets --json` | List declared targets and tops without installing inputs. |
 | `vectra rtl sources -t synth -o sources.f` | Write the file list. Omit `-o` for stdout or use `--format yaml` for scripts. |
 | `vectra rtl sources --input demo.soc -t synth -o soc.f` | Select a direct or transitive RTL input with the consumer's Conan options. |
 | `vectra --remote NAME publish` | Publish the checkout or prepared files. |
@@ -40,6 +41,15 @@ relative to the package's `artifacts/` directory or absolute paths for external
 files. A directory has a single entry such as `{"directory": "rtl"}`. An empty
 list means the role matched no files. The working recipe, editable inputs
 and packages without published artifacts have an empty `artifacts` object.
+
+## RTL target selection
+
+`vectra rtl targets` prints one line per target followed by its declared tops.
+Use `--json` for a result such as
+`{"ref":"demo.cpu/1.0","targets":{"sim":["cpu_tb"],"synth":[]}}`.
+The command reads the working source manifest without resolving dependencies.
+With `--input demo.cpu` it reads the source path and reference from the last
+`.vectra/inputs.yaml`. Run `vectra install` to refresh that snapshot.
 
 ## Development dependencies
 

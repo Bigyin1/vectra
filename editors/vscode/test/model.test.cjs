@@ -1,6 +1,9 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { groupVersions, packageDetails, packagePattern, packageSources, recipeActions, rtlInputs, tools } = require('../out/model');
+const {
+    groupVersions, launchArgs, packageDetails, packagePattern, packageSources, recipeActions,
+    rememberSearch, rtlDependencies, tools, validLaunch,
+} = require('../out/model');
 
 test('search accepts names and Conan version patterns, not switches', () => {
     assert.equal(packagePattern(' demo.cpu '), 'demo.cpu/*');
@@ -54,6 +57,39 @@ test('explicit executables take precedence', () => {
 test('selectable RTL inputs include shared runtime dependencies once', () => {
     const core = {ref: 'core/1.0', pkg_types: ['rtl'], scope: 'runtime', children: []};
     const stage = {pkg_types: ['netlist'], scope: 'build', children: [core]};
-    assert.deepEqual(rtlInputs({root: {children: [stage, core]}}), ['core']);
-    assert.deepEqual(rtlInputs({root: {children: [stage]}}), ['core']);
+    assert.deepEqual([...rtlDependencies({root: {children: [stage, core]}})], [['core', 'core/1.0']]);
+    assert.equal(rtlDependencies({root: {children: [stage]}}).get('core'), 'core/1.0');
+});
+
+test('target selection follows the manifest and clears stale tops', () => {
+    const saved = {dev: true, target: 'sim', top: 'tb'};
+    assert.deepEqual(validLaunch(saved, {sim: ['tb'], lint: []}), saved);
+    assert.equal(validLaunch(saved, {sim: ['other']}).top, undefined);
+    assert.deepEqual(validLaunch(saved, {lint: ['tb']}), {dev: true, target: 'lint', top: undefined});
+    assert.equal(validLaunch(saved, {lint: [], synth: []}).target, undefined);
+    assert.equal(validLaunch(saved, {sim: []}).top, 'tb'); // Manual top
+});
+
+test('each task receives only the settings it supports', () => {
+    const settings = {dev: false, target: 'sim', top: 'tb', excludeMacros: true, generateOnly: true};
+    assert.deepEqual(launchArgs(['lock'], settings), ['lock']);
+    assert.deepEqual(launchArgs(['install'], settings), ['install', '--no-dev']);
+    assert.deepEqual(launchArgs(['slang'], settings), ['slang', '--target', 'sim', 'tb', '--exclude-macros', '--no-dev']);
+    assert.deepEqual(launchArgs(['rtl', 'sources'], {...settings, target: 'build'}, 'core'),
+        ['rtl', 'sources', '--input', 'core', '--target', 'build', '--exclude-macros', '--no-dev']);
+    assert.deepEqual(launchArgs(['xcelium', 'sim'], settings),
+        ['xcelium', 'sim', '--target', 'sim', 'tb', '--generate-only', '--no-dev']);
+    assert.deepEqual(launchArgs(['xcelium', 'gui'], {dev: true, target: 'test'}),
+        ['xcelium', 'gui', '--target', 'test', '--dev']);
+});
+
+test('history keeps ten unique recent searches and ignores unavailable remotes', () => {
+    let history = [];
+    for (let i = 0; i < 12; i++) { history = rememberSearch(history, 'ip' + i); }
+    assert.equal(history.length, 10);
+    assert.deepEqual(rememberSearch(history, 'ip9').slice(0, 4), ['ip9', 'ip11', 'ip10', 'ip8']);
+    const picked = saved => packageSources(['office', 'archive'], saved).filter(c => c.picked).map(c => c.label);
+    assert.deepEqual(picked(['office', 'removed']), ['office']);
+    assert.deepEqual(picked(['', 'archive']), ['Local Cache', 'archive']);
+    assert.deepEqual(picked(['removed']), ['Local Cache']);
 });

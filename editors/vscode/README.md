@@ -3,7 +3,8 @@
 Use the Vectra activity bar icon to inspect a hardware project, switch
 between Conan recipes, and run tools from the selected recipe directory.
 The extension requires a trusted workspace, VS Code 1.108 or newer and
-a Vectra CLI with `tree --json` and `requirements --json`. Install the CLI from the same
+a Vectra CLI with `tree --json`, `requirements --json` and `rtl targets --json`.
+Install the CLI from the same
 checkout as the extension.
 
 ## Getting started
@@ -23,18 +24,29 @@ checkout as the extension.
   generated inputs. Use **Refresh lockfile** to create a missing lockfile.
   **Install inputs** runs Vectra in a VS Code task. Expand **Commands → RTL**
   to export a file list or run Slang. Expand **Xcelium** there for **Sim**,
-  **Elab** and **GUI**. The play button follows the same menu. Enter a target
-  for file list export and Slang when several are declared. Xcelium uses
-  `sim` if left empty. Other recipes can export a list
-  from a direct or transitive RTL input. The recipe and its input types determine the
-  available commands, regardless of package names.
-- **Dependencies** shows the selected recipe and its resolved tree.
-  Hover to see full references with revisions. Shared subtrees expand
-  at their first occurrence. The beaker toggles development inputs for
-  the tree, install, file lists and Slang. Simulators use their normal
-  CLI defaults. Refresh after changing a dependency or editing a lockfile.
+  **Elab** and **GUI**. The play button follows the same menu.
+- **Dependencies** shows the resolved tree. Hover to see complete references.
+  Right-click a direct or transitive RTL input and choose **Export RTL File List…**
+  to save its `.f` file. The picker reads the installed input's targets when
+  the revision matches. Otherwise, enter a target manually or leave the field
+  empty for a single target. The picker never runs an install.
 - **Packages** searches installed and published versions. Use the versions
   button on a dependency to search its name and mark its selected revision.
+
+## Configure a recipe
+
+Open **Recipe → Configuration**. The workspace remembers settings separately
+for each recipe. Saving the recipe, lockfile or source manifest refreshes the panel.
+
+- **Target** lists the targets in `sources.yaml`. A single target is automatic.
+  With several targets, select one here or at the first launch.
+- **Top** selects one module or all declared tops for that target. If none are
+  declared, enter a module name for Xcelium.
+- **Dev inputs** controls the tree, install, export, Slang and Xcelium together.
+  It starts off. Enable it for test dependencies, including when simulating
+  from the extension. The standalone Xcelium CLI defaults to `--dev`.
+- **Exclude macros** applies to file list export and Slang.
+- **Xcelium · Generate only** prepares the environment without starting `xrun`.
 
 ## Check for dependency updates
 
@@ -56,7 +68,8 @@ Refreshing the recipe clears the results.
 
 1. Search for a name or glob such as `demo.cpu`, `demo.*` or `demo.cpu/1.*`.
 2. Select **Local Cache**, one or more enabled Conan remotes, or both.
-   The cache is preselected. With no enabled remotes, search runs locally.
+   The picker remembers the last ten patterns in the workspace and the last
+   source selection per folder. The first search defaults to the local cache.
    Check `conan remote list` in the same Conan home if a registry is missing.
 3. Expand a source, package and version to list recipe revisions by date.
    `latest` marks the newest known revision in that source. `selected` marks a
@@ -105,7 +118,8 @@ From `editors/vscode` with Node.js, npm and the `vsce` CLI installed, run
 `npm ci`, `npm test` and `npm run package`. The output is `vectra.vsix`.
 For a development session use `code --extensionDevelopmentPath="$PWD" PROJECT`.
 
-The optional Extension Host test exports sample recipe revisions, checks updates and runs an install.
+The optional Extension Host test uses Vectra with the `edalize` extra.
+It checks revisions, recipe switching, installs and Xcelium environment generation.
 Use an empty disposable workspace, a separate VS Code profile, and a
 test Conan home with a default profile. Run the following in a POSIX shell
 with Vectra and Conan on PATH.

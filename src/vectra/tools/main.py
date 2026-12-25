@@ -27,6 +27,7 @@ from ._options import (
     catalog_for_context,
     command_errors,
 )
+from ._targets import targets
 from .cli import (
     add_init_rtl_project_command,
     add_lock_command,
@@ -117,6 +118,7 @@ def publish(ctx: typer.Context, *, recipe: RecipeOption = Path("conanfile.py")) 
 
 rtl = typer.Typer(no_args_is_help=True, help="Create RTL projects and export source lists.")
 add_init_rtl_project_command(rtl)
+rtl.command()(targets)
 app.add_typer(rtl, name="rtl")
 
 

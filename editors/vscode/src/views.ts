@@ -1,7 +1,7 @@
 import { isAbsolute } from 'node:path';
 import * as vscode from 'vscode';
 import type { UpdateStatus } from './revisions';
-import { Artifacts, CommandEntry, Dependency, RecipeTree, packageDetails, recipeActions } from './model';
+import { Artifacts, CommandEntry, Dependency, Launch, RecipeTree, Targets, packageDetails, recipeActions, rtlDependencies } from './model';
 
 const State = vscode.TreeItemCollapsibleState;
 
@@ -75,10 +75,11 @@ export function dependencyItem(node: Dependency, statuses?: ReadonlyMap<string, 
     const icon = node.editable ? 'edit' : node.repeated ? 'references' : 'package';
     const children = [...artifactItems(node.artifacts), ...node.children.map(child => dependencyItem(child, statuses))];
     const item = new Item(node.ref.split('#')[0], icon, children, node.ref);
-    item.contextValue = 'vectra.dependency';
+    item.contextValue = node.scope && node.scope !== 'tool' && node.pkg_types.includes('rtl')
+        ? 'vectra.rtlDependency' : 'vectra.dependency';
     const status = node.scope && !node.editable && statuses?.get(node.ref)?.label;
-    item.description = [status, packageDetails(node)].filter(Boolean).join(' · ');
-    item.tooltip = [node.ref, item.description, node.repeated && 'Subtree shown at its first occurrence']
+    item.description = [status, node.scope, node.editable && 'editable', ...node.pkg_types].filter(Boolean).join(' · ');
+    item.tooltip = [node.ref, status, packageDetails(node), node.repeated && 'Subtree shown at its first occurrence']
         .filter(Boolean).join('\n');
     return item;
 }
@@ -96,7 +97,41 @@ function commandItem(entry: CommandEntry, parents: string[]): Item {
     return item;
 }
 
-export function recipeItems(recipe: vscode.Uri, files: string[], tree?: RecipeTree) {
+function settingsItems(tree: RecipeTree, launch: Launch, targets?: Targets) {
+    const rtl = tree.root.pkg_types.includes('rtl');
+    const toggle = (label: string, value: boolean | undefined, command: string) => {
+        const item = new Item(label, value ? 'check' : 'circle-outline').onClick(command);
+        item.description = value ? 'On' : 'Off';
+        return item;
+    };
+    const rows = [toggle('Dev inputs', launch.dev, 'vectra.dev')];
+    if (rtl && targets) {
+        const target = new Item('Target', 'target').onClick('vectra.target');
+        target.description = launch.target || 'Choose…';
+        const top = new Item('Top', 'symbol-module').onClick('vectra.top');
+        top.description = launch.top || (launch.target && targets[launch.target]?.length ? 'All declared' : 'Choose…');
+        rows.unshift(target, top);
+    } else if (rtl) {
+        rows.unshift(new Item('Targets unavailable', 'warning').onClick('vectra.log'));
+    }
+    if (rtl || rtlDependencies(tree).size) {
+        const exclude = toggle('Exclude macros', launch.excludeMacros, 'vectra.excludeMacros');
+        exclude.tooltip = 'Applies to file list export and Slang';
+        rows.push(exclude);
+    }
+    if (rtl) {
+        const generate = toggle('Xcelium · Generate only', launch.generateOnly, 'vectra.generateOnly');
+        generate.tooltip = 'Prepare the Xcelium environment without launching xrun';
+        rows.push(generate);
+    }
+    const group = new Item('Configuration', 'settings', rows);
+    group.id = 'launch';
+    group.collapsibleState = State.Expanded;
+    return group;
+}
+
+export function recipeItems(recipe: vscode.Uri, files: string[], tree?: RecipeTree,
+    launch?: Launch, targets?: Targets) {
     const relative = vscode.workspace.asRelativePath(recipe, true);
     const heading = new Item(tree?.root.ref ?? 'conanfile.py', 'file-code').onClick('vscode.open', recipe);
     heading.description = tree?.root.pkg_types.join(', ') || relative;
@@ -110,10 +145,17 @@ export function recipeItems(recipe: vscode.Uri, files: string[], tree?: RecipeTr
             items.push(row);
         }
     }
+    if (tree && launch) { items.push(settingsItems(tree, launch, targets)); }
+    const documents: Item[] = [];
     for (const name of files) {
         const uri = vscode.Uri.joinPath(recipe, '..', name);
-        items.push(new Item(name, name === 'conan.lock' ? 'lock' : 'file')
+        documents.push(new Item(name, name === 'conan.lock' ? 'lock' : 'file')
             .onClick('vscode.open', uri));
+    }
+    if (documents.length) {
+        const group = new Item('Files', 'folder', documents);
+        group.id = 'files';
+        items.push(group);
     }
     const actions = recipeActions(tree).map(entry => commandItem(entry, []));
     const commands = new Item('Commands', 'terminal', actions);
