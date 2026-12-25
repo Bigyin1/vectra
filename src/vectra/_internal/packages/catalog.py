@@ -11,6 +11,7 @@ from ..conan.lockfile import validate_release_lockfile
 from ..conan.types import NativeGraph
 from ..errors import InvalidPackage
 from ..publication.release import publish as publish_recipe
+from .graph import Graph
 from .lookup import StoredPackage
 from .records import Record, Ref
 from .references import binary_recipe
@@ -58,15 +59,31 @@ class Catalog:
             raise InvalidPackage(f"{file}: {error}") from error
         return recipe
 
-    def resolve(
-        self, recipe: PackageRecipe, *, install: bool = False, dev: bool = False
-    ) -> NativeGraph:
-        resolve = self._client.install if install else self._client.graph
-        graph = resolve(
+    def resolve(self, recipe: PackageRecipe, *, dev: bool = False) -> NativeGraph:
+        """Resolve the working recipe for inspection without installing its inputs."""
+        graph = self._client.graph(
             Path(recipe.recipe_folder) / "conanfile.py", lockfile=recipe.lockfile, dev=dev
         )
         validate_root(graph, recipe._package_ref)
         return graph
+
+    def installed_graph(
+        self, project: PackageRecipe | Ref, *, dev: bool = False, lockfile: Path | None = None
+    ) -> Graph:
+        """Install a working recipe with its own lock or a published package by reference."""
+        if isinstance(project, Ref):
+            native = self._client.install(
+                requires=(str(project),),
+                lockfile=lockfile,
+                update=project.revision is None
+                and lockfile is None
+                and self._client.remote is not None,
+            )
+            return Graph(self._client, native)
+        native = self._client.install(
+            Path(project.recipe_folder) / "conanfile.py", lockfile=project.lockfile, dev=dev
+        )
+        return Graph(self._client, native, local=project._package_ref)
 
     def publish(self, recipe: PackageRecipe) -> Record:
         """Publish the recipe's declared outputs with its resolved inputs."""

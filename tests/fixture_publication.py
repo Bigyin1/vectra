@@ -18,10 +18,10 @@ from vectra._internal.publication.inputs import PackageInput, Publication, _prep
 from vectra._internal.publication.release import publish as publish_recipe
 
 
-def _validate_inputs(graph: NativeGraph) -> None:
+def _validate_inputs(catalog: Catalog, graph: NativeGraph) -> None:
     validate_graph(graph)
     for _, node in host_nodes(graph):
-        read_node(node)
+        read_node(node, catalog._client)
 
 
 def save_lockfile(graph: NativeGraph, output: Path) -> None:
@@ -71,7 +71,7 @@ def publish(  # noqa: PLR0913 - explicit test fixture inputs
                 graph = catalog._client.graph(
                     recipe_file, update=catalog._client.remote is not None
                 )
-                _validate_inputs(graph)
+                _validate_inputs(catalog, graph)
                 lockfile = output / "conan.lock"
                 save_lockfile(graph, lockfile)
         if not seed:

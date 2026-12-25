@@ -7,8 +7,8 @@ from collections import defaultdict
 from collections.abc import Iterator, Mapping
 
 from ...errors import InvalidPackage
-from ...packages.graph import Graph
-from ...packages.records import Record, Ref
+from ...packages.graph import Dependency, Graph
+from ...packages.records import Ref
 from ..sources.manifest import SelectedTarget
 from .packages import PackageSources, declared_sources
 
@@ -44,16 +44,17 @@ def select_packages(
         if ref != root_ref:
             if ref not in requests:
                 continue
-            record = graph.info(ref)
-            macro = bool({"hard-macro", "compiled-memory"}.intersection(record.pkg_types))
+            dependency = graph.dependency(ref)
+            macro = bool(
+                {"hard-macro", "compiled-memory"}.intersection(dependency.record.pkg_types)
+            )
             if macro:
                 macros.append(ref)
             if exclude_macros and macro:
                 continue
             selected = _requested_sources(
-                graph,
                 root_ref,
-                record,
+                dependency,
                 requests[ref],
                 root_target=root_targets.get(ref.package_name),
             )
@@ -67,21 +68,21 @@ def select_packages(
 
 
 def _requested_sources(
-    graph: Graph,
     root_ref: Ref,
-    record: Record,
+    dependency: Dependency,
     requests: Mapping[Ref, str],
     *,
     root_target: str | None,
 ) -> PackageSources:
     """All consumers have submitted their requests before this component is visited."""
+    record = dependency.record
     target = root_target or next(iter(requests.values()))
     conflicts = [(ref, value) for ref, value in requests.items() if value != target]
     if conflicts and root_target is None:
         details = ", ".join(f"{ref} requests {value!r}" for ref, value in requests.items())
         raise InvalidPackage(f"Conflicting RTL targets for {record.ref}: {details}")
 
-    selected = declared_sources(graph, record, target)
+    selected = declared_sources(dependency, target)
     for requester, requested in conflicts:
         log.warning(
             "Root %s selects RTL target %r for %s. %s requested %r.",

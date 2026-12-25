@@ -6,10 +6,11 @@ from pathlib import Path
 import yaml  # type: ignore[import-untyped]
 
 from ...api import PackageRecipe
+from ..conan.graph import input_scope
 from ..errors import InvalidPackage
 from .artifacts import _validate_packaged_name
 from .catalog import Catalog
-from .graph import Dependency, Graph
+from .graph import Dependency
 from .records import Record
 
 
@@ -42,14 +43,14 @@ def _artifacts(dep: Dependency) -> dict[str, list[str]]:
     return artifacts
 
 
-def _entry(dep: Dependency, scope: str, *, direct: bool) -> dict[str, object]:
+def _entry(dep: Dependency) -> dict[str, object]:
     record = dep.record
     item: dict[str, object] = {
         "ref": str(record.ref),
         **record.ref.to_dict(),
         "pkg_types": list(record.pkg_types),
-        "scope": scope,
-        "direct": direct,
+        "scope": input_scope(dep.requirement),
+        "direct": dep.requirement.direct,
         "artifacts": _artifacts(dep),
     }
     if (source := dep.source_directory()) is not None:
@@ -63,12 +64,11 @@ def install(
     catalog: Catalog, project: PackageRecipe, *, output_dir: Path | None = None, dev: bool = False
 ) -> Path:
     """List the project's inputs in Conan dependency order, grouped by declared type."""
-    native = catalog.resolve(project, install=True, dev=dev)
+    graph = catalog.installed_graph(project, dev=dev)
     directory = output_dir or Path(project.recipe_folder) / ".vectra"
-    graph = Graph(catalog, native, local=project._package_ref)
     groups: dict[str, list[dict[str, object]]] = {}
-    for dep, scope, direct in graph.installation_inputs():
-        entry = _entry(dep, scope, direct=direct)
+    for dep in graph.inputs:
+        entry = _entry(dep)
         for group in dep.record.pkg_types:
             # Keep each group self-contained without YAML aliases.
             groups.setdefault(group, []).append(deepcopy(entry))

@@ -34,6 +34,7 @@ class NativeOptions(NativeConfiguration, Protocol):
 
 
 class NativeRequirement(Protocol):
+    direct: bool
     visible: bool
     test: bool
     build: bool

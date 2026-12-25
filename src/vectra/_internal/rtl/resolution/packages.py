@@ -14,8 +14,8 @@ from ... import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from ...errors import InvalidPackage
 from ...log_sections import error_detail, section, source_location
 from ...packages.catalog import Catalog
-from ...packages.graph import Graph
-from ...packages.records import Record, Ref
+from ...packages.graph import Dependency, Graph
+from ...packages.records import Ref
 from ..model import BuildContext
 from ..sources.fileset import FileInputs, resolve_fileset
 from ..sources.manifest import SelectedTarget, SourcesManifest
@@ -40,11 +40,11 @@ def working_sources(recipe: PackageRecipe, target: str | None) -> PackageSources
 
 
 def declared_sources(
-    graph: Graph, record: Record, target: str | None, *, is_root: bool = False
+    dependency: Dependency, target: str | None, *, is_root: bool = False
 ) -> PackageSources:
-    native_recipe = graph.loaded_recipe(record.ref)
+    record = dependency.record
+    native_recipe = dependency.package
     recipe = native_recipe if isinstance(native_recipe, PackageRecipe) else None
-    dependency = graph.dependency(record.ref)
     root = dependency.source_directory()
     if root is None:
         raise InvalidPackage(f"RTL component {record.ref} requires {PACKAGED_SOURCES_MANIFEST}")
@@ -139,30 +139,18 @@ def resolve_source_root(  # noqa: PLR0913 - Graph and target selection options.
     lockfile: Path | None = None,
 ) -> tuple[Graph, Ref, PackageSources]:
     """Load the selected RTL manifest before choosing a target or expanding file sets."""
-    if isinstance(project, Ref):
-        native = catalog._client.install(
-            requires=(str(project),),
-            lockfile=lockfile,
-            update=project.revision is None
-            and lockfile is None
-            and catalog._client.remote is not None,
-        )
-        graph = Graph(catalog, native)
-    else:
-        graph = Graph(
-            catalog, catalog.resolve(project, install=True, dev=dev), local=project._package_ref
-        )
-
+    graph = catalog.installed_graph(project, dev=dev, lockfile=lockfile)
     if input_name is not None:
         matches = [
-            dep.record
-            for dep, _, _ in graph.installation_inputs()
+            dep
+            for dep in graph.inputs
             if dep.record.ref.package_name == input_name and "rtl" in dep.record.pkg_types
         ]
         if len(matches) != 1:
             raise InvalidPackage(f"Expected one RTL input named {input_name}, found {len(matches)}")
-        record = matches[0]
-        return graph, record.ref, declared_sources(graph, record, target, is_root=True)
-    if isinstance(project, Ref):
-        return graph, graph.root_ref, declared_sources(graph, graph.record, target, is_root=True)
-    return graph, graph.root_ref, working_sources(project, target)
+        dependency = matches[0]
+    elif isinstance(project, Ref):
+        dependency = graph.dependency(graph.root_ref)
+    else:
+        return graph, graph.root_ref, working_sources(project, target)
+    return graph, dependency.record.ref, declared_sources(dependency, target, is_root=True)

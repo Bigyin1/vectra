@@ -49,6 +49,13 @@ def host_inputs(
     return package.dependencies.filter(traits)
 
 
+def host_requirements(graph: NativeGraph) -> Iterator[str]:
+    """Declared references used for validation and detecting unpinned revisions."""
+    for node in graph.nodes:
+        if node.conanfile.context == "host":
+            yield from declared_requirements(node.conanfile)
+
+
 def validate_graph(graph: NativeGraph) -> None:
     """Check Vectra constraints on the graph selected by Conan."""
     if graph.options_conflicts:
@@ -56,11 +63,8 @@ def validate_graph(graph: NativeGraph) -> None:
             f"{ref} ({', '.join(options)})" for ref, options in graph.options_conflicts.items()
         )
         raise InvalidPackage(f"Incompatible Conan options for {details}")
-    for node in graph.nodes:
-        if node.conanfile.context != "host":
-            continue
-        for reference in declared_requirements(node.conanfile):
-            Ref(reference)
+    for reference in host_requirements(graph):
+        Ref(reference)
     for package in host_inputs(graph.root.conanfile).values():
         _validate_package(package)
 
@@ -77,7 +81,9 @@ def validate_root(graph: NativeGraph, root: Ref) -> None:
         raise InvalidPackage(f"Dependency cycle through the local root {root}")
 
 
-def host_nodes(graph: NativeGraph, *, direct: bool = False) -> Iterator[tuple[str, NativeNode]]:
+def host_nodes(
+    graph: NativeGraph, *, direct: bool = False
+) -> Iterator[tuple[NativeRequirement, NativeNode]]:
     """Pair Conan's dependency order with the loaded recipe and editable status."""
     # Only index the consumer's own edges. Private branches elsewhere in graph.nodes
     # can contain skipped copies of the same ref. Conan may also alias requirement keys.
@@ -88,7 +94,7 @@ def host_nodes(graph: NativeGraph, *, direct: bool = False) -> Iterator[tuple[st
     if not direct:
         selected = selected.topological_sort
     for requirement, package in selected.items():
-        yield input_scope(requirement), nodes[package.ref]
+        yield requirement, nodes[package.ref]
 
 
 def _validate_package(package: NativePackage) -> None:

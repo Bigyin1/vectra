@@ -315,6 +315,35 @@ def test_rtl_targets_follow_the_consumer_graph_without_an_inputs_file(
     assert vip["targets"] == {"verif": []}
 
 
+def test_rtl_input_through_non_rtl_package_keeps_its_own_subtree(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _rtl(env, "base")
+    _rtl(env, "core", "base")
+    _rtl(env, "other")
+    bundle = _stage(env, "bundle", "    requires = 'demo.core/1.0'\n")
+    env.catalog.publish(env.catalog.read_recipe(bundle))
+    project = _stage(
+        env,
+        "report",
+        "    requires = ('demo.bundle/1.0', 'demo.base/1.0', 'demo.other/1.0')\n",
+    )
+    reader = env.new_catalog()
+    manifest = Path(_command(reader, project, "install"))
+    entries = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
+    names = [entry["name"] for entry in entries]
+    assert names.index("demo.base") < names.index("demo.core")
+    assert len(entries) == 3
+    assert {item["name"]: item["direct"] for item in entries} == {
+        "demo.base": True,
+        "demo.core": False,
+        "demo.other": True,
+    }
+    files = _command(reader, project, "rtl", "sources", "--input", "demo.core")
+    assert [Path(path).name for path in files.splitlines()] == ["base.sv", "core.sv"]
+
+
 def test_private_rtl_is_available_to_dft_but_skipped_for_its_consumer(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:

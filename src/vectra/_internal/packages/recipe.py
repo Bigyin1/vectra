@@ -138,7 +138,7 @@ class StoredRecipe:
             return {}
 
 
-def read_node(node: NativeNode, *, client: ConanClient | None = None) -> Record:
+def read_node(node: NativeNode, client: ConanClient, *, installed: bool = False) -> Record:
     """Read the selected recipe, attaching cached paths only after Conan installation."""
     package = node.conanfile
     if node.ref is None or package.recipe_folder is None:
@@ -146,9 +146,12 @@ def read_node(node: NativeNode, *, client: ConanClient | None = None) -> Record:
     directory = Path(package.recipe_folder)
     reference = node.ref.repr_notime()
     if node.recipe == "Editable":
-        return _workspace(package, directory, reference)
+        record = _workspace(package, directory, reference)
+        if record.source and record.source.is_relative_to(client.cache_directory):
+            raise InvalidPackage("Working package sources point into package storage")
+        return record
     recipe = StoredRecipe(directory, reference=reference, conan_data=package.conan_data or {})
-    if client is None:
+    if not installed:
         return recipe.record
     return recipe.installed(package, source_client=client if recipe.has_source else None)
 

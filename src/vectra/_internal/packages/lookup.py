@@ -7,8 +7,7 @@ from typing import TYPE_CHECKING
 from ..conan import registry, workspace
 from ..conan.graph import host_nodes, validate_graph
 from ..errors import Conflict, InvalidPackage, NotFound
-from .graph import Dependency
-from .recipe import StoredRecipe
+from .recipe import StoredRecipe, read_node
 from .records import Record, Ref
 
 if TYPE_CHECKING:
@@ -22,7 +21,6 @@ class StoredPackage:
         if not isinstance(ref, Ref):
             raise InvalidPackage("This operation requires a Ref with an exact version")
         self.ref = ref
-        self._catalog = catalog
         self._client = catalog._client
 
     def recipe(self) -> StoredRecipe:
@@ -49,7 +47,7 @@ class StoredPackage:
             graph = self._client.graph(requires=(str(self.ref),))
             validate_graph(graph)
             ((_, node),) = host_nodes(graph, direct=True)
-            return Dependency.load(self._catalog, node, installed=False).record
+            return read_node(node, self._client)
         recipe = self.recipe()
         fetch_source = with_sources and recipe.has_source
         if not recipe.record.artifacts.packaged and not fetch_source:

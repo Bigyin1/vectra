@@ -35,6 +35,7 @@ def test_published_graph_has_an_exact_root_without_a_consumer_node(catalog: Cata
     assert graph.requirements == (leaf.ref,)
     assert tuple(sorted(graph.edges)) == ((root.ref, leaf.ref),)
     assert graph.records == (leaf, root)
+    assert [dep.record for dep in graph.inputs] == [leaf]
     with pytest.raises(InvalidPackage, match="requirements come from"):
         Graph(catalog, root.ref, dependencies=(leaf.ref,))
     with pytest.raises(NotFound):

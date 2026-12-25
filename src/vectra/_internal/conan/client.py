@@ -10,9 +10,9 @@ from conan.api.model import PkgReference, RecipeReference  # type: ignore[import
 
 from ..errors import NotFound
 from .commands import ConanCommands
-from .graph import test_requirement_args
+from .graph import host_requirements, test_requirement_args
 from .output import conan_output
-from .types import NativeGraph, declared_requirements
+from .types import NativeGraph
 
 
 def _require_args(references: tuple[str, ...]) -> tuple[str, ...]:
@@ -71,18 +71,15 @@ class ConanClient(ConanCommands):
             lockfile=lockfile,
             update=update,
         )
-        if not update and lockfile is None and self.remote and self._floating_requirements(graph):
+        if (
+            not update
+            and lockfile is None
+            and self.remote
+            and any("#" not in ref for ref in host_requirements(graph))
+        ):
             # A pinned recipe can still depend on packages without a pinned revision.
             return self.graph(path, requires=requires, update=True, dev=dev)
         return graph
-
-    def _floating_requirements(self, graph: NativeGraph) -> bool:
-        return any(
-            "#" not in reference
-            for node in graph.nodes
-            if node.conanfile.context == "host"
-            for reference in declared_requirements(node.conanfile)
-        )
 
     def export_package(
         self, path: Path, *, lockfile: Path | None = None, output: Path | None = None
