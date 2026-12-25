@@ -117,21 +117,20 @@ def test_package_source_metadata_belongs_to_conan(tmp_path: Path, field: str) ->
 
 
 def test_invalid_directory_role_reports_the_recipe_when_read(tmp_path: Path) -> None:
-    recipe = StoredRecipe(
-        tmp_path,
-        reference="demo.soc.dft.output/1.3",
-        conan_data={
-            "vectra": {
-                "pkg_types": ["dft-rtl"],
-                "payload": None,
-                "roles": {"dft_rtl": {"directory": 42}},
-            }
-        },
-    )
     with pytest.raises(
-        InvalidPackage, match=r"Invalid artifact roles for demo\.soc\.dft\.output/1\.3"
+        InvalidPackage, match=r"Invalid published artifacts for demo\.soc\.dft\.output/1\.3"
     ):
-        _ = recipe.roles
+        StoredRecipe(
+            tmp_path,
+            reference="demo.soc.dft.output/1.3",
+            conan_data={
+                "vectra": {
+                    "pkg_types": ["dft-rtl"],
+                    "payload": None,
+                    "roles": {"dft_rtl": {"directory": 42}},
+                }
+            },
+        )
 
 
 def test_untyped_releases_need_republication(tmp_path: Path) -> None:

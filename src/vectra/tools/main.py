@@ -83,7 +83,7 @@ def requirements(
                     {
                         "ref": recipe.reference,
                         "requires": refs,
-                        "artifacts": recipe.artifacts,
+                        "artifacts": recipe.record.artifacts.published(),
                         "pkg_types": recipe.record.pkg_types,
                     }
                 )

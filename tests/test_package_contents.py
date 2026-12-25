@@ -14,6 +14,7 @@ from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from vectra._internal.conan.types import NativeGraph
 from vectra._internal.errors import Conflict, InvalidPackage
+from vectra._internal.packages.artifacts import Artifacts
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import JSON, Record, Ref
 from vectra._internal.publication import PackageInput
@@ -170,7 +171,7 @@ def test_missing_package_file_is_not_reported_as_installed(
 )
 def test_metadata_and_installed_fields_are_read_only(attribute: str) -> None:
     metadata = Record(Ref("soc.cpu.rtl/1.0"), {"value": [1]}, pkg_types=("fixture",))
-    ready = metadata._with_contents()
+    ready = metadata.with_contents()
     if attribute in ("ref", "payload", "file_names", "has_source"):
         with pytest.raises(AttributeError):
             setattr(metadata, attribute, None)
@@ -182,15 +183,15 @@ def test_metadata_and_installed_fields_are_read_only(attribute: str) -> None:
 def test_installed_record_requires_the_declared_contents() -> None:
     ref = Ref("soc.cpu.be.lib-lef/1.0")
     with pytest.raises(ValueError, match="declared file names"):
-        Record(ref, file_names=("missing",), pkg_types=("fixture",))._with_contents()
+        Record(ref, artifacts=Artifacts(("missing",)), pkg_types=("fixture",)).with_contents()
     with pytest.raises(ValueError, match="no SCM source"):
-        Record(ref, pkg_types=("fixture",))._with_contents(source=Path("/source"))
+        Record(ref, pkg_types=("fixture",)).with_contents(source=Path("/source"))
 
 
 def test_installation_reuses_the_immutable_payload() -> None:
     payload: JSON = {"nested": [1, 2]}
     metadata = Record(Ref("soc.cpu.rtl/1.0"), payload, pkg_types=("fixture",))
-    ready = metadata._with_contents()
+    ready = metadata.with_contents()
     assert ready.payload is metadata.payload
 
 

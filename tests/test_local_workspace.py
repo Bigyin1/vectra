@@ -99,7 +99,7 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
     editable = graph.records[0]
     artifact = directory / "build/timing/result.lib"
     assert editable.source == directory and editable.files == {"cpu.lib": artifact}
-    assert graph.dependency(ref).recipe.roles == {"timing": ["cpu.lib"]}
+    assert graph.info(ref).artifacts.published() == {"timing": ["cpu.lib"]}
     assert not artifact.exists()
     path = workspace.path.parent / "conanfile.py"
     path.write_text(
@@ -293,7 +293,8 @@ def test_synthesis_inputs_follow_workspace_edits(
         install(catalog, consumer, output_dir=output)
     assert trace.installs == 1
     entries = yaml.safe_load((output / "inputs.yaml").read_text())["inputs"]["rtl"]
-    assert len(entries) == trace.recipe_reads == 2
+    assert len(entries) == trace.editable_reads == 2
+    assert trace.recipe_reads == 0
     assert not (output / "rtl").exists()
     for entry in entries:
         name = Path(entry["source"]).name

@@ -11,6 +11,7 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
 from tests.helpers import content, local_record, release, run
 from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.artifacts import Artifacts
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import JSON, Record, Ref
 
@@ -65,10 +66,10 @@ def test_installed_paths_and_payload_are_detached_and_read_only(tmp_path: Path) 
     record = Record(
         Ref("soc.cpu.rtl/1.0"),
         payload={"external": paths},
-        file_names=("report",),
+        artifacts=Artifacts(("report",)),
         has_source=True,
         pkg_types=("fixture",),
-    )._with_contents(source=tmp_path / "source", files={"report": tmp_path / "report.txt"})
+    ).with_contents(source=tmp_path / "source", files={"report": tmp_path / "report.txt"})
     paths.clear()
     output = json.loads(json.dumps(record.to_dict(), allow_nan=False))
     assert output["source"] == str(record.source)

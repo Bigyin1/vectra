@@ -7,30 +7,38 @@ import yaml  # type: ignore[import-untyped]
 
 from ...api import PackageRecipe
 from ..errors import InvalidPackage
+from .artifacts import _validate_packaged_name
 from .catalog import Catalog
 from .graph import Dependency, Graph
 from .records import Record
 
 
-def _artifact(record: Record, role: str, name: str) -> Path:
+def _file(record: Record, role: str, name: str, checked: set[Path]) -> str:
     path = record.files.get(name)
-    if path is None or not path.is_file():
-        raise InvalidPackage(f"Missing artifact {role!r} from {record.ref}: {path or name}")
-    return path
+    if path is None:
+        raise InvalidPackage(f"Missing artifact {role!r} from {record.ref}: {name}")
+    if (record.is_editable or name in record.artifacts.external) and path not in checked:
+        if not path.is_file():
+            raise InvalidPackage(f"Missing artifact {role!r} from {record.ref}: {path}")
+        checked.add(path)
+    return str(path)
 
 
 def _artifacts(dep: Dependency) -> dict[str, list[str]]:
+    """Cached files were checked on materialization. Check local and NFS paths on use."""
     record = dep.record
-    roles = dep.recipe.roles or {name: [name] for name in record.files}
+    checked: set[Path] = set()
+
     artifacts = {}
-    for role, selection in roles.items():
-        if isinstance(selection, list):
-            artifacts[role] = [str(_artifact(record, role, name)) for name in selection]
-        else:
-            folder = dep.recipe.artifact_directory(dep.package, selection["directory"])
+    for role, selection in record.artifacts.selections().items():
+        if isinstance(selection, str):
+            _validate_packaged_name(selection)
+            folder = dep.artifact_root / selection
             if not folder.is_dir():
                 raise InvalidPackage(f"Missing directory {role!r} from {record.ref}: {folder}")
             artifacts[role] = [str(folder)]
+        else:
+            artifacts[role] = [_file(record, role, name, checked) for name in selection]
     return artifacts
 
 

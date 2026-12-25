@@ -14,9 +14,10 @@ from .. import PACKAGED_SOURCES_MANIFEST
 from ..conan.graph import host_inputs, host_nodes, validate_graph
 from ..conan.types import NativeGraph, NativeNode, NativePackage, resolved_options
 from ..errors import InvalidPackage
-from .recipe import StoredRecipe
+from .recipe import artifact_root, read_node
 from .records import Record, Ref
 from .references import from_conan_reference
+from .repository import Repository
 
 if TYPE_CHECKING:
     from .catalog import Catalog
@@ -27,24 +28,22 @@ log = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class Dependency:
     package: NativePackage
-    recipe: StoredRecipe
     record: Record
 
     @classmethod
     def load(cls, catalog: Catalog, node: NativeNode, *, installed: bool) -> Dependency:
-        recipe = StoredRecipe.from_node(node)
-        record = recipe.record
-        if installed or recipe.is_editable:
-            record = recipe.installed(
-                node.conanfile, source_client=catalog._client if recipe.has_source else None
-            )
+        record = read_node(node, client=catalog._client if installed else None)
         if (
             record.is_editable
             and record.source
             and record.source.is_relative_to(catalog._client.cache_directory)
         ):
             raise InvalidPackage("Working package sources point into package storage")
-        return cls(node.conanfile, recipe, record)
+        return cls(node.conanfile, record)
+
+    @property
+    def artifact_root(self) -> Path:
+        return artifact_root(self.package, self.record)
 
     def source_directory(self) -> Path | None:
         """Prefer the installed RTL manifest over the recipe's source checkout."""
@@ -63,7 +62,8 @@ class Dependency:
             return None
         if record.is_editable:
             return record.source.resolve()
-        return self.recipe.repository.recipe_directory(record.source)
+        scm = (self.package.conan_data or {}).get("scm")
+        return Repository.from_scm(scm).recipe_directory(record.source)
 
 
 class Graph:

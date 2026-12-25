@@ -56,7 +56,7 @@ def declared_sources(
         manifest,
         target,
         recipe,
-        package_root=dependency.recipe.artifact_root(dependency.package),
+        package_root=dependency.artifact_root,
         auto_incdirs=(
             manifest.auto_incdirs
             if not is_root and "auto_incdirs" in manifest.model_fields_set

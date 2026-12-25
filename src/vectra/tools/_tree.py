@@ -16,8 +16,9 @@ from .._internal.conan.types import (
     NativeRequirement,
     resolved_options,
 )
-from .._internal.packages.recipe import published_artifacts
-from .._internal.packages.records import ArtifactRoles, package_types
+from .._internal.packages.artifacts import ArtifactRoles
+from .._internal.packages.recipe import read_artifacts
+from .._internal.packages.records import package_types
 from ..api import PackageRecipe
 
 
@@ -55,6 +56,15 @@ def _node_types(node: NativeNode, recipe: PackageRecipe) -> tuple[str, ...]:
     return recipe._package_types
 
 
+def _published_artifacts(
+    package: NativePackage, ref: str, cache: dict[str, ArtifactRoles]
+) -> ArtifactRoles:
+    if ref not in cache:
+        metadata = (package.conan_data or {}).get("vectra")
+        cache[ref] = read_artifacts(metadata, ref).published() if isinstance(metadata, dict) else {}
+    return cache[ref]
+
+
 def dependency_tree(graph: NativeGraph, *, include_artifacts: bool = False) -> PackageNode:
     """Expand each shared subtree once without loading package contents."""
     expanded: dict[str, bool] = {}
@@ -68,6 +78,8 @@ def dependency_tree(graph: NativeGraph, *, include_artifacts: bool = False) -> P
     root = PackageNode(
         str(consumer.ref), resolved_options(consumer), pkg_types=pkg_types.get(consumer.ref, ())
     )
+
+    artifacts: dict[str, ArtifactRoles] = {}
 
     def add_children(
         branch: PackageNode, children: Iterable[tuple[NativeRequirement, NativePackage]]
@@ -83,7 +95,7 @@ def dependency_tree(graph: NativeGraph, *, include_artifacts: bool = False) -> P
             )
             branch.children.append(node)
             if include_artifacts and not node.editable and package.ref in pkg_types:
-                node.artifacts = published_artifacts((package.conan_data or {}).get("vectra"))
+                node.artifacts = _published_artifacts(package, ref, artifacts)
             if edge.build:
                 continue
             if ref in expanded:

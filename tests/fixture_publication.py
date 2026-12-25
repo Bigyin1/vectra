@@ -12,7 +12,7 @@ from vectra._internal.conan.output import conan_output
 from vectra._internal.conan.types import NativeGraph
 from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
-from vectra._internal.packages.recipe import StoredRecipe
+from vectra._internal.packages.recipe import StoredRecipe, read_node
 from vectra._internal.packages.records import Record, Ref
 from vectra._internal.publication.inputs import PackageInput, Publication, _prepare, publishing
 from vectra._internal.publication.release import publish as publish_recipe
@@ -21,7 +21,7 @@ from vectra._internal.publication.release import publish as publish_recipe
 def _validate_inputs(graph: NativeGraph) -> None:
     validate_graph(graph)
     for _, node in host_nodes(graph):
-        StoredRecipe.from_node(node)
+        read_node(node)
 
 
 def save_lockfile(graph: NativeGraph, output: Path) -> None:

@@ -52,8 +52,8 @@ class StoredPackage:
             return Dependency.load(self._catalog, node, installed=False).record
         recipe = self.recipe()
         fetch_source = with_sources and recipe.has_source
-        if not recipe.record._packaged_names and not fetch_source:
-            return recipe.record._with_contents()
+        if not recipe.record.artifacts.packaged and not fetch_source:
+            return recipe.record.with_contents()
         graph = self._client.install(requires=(recipe.reference,), sources=fetch_source)
         validate_graph(graph)
         ((_, node),) = host_nodes(graph, direct=True)

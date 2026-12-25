@@ -16,7 +16,8 @@ from tests.sandbox import Sandbox
 from vectra._internal.conan.lockfile import create_lockfile
 from vectra._internal.errors import CatalogError, InvalidPackage
 from vectra._internal.packages.catalog import Catalog
-from vectra._internal.packages.records import Ref
+from vectra._internal.packages.install import install
+from vectra._internal.packages.records import Record, Ref
 from vectra._internal.packages.workspace import Workspace
 from vectra._internal.rtl.inputs import source_list
 from vectra.testing import LocalServer
@@ -109,17 +110,9 @@ def test_browse_published_requirements_without_installing(
         assert trace.installs == trace.package_downloads == trace.source_clones == 0
 
 
-def test_tree_and_package_search_share_published_artifacts(
-    catalog: Catalog, tmp_path: Path
-) -> None:
-    library = tmp_path / "cells.lib"
-    library.write_text("external")
-    outputs = {
-        "library": {"path": str(library), "external": True},
-        "reports": "*.txt",
-        "models": {"directory": "rtl"},
-        "optional": {"path": "*.csv", "required": False},
-    }
+def _publish_bundle(
+    catalog: Catalog, tmp_path: Path, outputs: dict[str, object]
+) -> tuple[Record, Path]:
     producer = tmp_path / "conanfile.py"
     producer.write_text(
         "from vectra.api import PackageRecipe\nclass Bundle(PackageRecipe):\n"
@@ -127,17 +120,32 @@ def test_tree_and_package_search_share_published_artifacts(
         "    name = 'lab.bundle'\n    version = '1.0'\n"
         f"    outputs = {outputs!r}\n"
     )
-    (tmp_path / "rtl").mkdir()
-    (tmp_path / "rtl" / "model.v").touch()
-    for name in ("b.txt", "a.txt"):
-        (tmp_path / name).touch()
     create_lockfile(catalog._client, producer)
     published = catalog.publish(catalog.read_recipe(producer))
-    library.unlink()  # Inspecting published metadata must work without the external mount.
     consumer = write_rtl_recipe(
         tmp_path / "consumer", Ref("lab.consumer/1.0"), "    requires = 'lab.bundle/1.0'\n"
     )
     create_lockfile(catalog._client, consumer)
+    return published, consumer
+
+
+def test_tree_and_package_search_share_published_artifacts(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    library = tmp_path / "cells.lib"
+    library.write_text("external")
+    outputs: dict[str, object] = {
+        "library": {"path": str(library), "external": True},
+        "reports": "*.txt",
+        "models": {"directory": "rtl"},
+        "optional": {"path": "*.csv", "required": False},
+    }
+    (tmp_path / "rtl").mkdir()
+    (tmp_path / "rtl" / "model.v").touch()
+    for name in ("b.txt", "a.txt"):
+        (tmp_path / name).touch()
+    published, consumer = _publish_bundle(catalog, tmp_path, outputs)
+    library.unlink()  # Inspecting published metadata must work without the external mount.
     with trace_operations() as trace:
         tree = json.loads(_command(catalog, consumer, "tree", "--json"))
         result = CliRunner().invoke(
@@ -168,6 +176,42 @@ def test_tree_and_package_search_share_published_artifacts(
         == trace.source_clones
         == 0
     )
+
+    with pytest.raises(InvalidPackage, match="Missing artifact 'library'"):
+        install(catalog, catalog.read_recipe(consumer))
+
+
+def test_install_checks_shared_artifact_paths_once(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "cells.lib"
+    library.touch()
+    (tmp_path / "core.sv").touch()
+    external = {"path": str(library), "external": True}
+    published, consumer = _publish_bundle(
+        catalog,
+        tmp_path,
+        {"rtl": "core.sv", "model": "core.sv", "timing": external, "library": external},
+    )
+    core = published.files["core.sv"]
+    checks: list[Path] = []
+    is_file = Path.is_file
+
+    def track(path: Path) -> bool:
+        if path in (core, library):
+            checks.append(path)
+        return is_file(path)
+
+    monkeypatch.setattr(Path, "is_file", track)
+    manifest = install(catalog, catalog.read_recipe(consumer))
+    (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["fixture"]
+    assert entry["artifacts"] == {
+        "rtl": [str(core)],
+        "model": [str(core)],
+        "library": [str(library)],
+        "timing": [str(library)],
+    }
+    assert checks.count(core) == checks.count(library) == 1
 
 
 def _publish_complete_macro(env: Sandbox) -> None:

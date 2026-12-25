@@ -11,34 +11,35 @@ from pydantic import TypeAdapter, ValidationError
 
 from ..conan.types import NativeNode, NativePackage
 from ..errors import CatalogError, InvalidPackage
-from .records import ArtifactRoles, Record, Ref, _validate_packaged_name, package_types
+from .artifacts import ArtifactData, Artifacts
+from .records import JSON, Record, Ref, package_types
 from .references import from_conan_reference
 from .repository import Repository
 
 if TYPE_CHECKING:
     from ..conan.client import ConanClient
-    from .records import JSON
 
 
-_ROLES = TypeAdapter(ArtifactRoles)
+_ARTIFACTS = TypeAdapter(ArtifactData)
 
 
-def published_artifacts(metadata: object) -> ArtifactRoles:
-    """Describe published outputs without resolving local installation paths."""
-    if not isinstance(metadata, Mapping):
-        return {}
+def read_artifacts(metadata: Mapping[str, object], reference: str) -> Artifacts:
+    """Parse the same declarations for recipe inspection and installed packages."""
     try:
-        roles = _ROLES.validate_python(metadata.get("roles", {}), strict=True)
-        external = StoredRecipe._read_external_files(metadata.get("external_files", {}))
-        if not roles:
-            files = StoredRecipe._read_file_names(metadata.get("files", []))
-            roles = {name: [name] for name in (*files, *external)}
-    except ValueError as error:
-        raise InvalidPackage(f"Invalid published artifacts: {error}") from error
-    for role, selection in roles.items():
-        if isinstance(selection, list):
-            roles[role] = [str(external.get(name, name)) for name in selection]
-    return roles
+        data = _ARTIFACTS.validate_python(metadata, strict=True)
+    except ValidationError as error:
+        raise InvalidPackage(f"Invalid published artifacts for {reference}: {error}") from error
+    external = {name: Path(path) for name, path in data.get("external_files", {}).items()}
+    return Artifacts.declare(data.get("files", []), external, data.get("roles", {}))
+
+
+def artifact_root(package: NativePackage, record: Record) -> Path:
+    """Resolve the base for output paths in a workspace or installed binary."""
+    if record.is_editable and package.recipe_folder is not None:
+        return Path(package.recipe_folder).resolve()
+    if package.package_folder is None:
+        raise CatalogError(f"Package files are unavailable for {record.ref}")
+    return Path(package.package_folder) / "artifacts"
 
 
 class StoredRecipe:
@@ -56,7 +57,6 @@ class StoredRecipe:
         expected = from_conan_reference(reference)
         self.directory = directory
         try:
-            self.is_editable = is_editable
             data = self._read_data() if conan_data is None else conan_data
             if not isinstance(data, Mapping):
                 raise ValueError("Conan data must be a YAML mapping")
@@ -64,10 +64,7 @@ class StoredRecipe:
             if not isinstance(metadata, dict):
                 raise ValueError("Vectra metadata must be a mapping")
             self._data = data
-            self._metadata: Mapping[str, JSON] = metadata
-            self.record = self._read_record(
-                expected, has_source=bool(data.get("scm")) or self.is_editable
-            )
+            self.record = self._read_record(expected, metadata, editable=is_editable)
         except (
             OSError,
             ValueError,
@@ -77,30 +74,6 @@ class StoredRecipe:
             yaml.YAMLError,
         ) as exc:
             raise InvalidPackage(f"Invalid catalog recipe for {expected}: {exc}") from exc
-
-    @classmethod
-    def from_node(cls, node: NativeNode) -> StoredRecipe:
-        """Reuse the recipe metadata Conan has already read."""
-        from ...api import PackageRecipe
-
-        package = node.conanfile
-        if node.ref is None or package.recipe_folder is None:
-            raise InvalidPackage(f"Missing Conan recipe information for {node.ref}")
-        data = package.conan_data or {}
-        editable = node.recipe == "Editable"
-        if editable and isinstance(package, PackageRecipe):
-            outputs = package._publication_input(editable=True)
-            data = {
-                **data,
-                "vectra": outputs._metadata(),
-                "files": {key: str(path) for key, path in outputs.files.items()},
-            }
-        return cls(
-            Path(package.recipe_folder),
-            reference=node.ref.repr_notime(),
-            conan_data=data,
-            is_editable=editable,
-        )
 
     @property
     def requirements(self) -> tuple[Ref, ...]:
@@ -118,20 +91,7 @@ class StoredRecipe:
     def repository(self) -> Repository:
         return Repository.from_scm(self._data.get("scm"))
 
-    @property
-    def artifacts(self) -> ArtifactRoles:
-        return published_artifacts(self._metadata)
-
-    @property
-    def roles(self) -> ArtifactRoles:
-        """Read artifact roles from the recipe only when preparing tool inputs."""
-        try:
-            return _ROLES.validate_python(self._metadata.get("roles", {}), strict=True)
-        except ValidationError as error:
-            raise InvalidPackage(f"Invalid artifact roles for {self.record.ref}") from error
-
-    def _read_record(self, expected: Ref, *, has_source: bool) -> Record:
-        value = self._metadata
+    def _read_record(self, expected: Ref, value: Mapping[str, object], *, editable: bool) -> Record:
         if any(name in value for name in ("source", "source_path", "scm")):
             raise ValueError("Git source must be stored in Conan SCM metadata")
         if "pkg_types" not in value:
@@ -140,58 +100,17 @@ class StoredRecipe:
             )
         return Record(
             expected,
-            value["payload"],
+            cast(JSON, value["payload"]),
             pkg_types=package_types(value["pkg_types"]),
-            file_names=self._read_file_names(value.get("files", [])),
-            has_source=has_source,
-            _external_files=self._read_external_files(value.get("external_files", {})),
-            _is_editable=self.is_editable,
+            artifacts=read_artifacts(value, self.reference),
+            has_source=bool(self._data.get("scm")) or editable,
+            is_editable=editable,
         )
-
-    @staticmethod
-    def _read_file_names(names: object) -> tuple[str, ...]:
-        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
-            raise ValueError("Package files must be a list of stored names")
-        for name in names:
-            _validate_packaged_name(name)
-        return tuple(names)
-
-    @staticmethod
-    def _read_external_files(value: object) -> dict[str, Path]:
-        if not isinstance(value, dict):
-            raise ValueError("External files must be a mapping")
-        files = {}
-        for name, path in value.items():
-            if not isinstance(name, str) or not isinstance(path, str):
-                raise ValueError("External file names and paths must be strings")
-            files[name] = Path(path)
-        return files
 
     def installed(
         self, package: NativePackage, *, source_client: ConanClient | None = None
     ) -> Record:
-        """Read paths from the native package, keeping editable paths outside the cache."""
-        if self.is_editable:
-            if package.recipe_folder is None:
-                raise CatalogError(f"Working package directory is unavailable for {self.reference}")
-            directory = Path(package.recipe_folder)
-            working_source = (
-                Path(package.folders.source_folder)
-                if package.folders.source_folder
-                else directory / (package.folders.source or ".")
-            ).resolve()
-            paths = cast(Mapping[str, str], self._data.get("files", {}))
-            return self.record._with_contents(
-                source=working_source,
-                is_editable=True,
-                files={
-                    name: (
-                        directory / Path(paths.get(name, f"artifacts/{name}")).expanduser()
-                    ).resolve()
-                    for name in self.record._packaged_names
-                },
-            )
-        files = self._files_in(self.artifact_root(package)) if self.record._packaged_names else {}
+        """Attach cached artifact paths and an optional Git checkout."""
         source = None
         if source_client is not None:
             # Conan sets source_folder only on the first node of a shared binary.
@@ -199,38 +118,70 @@ class StoredRecipe:
                 self.reference, source=True
             )
             source = Path(folder) / "source"
-        binary = package.pref.repr_notime()
-        return self.record._with_contents(source=source, files=files, binary_ref=binary)
-
-    def artifact_root(self, package: NativePackage) -> Path:
-        """Resolve the base for output paths in a workspace or installed binary."""
-        if self.is_editable:
-            return self.directory.resolve()
-        if package.package_folder is None:
-            raise CatalogError(f"Package files are unavailable for {self.reference}")
-        return Path(package.package_folder) / "artifacts"
-
-    def artifact_directory(self, package: NativePackage, name: str) -> Path:
-        """Resolve a declared directory from the workspace or the installed binary."""
-        _validate_packaged_name(name)
-        return self.artifact_root(package) / name
-
-    def artifact(self, package_folder: Path, binary_ref: str) -> Record:
-        return self.record._with_contents(
-            files=self._files_in(package_folder / "artifacts"), binary_ref=binary_ref
+        files = {}
+        if self.record.artifacts.packaged:
+            files = self.record.artifacts.cached_files(
+                artifact_root(package, self.record), self.reference
+            )
+        return self.record.with_contents(
+            source=source, files=files, binary_ref=package.pref.repr_notime()
         )
 
-    def _files_in(self, folder: Path) -> dict[str, Path]:
-        files = {name: folder / name for name in self.record._packaged_names}
-        for path in files.values():
-            if not path.is_file():
-                raise InvalidPackage(
-                    f"Installed package {self.reference} is missing a declared file: {path}"
-                )
-        return files
+    def artifact(self, package_folder: Path, binary_ref: str) -> Record:
+        files = self.record.artifacts.cached_files(package_folder / "artifacts", self.reference)
+        return self.record.with_contents(files=files, binary_ref=binary_ref)
 
     def _read_data(self) -> object:
         try:
             return yaml.safe_load((self.directory / "conandata.yml").read_text())
         except FileNotFoundError:
             return {}
+
+
+def read_node(node: NativeNode, *, client: ConanClient | None = None) -> Record:
+    """Read the selected recipe, attaching cached paths only after Conan installation."""
+    package = node.conanfile
+    if node.ref is None or package.recipe_folder is None:
+        raise InvalidPackage(f"Missing Conan recipe information for {node.ref}")
+    directory = Path(package.recipe_folder)
+    reference = node.ref.repr_notime()
+    if node.recipe == "Editable":
+        return _workspace(package, directory, reference)
+    recipe = StoredRecipe(directory, reference=reference, conan_data=package.conan_data or {})
+    if client is None:
+        return recipe.record
+    return recipe.installed(package, source_client=client if recipe.has_source else None)
+
+
+def _workspace(package: NativePackage, directory: Path, reference: str) -> Record:
+    """Use local output paths directly, even before the producer has built them."""
+    from ...api import PackageRecipe
+
+    folders = package.folders
+    source = (
+        Path(folders.source_folder)
+        if folders.source_folder
+        else directory / (folders.source or ".")
+    )
+    if isinstance(package, PackageRecipe):
+        outputs = package._publication_input(editable=True)
+        record = Record(
+            from_conan_reference(reference),
+            outputs.payload,
+            pkg_types=outputs.pkg_types,
+            artifacts=outputs.artifacts(),
+            has_source=True,
+            is_editable=True,
+        )
+        paths: Mapping[str, str | Path] = outputs.files
+    else:
+        data = package.conan_data or {}
+        record = StoredRecipe(
+            directory, reference=reference, conan_data=data, is_editable=True
+        ).record
+        paths = cast(Mapping[str, str], data.get("files", {}))
+    files = {
+        name: (directory / Path(paths.get(name, f"artifacts/{name}")).expanduser()).resolve()
+        for name in record.artifacts.packaged
+    }
+    return record.with_contents(source=source.resolve(), files=files)

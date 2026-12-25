@@ -262,7 +262,7 @@ def test_progress_does_not_resolve_workspace_twice(
             )
         assert result.exit_code == 0, result.stderr
         assert [command[:2] for command in trace.commands] == [("install", str(path))]
-        assert trace.recipe_reads == 1
+        assert trace.editable_reads == 1 and trace.recipe_reads == 0
         assert ("workspace=1, packaged=0" in result.stderr) is (level != "warning")
         outputs.add(result.stdout)
     assert len(outputs) == 1

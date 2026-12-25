@@ -12,14 +12,8 @@ from pathlib import Path
 from typing import cast
 
 from ..errors import Conflict, InvalidPackage
-from ..packages.records import (
-    JSON,
-    ArtifactRoles,
-    Ref,
-    _validate_external_files,
-    _validate_packaged_name,
-    package_types,
-)
+from ..packages.artifacts import ArtifactRoles, Artifacts
+from ..packages.records import JSON, Ref, package_types
 
 
 @dataclass
@@ -38,20 +32,19 @@ class PackageInput:
     def _packaged_files(self) -> dict[str, Path]:
         return {name: path for name, path in self.files.items() if name not in self.external_names}
 
-    def _metadata(self) -> dict[str, JSON]:
+    def artifacts(self) -> Artifacts:
         if self.external_names - self.files.keys():
             raise InvalidPackage("External artifact names refer to undeclared files")
         packaged = self._packaged_files
         external = {name: self.files[name] for name in self.external_names}
-        _validate_external_files(external, packaged)
-        value: dict[str, JSON] = {"payload": self.payload}
-        value["pkg_types"] = package_types(self.pkg_types)
-        if self.roles:
-            value["roles"] = cast(JSON, self.roles)
-        if packaged:
-            value["files"] = tuple(sorted(packaged))
-        if external:
-            value["external_files"] = {name: str(path) for name, path in external.items()}
+        return Artifacts.declare(packaged, external, self.roles)
+
+    def _metadata(self) -> dict[str, JSON]:
+        value = {
+            "payload": self.payload,
+            "pkg_types": package_types(self.pkg_types),
+            **self.artifacts().metadata(),
+        }
         return cast(dict[str, JSON], json.loads(json.dumps(value, sort_keys=True, allow_nan=False)))
 
 
@@ -66,8 +59,6 @@ class Publication:
         self.requirements = tuple(sorted(requirements))
         self.metadata = record._metadata()
         self.files = record._packaged_files
-        for name in self.files:
-            _validate_packaged_name(name)
         self._file_stamps = {name: _file_stamp(path) for name, path in self.files.items()}
 
     def copy_files(self, directory: Path) -> None:
