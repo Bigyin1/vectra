@@ -9,13 +9,12 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from typing_extensions import Self
 
-from ... import SOURCES_MANIFEST
-from ...config import RtlOptions, _read_yaml
+from ... import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
+from ...config import _read_yaml
 from ...errors import InvalidPackage
 from ...log_sections import source_location
-from ..model import RtlTarget
 from .fileset import FileSet, Name, TopName
-from .tools import SimulationOptions, SlangOptions
+from .tool_options import SimulationOptions, SlangOptions
 
 TargetName = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$")]
 
@@ -37,6 +36,7 @@ class Target(BaseModel):
                 "slang": SlangOptions.model_json_schema(),
                 "xcelium": SimulationOptions.model_json_schema(),
                 "vcs": SimulationOptions.model_json_schema(),
+                "verilator": SimulationOptions.model_json_schema(),
             }
         },
     )
@@ -51,11 +51,19 @@ class SelectedTarget:
 
     @property
     def dependency_default(self) -> str:
-        return RtlTarget.VERIF.value if self.name == RtlTarget.SIM else self.name
+        return "verif" if self.name == "sim" else self.name
 
     @property
     def filesets(self) -> tuple[str, ...]:
         return tuple(self.definition.filesets)
+
+
+class RtlOptions(BaseModel):
+    """Options for collecting source files across targets."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    auto_incdirs: bool = False
+    sort_packages: bool = True
 
 
 class SourcesManifest(RtlOptions):
@@ -96,6 +104,17 @@ class SourcesManifest(RtlOptions):
             raise InvalidPackage(
                 f"Invalid source manifest {source_location(path)}: {error}"
             ) from error
+
+    @classmethod
+    def local(cls, root: Path, *, track_sources: bool | None = None) -> Self:
+        """Read a working manifest without resolving dependencies or expanding outputs."""
+        packaged = root / PACKAGED_SOURCES_MANIFEST
+        if track_sources is None:
+            # Shell completion has only the recipe path.
+            track_sources = (root / SOURCES_MANIFEST).is_file() or not packaged.is_file()
+        if track_sources:
+            return cls.load(root)
+        return cls.load(packaged.parent, manifest_path=packaged)
 
     def select(self, target: str | None = None) -> SelectedTarget:
         """Only an omitted request can select the sole declared target implicitly."""

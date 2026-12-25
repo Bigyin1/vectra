@@ -18,8 +18,8 @@ from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.install import install
 from vectra._internal.packages.records import Ref
-from vectra._internal.rtl.inputs import BuildContext, source_list
-from vectra._internal.rtl.simulation import Simulator, run_simulation
+from vectra._internal.rtl.inputs import source_list
+from vectra._internal.rtl.tools.simulation import Simulator, run_simulation
 from vectra.testing import LocalServer
 from vectra.tools.main import app
 
@@ -48,9 +48,9 @@ def _check_dft_output(entry: dict[str, object]) -> None:
     listing = (rtl / "sources.f").read_text().splitlines()
     assert listing == ["lib/scan_pkg.sv", "dft.sv"]
     assert all((rtl / name).is_file() for name in listing)
-    if compiler := shutil.which("iverilog"):
+    if compiler := shutil.which("verilator"):
         subprocess.run(  # noqa: S603
-            [compiler, "-g2012", "-t", "null", "-s", "soc", "-f", "sources.f"],
+            [compiler, "--lint-only", "--top-module", "soc", "-f", "sources.f"],
             cwd=rtl,
             check=True,
         )
@@ -141,9 +141,9 @@ def _check_dft_inputs(client: Catalog, dft: Path) -> None:
     listing = listing_path.read_text()
     assert "+define+SOC_SYN" in listing.splitlines()
     assert "cpu.sv" in listing and "soc_tb.sv" not in listing
-    if compiler := shutil.which("iverilog"):
+    if compiler := shutil.which("verilator"):
         subprocess.run(  # noqa: S603
-            [compiler, "-g2012", "-t", "null", "-s", "soc", "-f", "sources.f"],
+            [compiler, "--lint-only", "--top-module", "soc", "-f", "sources.f"],
             cwd=listing_path.parent,
             check=True,
         )
@@ -174,18 +174,19 @@ def _check_dft_inputs(client: Catalog, dft: Path) -> None:
     assert Path(result["files"][-1]).name == "soc.sv"
 
 
-def _check_icarus(catalog: Catalog, project: Path, expected: tuple[str, ...]) -> None:
-    recipe = catalog.read_recipe(project / "conanfile.py")
-    sources = source_list(
-        catalog, recipe, target="sim", context=BuildContext(eda_vendor="icarus"), dev=True
-    )
-    assert sources.tops == expected
-    generate_only = not (shutil.which("iverilog") and shutil.which("vvp"))
-    for top in sources.tops:
-        folder = project / ".vectra/icarus" / top
-        folder.mkdir(parents=True)
-        run_simulation(sources, top, folder, tool=Simulator.ICARUS, generate_only=generate_only)
-        assert json.loads((folder / "edam.json").read_text())["toplevel"] == top
+def _check_verilator(catalog: Catalog, project: Path, expected: tuple[str, ...]) -> None:
+    args = ["verilator", "sim"]
+    if not shutil.which("verilator"):
+        args.append("--generate-only")
+    paths = _cli(catalog, project, *args).splitlines()
+    for top, path in zip(expected, paths, strict=True):
+        folder = project / ".vectra/verilator" / top / "sim"
+        assert Path(path) == folder
+        edam = json.loads((folder / "edam.json").read_text())
+        assert edam["toplevel"] == top
+        assert edam["flow_options"]["mode"] == "binary"
+        if "--generate-only" not in args:
+            assert (folder / f"V{top}").is_file()
 
 
 @pytest.mark.conan_remote
@@ -213,7 +214,7 @@ def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> 
             for path in files
         )
         _check_dft_inputs(client, soc / "dft/dft-rtl")
-        _check_icarus(client, soc / "rtl", ("soc_tb", "soc_trace_tb"))
+        _check_verilator(client, soc / "rtl", ("soc_tb", "soc_trace_tb"))
 
 
 @pytest.mark.conan_remote
@@ -237,7 +238,7 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
     manifest.write_text(
         manifest.read_text().replace("filesets: [rtl]", "filesets: [rtl], tops: [bench]")
     )
-    _check_icarus(catalog, tmp_path, ("bench",))
+    _check_verilator(catalog, tmp_path, ("bench",))
 
     manifest.write_text("targets: {smoke: {}, synth: {}}\n")
     result = CliRunner().invoke(
@@ -247,10 +248,53 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
     assert "Select an RTL target with -t: smoke, synth" in result.stderr
 
 
-def test_icarus_is_not_a_cli_command() -> None:
-    result = CliRunner().invoke(app, ["icarus", "run", "--help"])
+@pytest.mark.conan_remote
+def test_verilator_generated_project(catalog: Catalog, tmp_path: Path) -> None:
+    locked_recipe(catalog, write_rtl_recipe(tmp_path, Ref("demo.sim/1.0")))
+    (tmp_path / "sources.yaml").write_text(
+        "filesets:\n  tb:\n    select:\n      - context: eda_vendor\n"
+        "        cases: {verilator: {add: [bench.sv]}}\n"
+        "targets:\n  smoke:\n    filesets: [tb]\n    tops: [bench]\n"
+        "    defines: [WIDTH=8]\n    tools:\n      verilator:\n"
+        "        args: [--assert]\n        run_args: ['+message=one $two']\n"
+    )
+    (tmp_path / "bench.sv").write_text(
+        "module bench; initial begin\n"
+        '  if (!$test$plusargs("message=one $two")) $fatal(1, "missing argument");\n'
+        '  if (`WIDTH != 8) $fatal(1, "unexpected width");\n'
+        '  $display("bench passed"); $finish; end endmodule\n'
+    )
+    folder = Path(_cli(catalog, tmp_path, "verilator", "sim", "-t", "smoke", "--generate-only"))
+    assert not (folder / "Vbench").exists()
+    listing = (folder / "vectra_bench.vc").read_text().splitlines()
+    assert {"--binary", "--assert", "+define+WIDTH=8", str(tmp_path / "bench.sv")} <= set(listing)
+    assert "'+message=one $$two'" in (folder / "Makefile").read_text()
+    if shutil.which("verilator"):
+        make = shutil.which("make")
+        assert make
+        result = subprocess.run(  # noqa: S603 - Execute the generated fixture project.
+            [make, "-B"], cwd=folder, check=False, text=True, capture_output=True
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "bench passed" in result.stdout
+
+
+@pytest.mark.parametrize("mode", ["elab", "gui"])
+def test_verilator_only_supports_sim(tmp_path: Path, mode: str) -> None:
+    from vectra._internal.rtl.model import SourceList
+    from vectra._internal.rtl.tools.edam import SimulationMode
+
+    result = CliRunner().invoke(app, ["verilator", mode, "--help"])
     assert result.exit_code == 2
-    assert "icarus" not in CliRunner().invoke(app, ["--help"]).output.lower()
+    with pytest.raises(InvalidPackage, match=f"Verilator does not support {mode}"):
+        run_simulation(
+            SourceList((tmp_path / "bench.sv",), "sim"),
+            "bench",
+            tmp_path,
+            tool=Simulator.VERILATOR,
+            mode=SimulationMode(mode),
+            generate_only=True,
+        )
 
 
 def _publish_layout(catalog: Catalog, directory: Path, shared: Path, *, inline: bool) -> None:
@@ -340,9 +384,9 @@ def test_slang_config_only_affects_explicit_check(
 
 
 def test_edam_and_native_arguments_include_libraries(tmp_path: Path) -> None:
-    from vectra._internal.rtl.edam import icarus, to_edam
     from vectra._internal.rtl.formats import file_list
-    from vectra._internal.rtl.inputs import SourceList
+    from vectra._internal.rtl.model import SourceList
+    from vectra._internal.rtl.tools.edam import to_edam
 
     file = tmp_path / "a.v"
     lib = tmp_path / "cells.v"
@@ -352,17 +396,14 @@ def test_edam_and_native_arguments_include_libraries(tmp_path: Path) -> None:
         vlibs=(lib, tmp_path),
         incdirs=(tmp_path,),
         defines=("WORD=8", "FAST"),
-        tools={"icarus": {"single_unit": False}},
     )
-    edam = to_edam(inputs, top="top", adapter=icarus)
-    assert edam["parameters"]["WORD"]["default"] == "8"
-    assert edam["flow_options"]["iverilog_options"] == [
-        "-g2012",
-        "-u",
-        f"-I{tmp_path}",
-        "-Y",
-        ".sv",
-        "-l",
+    run_simulation(inputs, "top", tmp_path, tool=Simulator.VERILATOR, generate_only=True)
+    edam = json.loads((tmp_path / "edam.json").read_text())
+    assert edam["flow_options"]["verilator_options"] == [
+        f"+incdir+{tmp_path}",
+        "+define+WORD=8",
+        "+define+FAST",
+        "-v",
         str(lib),
         "-y",
         str(tmp_path),
@@ -578,7 +619,7 @@ def _check_vcs_project(folder: Path, root: Path, top: str, mode: str) -> None:
     "options",
     [{"args": "-access +rwc"}, {"run_args": ["+first\n+second"]}, {"single_unit": "true"}],
 )
-@pytest.mark.parametrize("tool", [Simulator.XCELIUM, Simulator.VCS])
+@pytest.mark.parametrize("tool", list(Simulator))
 def test_invalid_simulator_options_report_target(
     tmp_path: Path, options: dict[str, object], tool: Simulator
 ) -> None:

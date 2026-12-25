@@ -2,7 +2,6 @@
 
 from pathlib import Path
 from shutil import which
-from subprocess import run
 
 import pytest
 
@@ -13,7 +12,7 @@ from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
 from vectra._internal.rtl.inputs import source_list
-from vectra._internal.rtl.inputs import testbench_sources as resolve_benches
+from vectra._internal.rtl.tools.simulation import Simulator, run_simulation
 from vectra.api.recipes import PackageRecipe
 from vectra.testing import LocalServer
 
@@ -50,7 +49,6 @@ targets:
     assert source_list(catalog, recipe, target="synth").tops == ("macro",)
     local = source_list(catalog, recipe, target="sim")
     assert local.tops == ("macro_tb",) and local.files == (macro / "tb.sv",)
-    assert resolve_benches(catalog, recipe)["macro_tb"].files == (macro / "tb.sv",)
     published = catalog.publish(recipe)
     rtl = catalog.info(published.ref)
     assert rtl.ref == published.ref and rtl.source is None
@@ -89,9 +87,8 @@ targets:
 def test_macro_model_and_parameterized_soft_ip_under_consumer_mode_flags(
     catalog: Catalog, tmp_path: Path
 ) -> None:
-    iverilog, vvp = which("iverilog"), which("vvp")
-    if iverilog is None or vvp is None:
-        pytest.skip("Icarus Verilog is required for the RTL check")
+    if which("verilator") is None:
+        pytest.skip("Verilator is required for the RTL check")
 
     macro = git_repository(
         tmp_path / "macro",
@@ -156,16 +153,12 @@ module tb;
 endmodule
 """)
     recipe = locked_recipe(catalog, recipe_path)
-    executable = str(tmp_path / "simulation")
     for target, defines in (("synth", ()), ("sim", ("SIM",))):
         sources = source_list(catalog, recipe, "tb", target=target)
         assert sources.defines == defines
-        flags = [f"-D{define}" for define in sources.defines]
-        run(  # noqa: S603 - Execute the local simulator with fixture sources.
-            [iverilog, "-g2012", "-s", "tb", "-o", executable, *flags, *map(str, sources.files)],
-            check=True,
-        )
-        run([vvp, executable], check=True)  # noqa: S603 - Execute the compiled fixture.
+        folder = tmp_path / target
+        folder.mkdir()
+        run_simulation(sources, "tb", folder, tool=Simulator.VERILATOR, generate_only=False)
 
 
 @pytest.fixture

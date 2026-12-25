@@ -12,7 +12,8 @@ from rich.console import Console
 from .._internal.conan.lockfile import create_lockfile
 from .._internal.errors import InvalidPackage
 from .._internal.packages.catalog import Catalog
-from .._internal.rtl.inputs import BuildContext, source_list
+from .._internal.rtl.inputs import source_list
+from .._internal.rtl.model import BuildContext
 from ..api import PackageRecipe
 from ._completion import RtlTarget, RtlTop, _empty_build_context
 from ._init import RtlInitContext, initialize_project
@@ -112,7 +113,7 @@ def add_slang_command(
     ) -> None:
         """Run slang on the selected RTL without blackbox models."""
         with command_errors():
-            from .._internal.rtl.slang import run_slang
+            from .._internal.rtl.tools.slang import run_slang
 
             catalog = catalog_factory(ctx)
             inputs = source_list(

@@ -1,4 +1,4 @@
-"""Shared YAML parsing, RTL settings and command verbosity."""
+"""Shared YAML parsing and command verbosity."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from enum import Enum
 from pathlib import Path
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict
 
 
 class LogLevel(str, Enum):
@@ -62,14 +61,6 @@ def _read_yaml(path: Path) -> dict[str, object]:
     if not isinstance(data, dict):
         raise ValueError("Expected a mapping")
     return data
-
-
-class RtlOptions(BaseModel):
-    """Options for collecting source files across targets."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-    auto_incdirs: bool = False
-    sort_packages: bool = True
 
 
 @contextmanager

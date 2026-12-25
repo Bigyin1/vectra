@@ -1,4 +1,4 @@
-"""Load one checkout or release and prepare its selected File Sets."""
+"""Resolve an RTL project or dependency and expand each selected package."""
 
 from __future__ import annotations
 
@@ -13,15 +13,10 @@ from ....api import PackageRecipe
 from ... import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from ...errors import InvalidPackage
 from ...log_sections import error_detail, section, source_location
+from ...packages.catalog import Catalog
 from ...packages.graph import Graph
 from ...packages.records import Record, Ref
-from ..model import (
-    BuildContext,
-    SourceLayout,
-    SourceList,
-    SourceOrderBlock,
-    TargetOverride,
-)
+from ..model import BuildContext
 from ..sources.fileset import FileInputs, resolve_fileset
 from ..sources.manifest import SelectedTarget, SourcesManifest
 from ..sources.paths import SourcePaths
@@ -29,7 +24,7 @@ from ..sources.paths import SourcePaths
 log = logging.getLogger(__name__)
 
 
-def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSources:
+def working_sources(recipe: PackageRecipe, target: str | None) -> PackageSources:
     package_root = Path(recipe.recipe_folder).resolve()
     if recipe.track_sources:
         root = package_root
@@ -41,12 +36,12 @@ def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSourc
             raise InvalidPackage(f"RTL component {local.ref} requires {PACKAGED_SOURCES_MANIFEST}")
         root = path.parent.resolve()
         manifest = SourcesManifest.load(root, manifest_path=path)
-    return ComponentSources(root, manifest, target, recipe, package_root=package_root)
+    return PackageSources(root, manifest, target, recipe, package_root=package_root)
 
 
 def declared_sources(
     graph: Graph, record: Record, target: str | None, *, is_root: bool = False
-) -> ComponentSources:
+) -> PackageSources:
     native_recipe = graph.loaded_recipe(record.ref)
     recipe = native_recipe if isinstance(native_recipe, PackageRecipe) else None
     dependency = graph.dependency(record.ref)
@@ -56,7 +51,7 @@ def declared_sources(
     manifest = SourcesManifest.load(
         root, manifest_path=record.files.get(PACKAGED_SOURCES_MANIFEST), dependency=not is_root
     )
-    return ComponentSources(
+    return PackageSources(
         root,
         manifest,
         target,
@@ -71,14 +66,13 @@ def declared_sources(
 
 
 @dataclass(frozen=True)
-class ComponentSources:
+class PackageSources:
     root: Path
     manifest: SourcesManifest
     target: str | None
     recipe: PackageRecipe | None
     package_root: Path
     fixed_top: str | None = None
-    overrides: tuple[TargetOverride, ...] = ()
     auto_incdirs: bool | None = None
 
     @cached_property
@@ -110,57 +104,21 @@ class ComponentSources:
     def paths(self) -> SourcePaths:
         return SourcePaths(self.root, self._source_variables(), self.package_root)
 
-    def resolve(
+    def expand(
         self,
         ref: Ref,
         options: Mapping[str, str],
         context: BuildContext,
-    ) -> SourceList:
-        if log.isEnabledFor(logging.DEBUG) and self.manifest.filesets:
-            log.debug("Source manifest: %s", source_location(self.root / SOURCES_MANIFEST))
-        log.debug("Preparing source variables for %s", ref)
+    ) -> list[FileInputs]:
+        log.debug("Source manifest: %s", source_location(self.root / SOURCES_MANIFEST))
         paths = self.paths
-        inputs = self._inputs(paths, ref, options, context)
-        leaf = [item for item in inputs.values() if item.blackbox]
-        files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
-        return SourceList(
-            files=files,
-            target=self.configuration.name,
-            context=context,
-            incdirs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.incdirs)),
-            defines=tuple(self.configuration.definition.defines),
-            tops=(self.fixed_top,)
-            if self.fixed_top is not None
-            else tuple(self.configuration.definition.tops or ()),
-            vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
-            blackbox_incdirs=tuple(dict.fromkeys(p for item in leaf for p in item.incdirs)),
-            blackbox_files=tuple(dict.fromkeys(p for item in leaf for p in item.files)),
-            blackbox_vlibs=tuple(dict.fromkeys(p for item in leaf for p in item.vlibs)),
-            blackboxes=tuple(dict.fromkeys(n for item in inputs.values() for n in item.modules)),
-            excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
-            _layout=SourceLayout(
-                groups=tuple(
-                    SourceOrderBlock(item.files, ref, self.configuration.name, name, item.add)
-                    for name, item in inputs.items()
-                    if item.files
-                ),
-            ),
-        )
-
-    def _inputs(
-        self,
-        paths: SourcePaths,
-        ref: Ref,
-        options: Mapping[str, str],
-        context: BuildContext,
-    ) -> dict[str, FileInputs]:
-        result = {}
-        for name in self.configuration.filesets:
+        result = []
+        for name in dict.fromkeys(self.configuration.filesets):
             with section(log, "Resolving File Set %r in %s", name, ref):
                 definition = self.manifest.filesets[name]
                 selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
                 item = resolve_fileset(paths, definition, selectors, name=name)
-                result[name] = item
+                result.append(item)
                 log.debug(
                     "Files=%d exclusions=%d incdirs=%d vlibs=%d",
                     len(item.files),
@@ -169,3 +127,42 @@ class ComponentSources:
                     len(item.vlibs),
                 )
         return result
+
+
+def resolve_source_root(  # noqa: PLR0913 - Graph and target selection options.
+    catalog: Catalog,
+    project: PackageRecipe | Ref,
+    *,
+    input_name: str | None,
+    dev: bool,
+    target: str | None = None,
+    lockfile: Path | None = None,
+) -> tuple[Graph, Ref, PackageSources]:
+    """Load the selected RTL manifest before choosing a target or expanding file sets."""
+    if isinstance(project, Ref):
+        native = catalog._client.install(
+            requires=(str(project),),
+            lockfile=lockfile,
+            update=project.revision is None
+            and lockfile is None
+            and catalog._client.remote is not None,
+        )
+        graph = Graph(catalog, native)
+    else:
+        graph = Graph(
+            catalog, catalog.resolve(project, install=True, dev=dev), local=project._package_ref
+        )
+
+    if input_name is not None:
+        matches = [
+            dep.record
+            for dep, _, _ in graph.installation_inputs()
+            if dep.record.ref.package_name == input_name and "rtl" in dep.record.pkg_types
+        ]
+        if len(matches) != 1:
+            raise InvalidPackage(f"Expected one RTL input named {input_name}, found {len(matches)}")
+        record = matches[0]
+        return graph, record.ref, declared_sources(graph, record, target, is_root=True)
+    if isinstance(project, Ref):
+        return graph, graph.root_ref, declared_sources(graph, graph.record, target, is_root=True)
+    return graph, graph.root_ref, working_sources(project, target)

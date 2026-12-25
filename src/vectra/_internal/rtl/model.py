@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from enum import Enum
 from functools import cached_property
 from pathlib import Path
 
@@ -13,19 +12,6 @@ from typing_extensions import Self
 
 from ..errors import InvalidPackage
 from ..packages.records import Ref
-
-
-class RtlTarget(str, Enum):
-    """Standard RTL target names and their dependency selection conventions."""
-
-    LINT = "lint"
-    SYNTH = "synth"
-    FPGA = "fpga"
-    SIM = "sim"
-    VERIF = "verif"
-
-    def __str__(self) -> str:
-        return self.value
 
 
 class BuildContext(frozendict[str, str]):
@@ -61,29 +47,7 @@ class SourceOrderBlock:
     """One selected File Set with its inputs in original expansion order."""
 
     files: tuple[Path, ...]
-    component: Ref | None = None
-    target: str = ""
     fileset: str = ""
-    add: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class TargetOverride:
-    component: str
-    requested_by: str
-    requested: str
-    root_target: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class SourceLayout:
-    """Provenance before package sorting, shared by all top selections."""
-
-    groups: tuple[SourceOrderBlock, ...] = ()
-    root: Ref | None = None
-    library_owners: tuple[tuple[Path, Ref], ...] = ()
-    target_overrides: tuple[TargetOverride, ...] = ()
-    auto_incdirs_overrides: Mapping[str, bool] = field(default_factory=frozendict)
 
 
 @dataclass(frozen=True)
@@ -119,8 +83,8 @@ class SourceList:
     tools: Mapping[str, Mapping[str, object]] = field(
         default_factory=frozendict, kw_only=True, hash=False
     )
-    _layout: SourceLayout = field(
-        default_factory=SourceLayout, kw_only=True, repr=False, compare=False
+    groups: tuple[SourceOrderBlock, ...] = field(
+        default=(), kw_only=True, repr=False, compare=False
     )
 
     def __post_init__(self) -> None:

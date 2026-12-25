@@ -122,7 +122,7 @@ class FileInputs:
     files: tuple[Path, ...]
     incdirs: tuple[Path, ...]
     vlibs: tuple[Path, ...]
-    add: tuple[str, ...]
+    name: str
     excluded_files: tuple[Path, ...] = ()
     blackbox: bool = False
     modules: tuple[str, ...] = ()
@@ -153,7 +153,7 @@ def resolve_fileset(
         files,
         incdirs,
         libraries,
-        add,
+        name,
         tuple(omitted or ()),
         blackbox=definition.blackbox,
         modules=tuple(definition.modules) if files or libraries else (),

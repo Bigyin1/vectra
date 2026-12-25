@@ -60,7 +60,7 @@ Only the working recipe contributes [`test_requires`](recipes.md#dependency-scop
 | Commands | Development inputs |
 | --- | --- |
 | `install`, `rtl sources`, `rtl targets --input`, `tree`, `slang` | Off by default. Add `--dev`. |
-| `xcelium` and `vcs` (all modes) | On by default. Add `--no-dev` to skip. |
+| `xcelium`, `vcs` and `verilator` (all modes) | On by default. Add `--no-dev` to skip. |
 | `lock` | Included. Conan checks version conflicts. |
 | `publish` | Excluded from resolution and `conandata.yml` requirements. |
 
@@ -82,7 +82,7 @@ without active editables.
 ## Simulation
 
 Install `vectra[edalize]` to generate simulation projects. Running them
-requires Make and the chosen simulator. Both commands default to the `sim`
+requires Make and the chosen simulator. Simulation commands default to the `sim`
 target. Use `-t NAME` to change it. Select one top by name or omit it to run
 all declared tops in order.
 
@@ -91,6 +91,16 @@ all declared tops in order.
 | `vectra xcelium sim soc_tb` | `vectra vcs sim soc_tb` | Compile, elaborate and simulate. |
 | `vectra xcelium elab soc_tb` | `vectra vcs elab soc_tb` | Stop after compilation and elaboration. |
 | `vectra xcelium gui soc_tb` | `vectra vcs gui soc_tb` | Compile and start an interactive simulation. |
+
+For a SystemVerilog testbench, Verilator 5 can build and run a native
+executable with `--binary`. Install a C++ compiler alongside Verilator.
+Only the `sim` command is available for this simulator.
+
+```sh
+vectra verilator sim soc_tb
+vectra verilator sim soc_tb --generate-only
+make -B -C .vectra/verilator/soc_tb/sim
+```
 
 Use `--generate-only` to save the EDAM description and Edalize Makefile
 under `.vectra/<tool>/<top>/<mode>/` without starting Make or the simulator.
@@ -102,9 +112,10 @@ make -B -C .vectra/vcs/soc_tb/gui
 ```
 
 Set [per-target tool options](sources-yaml.md#rtl-settings) in `sources.yaml`.
-Both adapters require `single_unit: true` (the default). Vectra passes
+All three adapters require `single_unit: true` (the default). Vectra passes
 `args` at build time and `run_args` only for `sim` and `gui`.
 
+- Verilator reads `vectra_<top>.vc`, builds `V<top>` and runs it with `run_args`.
 - Xcelium uses `xrun.f` and runs the snapshot with `xrun -R`.
 - VCS uses Edalize's two-stage flow. One `vcs` invocation reads `vcs.f` and
   the ordered sources and builds `simv`. GUI mode adds `-debug_access+all`

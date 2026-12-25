@@ -6,9 +6,8 @@ from typing import Annotated
 
 import typer
 
-from .._internal import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from .._internal.errors import InvalidPackage
-from .._internal.rtl.resolution.resolver import resolve_source_root
+from .._internal.rtl.resolution.packages import resolve_source_root
 from .._internal.rtl.sources.manifest import SourcesManifest
 from ._options import DevOption, RecipeOption, catalog_for_context, command_errors
 
@@ -37,10 +36,9 @@ def targets(
             if "rtl" not in project.pkg_types:
                 raise InvalidPackage("Specify --input NAME to select an RTL input")
             ref = project._package_ref
-            path = recipe.resolve().parent / (
-                SOURCES_MANIFEST if project.track_sources else PACKAGED_SOURCES_MANIFEST
+            manifest = SourcesManifest.local(
+                recipe.resolve().parent, track_sources=project.track_sources
             )
-            manifest = SourcesManifest.load(path.parent, manifest_path=path)
         choices = {name: list(dict.fromkeys(t.tops or ())) for name, t in manifest.targets.items()}
         if as_json:
             typer.echo(json.dumps({"ref": str(ref), "targets": choices}))

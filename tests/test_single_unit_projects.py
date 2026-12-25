@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 
 from tests.rtl_corpus.projects import resolve
-from vectra._internal.rtl.inputs import sort_packages
 from vectra._internal.rtl.model import SourceOrderBlock
-from vectra._internal.rtl.slang import run_slang
+from vectra._internal.rtl.resolution.ordering import sort_packages
+from vectra._internal.rtl.tools.slang import run_slang
 
 
 @pytest.fixture(autouse=True)
@@ -98,17 +98,14 @@ def test_package_sort_respects_component_boundaries(tmp_path: Path) -> None:
         SourceOrderBlock((p1, p2)),
         SourceOrderBlock((top, p0)),
     )
-    mixed = replace(inputs, files=(p1, p2, top, p0), _layout=replace(inputs._layout, groups=blocks))
+    mixed = replace(inputs, files=(p1, p2, top, p0), groups=blocks)
     assert sort_packages(mixed).files == (p2, p1, p0, top)
 
     invalid = replace(
         inputs,
-        _layout=replace(
-            inputs._layout,
-            groups=(
-                SourceOrderBlock((top, p0)),
-                SourceOrderBlock((p1, p2)),
-            ),
+        groups=(
+            SourceOrderBlock((top, p0)),
+            SourceOrderBlock((p1, p2)),
         ),
     )
     # Even an incorrect split must keep both groups in the declared order.
@@ -131,7 +128,7 @@ def test_unavailable_testbench_header_cannot_supply_macro(
 
 
 def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path) -> None:
-    from vectra._internal.rtl.model import SourceLayout, SourceOrderBlock
+    from vectra._internal.rtl.model import SourceOrderBlock
 
     inputs = resolve(tmp_path, "soft-unit", "typed", size=8)
     directory = tmp_path / "links"
@@ -145,7 +142,7 @@ def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path
         inputs,
         files=links,
         package_files=(alias / "word_pkg.sv",),
-        _layout=SourceLayout(groups=(SourceOrderBlock(links[:1]), SourceOrderBlock(links[1:]))),
+        groups=(SourceOrderBlock(links[:1]), SourceOrderBlock(links[1:])),
     )
     ordered = sort_packages(linked)
     assert ordered.files[0] == alias / "reset.svh"

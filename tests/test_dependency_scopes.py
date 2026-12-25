@@ -228,9 +228,9 @@ def test_dft_reads_complete_macro_rtl_without_its_build_inputs(
     names = (rtl / "sources.f").read_text().splitlines()
     assert names == ["base.sv", "core.sv", "cpu.sv"]
     assert all((rtl / name).is_file() for name in names)
-    if compiler := shutil.which("iverilog"):
+    if compiler := shutil.which("verilator"):
         subprocess.run(  # noqa: S603
-            [compiler, "-g2012", "-t", "null", "-s", "cpu", "-f", "sources.f"],
+            [compiler, "--lint-only", "--top-module", "cpu", "-f", "sources.f"],
             cwd=rtl,
             check=True,
         )

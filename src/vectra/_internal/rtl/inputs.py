@@ -1,4 +1,4 @@
-"""Build ordered RTL source lists from local declarations and resolved components."""
+"""Build RTL source lists from working recipes and published packages."""
 
 from __future__ import annotations
 
@@ -10,17 +10,17 @@ from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
 
-from ..errors import InvalidPackage
+from ..log_sections import section
 from ..packages.records import Ref
-from .model import BuildContext, RtlTarget, SourceList
-from .ordering import sort_packages
+from .model import BuildContext, SourceList
 
+log = logging.getLogger(__name__)
 _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
     from ...api import PackageRecipe
-    from ..config import RtlOptions
     from ..packages.catalog import Catalog
+    from .sources.manifest import RtlOptions
 
 
 def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
@@ -51,50 +51,41 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     Set ``sort_packages`` to ``false`` in the root config to keep the declared order.
     Explicit ``config`` fields override the root source manifest.
     """
-    from .resolution.resolver import resolve_sources
+    # Keep importing this entry point independent of Conan and Pydantic.
+    from .resolution.assemble import assemble
+    from .resolution.packages import resolve_source_root
+    from .resolution.targets import select_packages
 
     with _source_timing():
-        return resolve_sources(
-            catalog,
-            project,
-            top,
-            target,
-            context=context,
-            exclude_macros=exclude_macros,
-            config=config,
-            lockfile=lockfile,
-            input_name=input_name,
-            dev=dev,
+        graph, ref, root = resolve_source_root(
+            catalog, project, target=target, input_name=input_name, dev=dev, lockfile=lockfile
         )
-
-
-def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
-    catalog: Catalog,
-    project: PackageRecipe,
-    module: str | None = None,
-    *,
-    target: str = RtlTarget.SIM,
-    context: BuildContext = _DEFAULT_CONTEXT,
-    config: RtlOptions | None = None,
-) -> dict[str, SourceList]:
-    """Prepare one invocation per local testbench, using the sim target by default.
-
-    With no explicit module, use the selected target's tops from sources.yaml. An explicit
-    ``None`` target raises ``InvalidPackage``. Use the same root config as for ``source_list``.
-    """
-    if target is None:
-        raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
-    inputs = source_list(
-        catalog, project, module, target=target, context=context, config=config, dev=True
-    )
-    if not inputs.tops:
-        raise InvalidPackage(f"Select a testbench top for {project._package_ref}")
-    return {name: replace(inputs, tops=(name,)) for name in inputs.tops}
+        manifest = root.manifest
+        if config is not None:
+            manifest = manifest.model_copy(update=config.model_dump(exclude_unset=True))
+        root = replace(root, manifest=manifest, fixed_top=top)
+        log.debug(
+            "RTL resolution: sort_packages=%s auto_incdirs=%s",
+            manifest.sort_packages,
+            manifest.auto_incdirs,
+        )
+        log.debug("RTL build context for %s: %s", ref, dict(context))
+        with section(log, "Resolve RTL components for %s", ref):
+            selections, macros = select_packages(graph, ref, root, exclude_macros=exclude_macros)
+            sources = assemble(graph, ref, selections, macros, context=context)
+        log.info(
+            "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d)",
+            len(sources.files),
+            len(sources.incdirs),
+            len(sources.vlibs),
+        )
+        if sources.tops:
+            log.info("Selected RTL tops: %s", ", ".join(sources.tops))
+        return sources
 
 
 @contextmanager
 def _source_timing() -> Iterator[None]:
-    log = logging.getLogger(__name__)
     start = perf_counter()
     try:
         yield
@@ -102,13 +93,3 @@ def _source_timing() -> Iterator[None]:
         log.info("RTL resolution stopped after %.1f ms", (perf_counter() - start) * 1000)
         raise
     log.info("RTL inputs prepared in %.1f ms", (perf_counter() - start) * 1000)
-
-
-__all__ = [
-    "BuildContext",
-    "RtlTarget",
-    "SourceList",
-    "sort_packages",
-    "source_list",
-    "testbench_sources",
-]

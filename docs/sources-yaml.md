@@ -24,7 +24,7 @@ targets:
 
 - Declare only the targets you use. With one target, `vectra rtl sources`
   and `vectra slang` select it automatically. With several, pass `-t NAME`.
-  Xcelium and VCS request `sim` unless you pass another target.
+  Simulation commands request `sim` unless you pass another target.
 - Use `-t sim` in this example to include the testbench. Add
   [`--dev`](cli.md#development-dependencies) for verification packages.
 - **List tops explicitly.** Simulation and Slang need a top. A positional
@@ -56,17 +56,20 @@ targets:
       xcelium:
         args: ["-access", "+rwc"]
         run_args: ["+seed=42"]
+      verilator:
+        args: ["--assert"]
+        run_args: ["+seed=42"]
       vcs:
         args: ["-timescale=1ns/1ps"]
         run_args: ["+seed=42"]
 ```
 
 - `single_unit` defaults to `true` independently for each built-in tool.
-  Xcelium and VCS require `true`. In this example only Slang compiles files separately.
+  All three simulators require `true`. In this example only Slang compiles files separately.
 - `slang.tool_cwd` defaults to the invocation directory (`.`). Slang searches
   it before include directories. Use `null` for source-relative lookup.
 - List arguments as strings. [Slang](cli.md#slang) uses `slang.args`.
-  [Xcelium and VCS](cli.md#simulation) read `args` for compilation and elaboration
+  [Xcelium, VCS and Verilator](cli.md#simulation) read `args` for compilation and elaboration
   and `run_args` for the simulation step of `sim` and `gui`. Each simulator
   reads only its own entry under `tools`.
 - `vectra rtl sources --format yaml` exports the declared `tools` mapping,
@@ -212,6 +215,7 @@ filesets:
           default: {}
           cadence: {add: [models/cadence]}
           synopsys: {add: [models/synopsys]}
+          verilator: {}
 targets:
   verif: {filesets: [models]}
 ```
@@ -220,7 +224,7 @@ Declare each selector once per File Set. Quote numeric keys. Use `{}` for
 a case that adds nothing. The `default` context case applies only when the
 field is absent. A supplied value must match a case.
 
-`vectra xcelium` sets `eda_vendor` to `cadence` and `vectra vcs` sets it to
-`synopsys`, including for `--generate-only`. The selection applies to the
+The simulators set `eda_vendor` to `cadence` (Xcelium), `synopsys` (VCS)
+or `verilator` (Verilator), including for `--generate-only`. The selection applies to the
 working recipe and all its RTL dependencies without changing Conan package IDs.
 `vectra rtl sources` leaves the vendor unset and uses the `default` case above.

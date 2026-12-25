@@ -16,12 +16,14 @@ import yaml  # type: ignore[import-untyped]
 
 from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
-from vectra._internal.config import RtlOptions
 from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
-from vectra._internal.rtl.inputs import SourceList, sort_packages, source_list
-from vectra._internal.rtl.slang import run_slang
+from vectra._internal.rtl.inputs import source_list
+from vectra._internal.rtl.model import SourceList
+from vectra._internal.rtl.resolution.ordering import sort_packages
+from vectra._internal.rtl.sources.manifest import RtlOptions
+from vectra._internal.rtl.tools.slang import run_slang
 from vectra.api.recipes import PackageRecipe
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home

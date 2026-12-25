@@ -11,14 +11,14 @@ import pytest
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.sandbox import Sandbox
-from vectra._internal.config import RtlOptions
 from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
 from vectra._internal.packages.workspace import Workspace
 from vectra._internal.rtl import inputs as rtl
-from vectra._internal.rtl.slang import run_slang
-from vectra._internal.rtl.sources.manifest import SourcesManifest
+from vectra._internal.rtl.model import BuildContext
+from vectra._internal.rtl.sources.manifest import RtlOptions, SourcesManifest
+from vectra._internal.rtl.tools.slang import run_slang
 from vectra.api.recipes import PackageRecipe
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -139,13 +139,12 @@ def test_manual_order_preserves_files_and_tracks_explicit_exclusions(
     assert design.excluded_files == (recipe.lockfile.parent / "rtl/model.sv",)
     assert all(not path.name.startswith("tb_") for path in design.files)
 
-    benches = rtl.testbench_sources(catalog, recipe, config=MANUAL_ORDER)
-    assert set(benches) == {"tb_a", "tb_b"}
-    for inputs in benches.values():
-        assert set(inputs.excluded_files) == {
-            recipe.lockfile.parent / path
-            for path in ("rtl/implementation.sv", "pkg/a_pkg.sv", "tb/unused.sv")
-        }
+    simulation = rtl.source_list(catalog, recipe, target="sim", dev=True, config=MANUAL_ORDER)
+    assert set(simulation.tops) == {"tb_a", "tb_b"}
+    assert set(simulation.excluded_files) == {
+        recipe.lockfile.parent / path
+        for path in ("rtl/implementation.sv", "pkg/a_pkg.sv", "tb/unused.sv")
+    }
 
 
 def test_single_unit_tracks_only_selected_files_excluded_by_glob_or_directory(
@@ -324,13 +323,13 @@ targets:
         },
     )
     recipe = locked_recipe(catalog, path)
-    context = rtl.BuildContext(model="gate")
+    context = BuildContext(model="gate")
     inputs = rtl.source_list(catalog, recipe, context=context, config=MANUAL_ORDER)
-    assert [tuple(p.name for p in block.files) for block in inputs._layout.groups] == [
+    assert [tuple(p.name for p in block.files) for block in inputs.groups] == [
         ("a.svh", "b.svh", "extra.sv", "top.sv", "words.sv"),
     ]
     ordered = rtl.source_list(catalog, recipe, context=context)
-    assert ordered._layout.groups == inputs._layout.groups
+    assert ordered.groups == inputs.groups
     assert ordered.files == (root / "words.sv", *inputs.files[:-1])
 
 
@@ -369,7 +368,7 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
     monkeypatch.chdir(workspace.path.parent)
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path), config=MANUAL_ORDER)
     assert inputs.files == (shared, library / "library.sv", root / "top.sv")
-    assert [block.files for block in inputs._layout.groups] == [
+    assert [block.files for block in inputs.groups] == [
         (shared, library / "library.sv"),
         (root / "top.sv",),
     ]
@@ -520,7 +519,7 @@ targets: {synth: {filesets: [rtl], tops: [top]}}
     inputs = rtl.source_list(
         catalog,
         locked_recipe(catalog, path),
-        context=rtl.BuildContext(eda_vendor="cadence"),
+        context=BuildContext(eda_vendor="cadence"),
         config=RtlOptions.model_validate({"auto_incdirs": True}),
     )
     assert inputs.files == (
@@ -743,7 +742,7 @@ targets:
     assert sim.files == common.files
     assert sim.incdirs == (root / "manual", root / "tb/headers")
     cadence = rtl.source_list(
-        catalog, recipe, target="sim", context=rtl.BuildContext(eda_vendor="cadence")
+        catalog, recipe, target="sim", context=BuildContext(eda_vendor="cadence")
     )
     assert cadence.incdirs == (root / "manual", root / "vendor", root / "tb/headers")
     assert rtl.source_list(catalog, recipe, target="fpga").incdirs == (root / "manual",)
@@ -794,8 +793,7 @@ targets:
     sim = rtl.source_list(catalog, recipe, target="sim")
     assert sim.files == (*common.files, root / "tb/options.svh")
     assert sim.incdirs == ()
-    benches = rtl.testbench_sources(catalog, recipe, module="top")
-    assert benches["top"].files == sim.files
+    assert rtl.source_list(catalog, recipe, "top", target="sim", dev=True).files == sim.files
 
 
 def test_package_sorting_respects_interleaved_header_filesets(tmp_path: Path) -> None:
@@ -863,11 +861,9 @@ def test_target_edits_sources_and_can_provide_multiple_tops(
     assert sim.tops == ("tb_b", "tb_a")
     assert sim.defines == ("COMMON", "SIM")
 
-    benches = rtl.testbench_sources(catalog, recipe)
-    assert tuple(benches) == ("tb_b", "tb_a")
-    assert tuple(sources.tops for sources in benches.values()) == (("tb_b",), ("tb_a",))
-    assert all(sources.files == sim.files for sources in benches.values())
-    assert tuple(rtl.testbench_sources(catalog, recipe, "tb_a")) == ("tb_a",)
+    selected = rtl.source_list(catalog, recipe, "tb_a", target="sim", dev=True)
+    assert selected.tops == ("tb_a",)
+    assert selected.files == sim.files
 
 
 def test_target_replacement_controls_discovered_packages(
@@ -1184,7 +1180,7 @@ targets:
     <<: *common
     defines: [SIM]
 """)
-    selected = SourcesManifest.load(tmp_path).select(rtl.RtlTarget.SIM).definition
+    selected = SourcesManifest.load(tmp_path).select("sim").definition
     assert selected.defines == ["SIM"]
     assert selected.tops == ["tb"]
 
@@ -1280,7 +1276,7 @@ targets:
     (root / "vendor/alias.v").symlink_to("legacy/hidden.v")
     recipe = locked_recipe(catalog, path)
     generic = rtl.source_list(catalog, recipe)
-    cadence = rtl.source_list(catalog, recipe, context=rtl.BuildContext(eda_vendor="cadence"))
+    cadence = rtl.source_list(catalog, recipe, context=BuildContext(eda_vendor="cadence"))
 
     assert generic.vlibs == (root / "vendor/search", root / "vendor/common.v")
     assert cadence.vlibs == (root / "vendor/search", root / "vendor/cadence/cell.v")
@@ -1572,20 +1568,20 @@ targets: {verif: {filesets: [models, wrappers]}}
         root / "generic.sv",
         root / "wrapper.sv",
     )
-    context = rtl.BuildContext(eda_vendor="vendor", simulation_mode="gate")
+    context = BuildContext(eda_vendor="vendor", simulation_mode="gate")
     assert rtl.source_list(catalog, recipe, target="verif", context=context).files == (
         root / "vendor.sv",
         root / "gate_checks.sv",
         root / "wrapper.sv",
     )
-    unknown = rtl.BuildContext(eda_vendor="vendor", simulation_mode="unknown")
+    unknown = BuildContext(eda_vendor="vendor", simulation_mode="unknown")
     with pytest.raises(InvalidPackage, match=r"simulation_mode.*has no case for 'unknown'"):
         rtl.source_list(catalog, recipe, target="verif", context=unknown)
 
 
 def test_build_context_snapshots_options() -> None:
     defaults = {"eda_vendor": "cadence", "simulation_mode": "rtl"}
-    context = rtl.BuildContext(defaults, simulation_mode="gate")
+    context = BuildContext(defaults, simulation_mode="gate")
     defaults["eda_vendor"] = "synopsys"
     assert dict(context) == {"eda_vendor": "cadence", "simulation_mode": "gate"}
     assert deepcopy(context) == context
@@ -1594,7 +1590,7 @@ def test_build_context_snapshots_options() -> None:
 @pytest.mark.parametrize("options", [{"": "gate"}, {"simulation_mode": ""}])
 def test_build_context_rejects_empty_names_or_values(options: dict[str, str]) -> None:
     with pytest.raises(InvalidPackage, match="non-empty name and value"):
-        rtl.BuildContext(**options)
+        BuildContext(**options)
 
 
 @pytest.mark.conan_remote
@@ -1639,7 +1635,7 @@ targets: {verif: {filesets: [models]}}
     )
     git_upstream(root, tmp_path / "cells.git")
     recipe = locked_recipe(publisher, root / "conanfile.py", commit=True)
-    context = rtl.BuildContext(eda_vendor="custom")
+    context = BuildContext(eda_vendor="custom")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["7t.sv", "custom.sv"]
     first = publisher.publish(recipe)
@@ -1672,18 +1668,18 @@ targets: {verif: {filesets: [models]}}
     assert [file.name for file in selected.files] == ["9t.sv", "custom.sv"]
     for vendor, model in (("custom", "custom.sv"), ("other", "other.sv")):
         sources = rtl.source_list(
-            publisher, project, target="verif", context=rtl.BuildContext(eda_vendor=vendor)
+            publisher, project, target="verif", context=BuildContext(eda_vendor=vendor)
         )
         assert [file.name for file in sources.files] == ["9t.sv", model, "top.sv"]
     generic = rtl.source_list(
-        publisher, project, target="verif", context=rtl.BuildContext(eda_vendor="generic")
+        publisher, project, target="verif", context=BuildContext(eda_vendor="generic")
     )
     assert [file.name for file in generic.files] == ["9t.sv", "top.sv"]
     with pytest.raises(InvalidPackage, match=r"eda_vendor.*is missing"):
         rtl.source_list(publisher, project, target="verif")
     with pytest.raises(InvalidPackage, match=r"eda_vendor.*has no case"):
         rtl.source_list(
-            publisher, project, target="verif", context=rtl.BuildContext(eda_vendor="unsupported")
+            publisher, project, target="verif", context=BuildContext(eda_vendor="unsupported")
         )
 
 
@@ -2030,10 +2026,8 @@ def test_macro_benches_share_preprocessing_and_ordering(tmp_path: Path) -> None:
     recipe = locked_recipe(catalog, path)
     assert "rtl" in recipe.pkg_types
     with patch("pyslang.driver.Driver", wraps=Driver) as driver:
-        benches = rtl.testbench_sources(catalog, recipe)
+        inputs = rtl.source_list(catalog, recipe, target="sim", dev=True)
     driver.assert_not_called()
-    assert tuple(benches) == ("one", "two")
-    for top, inputs in benches.items():
-        assert inputs.tops == (top,)
-        assert inputs.files == (root / "lib.sv", root / "bench.sv")
-        assert run_slang(inputs)
+    assert inputs.tops == ("one", "two")
+    assert inputs.files == (root / "lib.sv", root / "bench.sv")
+    assert run_slang(inputs)

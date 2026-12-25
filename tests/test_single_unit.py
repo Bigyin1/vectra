@@ -7,8 +7,9 @@ from sys import modules
 import pytest
 
 from vectra._internal.errors import InvalidPackage
-from vectra._internal.rtl.inputs import SourceList, sort_packages
-from vectra._internal.rtl.slang import run_slang
+from vectra._internal.rtl.model import SourceList
+from vectra._internal.rtl.resolution.ordering import sort_packages
+from vectra._internal.rtl.tools.slang import run_slang
 
 
 @pytest.fixture(autouse=True)

@@ -11,8 +11,10 @@ import pytest
 from tests.helpers import MANUAL_ORDER, locked_recipe
 from tests.rtl_corpus.projects import materialize, resolve
 from vectra._internal.packages.catalog import Catalog
-from vectra._internal.rtl.inputs import SourceList, sort_packages, source_list
-from vectra._internal.rtl.slang import run_slang
+from vectra._internal.rtl.inputs import source_list
+from vectra._internal.rtl.model import SourceList
+from vectra._internal.rtl.resolution.ordering import sort_packages
+from vectra._internal.rtl.tools.slang import run_slang
 from vectra.testing.configuration import configured_home
 
 pytestmark = pytest.mark.rtl_corpus

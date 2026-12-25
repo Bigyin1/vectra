@@ -7,8 +7,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from tests.fixture_git import write_files
-from vectra._internal.rtl.model import SourceLayout, SourceList, SourceOrderBlock
-from vectra._internal.rtl.ordering import sort_packages
+from vectra._internal.rtl.model import SourceList, SourceOrderBlock
+from vectra._internal.rtl.resolution.ordering import sort_packages
 
 
 @st.composite
@@ -43,8 +43,8 @@ def test_packages_precede_consumers_within_their_fileset(
         group = tuple(data.draw(st.permutations([*modules.values(), *packages])))
         prelude = root / "defs.svh"
         prelude.write_text("`define WIDTH 4\n")
-        layout = SourceLayout(groups=(SourceOrderBlock((prelude,)), SourceOrderBlock(group)))
-        inputs = SourceList((prelude, *group), "synth", _layout=layout)
+        groups = (SourceOrderBlock((prelude,)), SourceOrderBlock(group))
+        inputs = SourceList((prelude, *group), "synth", groups=groups)
         ordered = sort_packages(inputs)
         assert ordered.files == (
             prelude,

@@ -15,9 +15,10 @@ from .._internal.packages.install import install
 from .._internal.packages.lookup import StoredPackage
 from .._internal.packages.records import Ref
 from .._internal.rtl.formats import as_yaml, file_list
-from .._internal.rtl.inputs import BuildContext, source_list
-from .._internal.rtl.model import SourceList
-from .._internal.rtl.simulation import SimulationMode, Simulator, run_simulation
+from .._internal.rtl.inputs import source_list
+from .._internal.rtl.model import BuildContext, SourceList
+from .._internal.rtl.tools.edam import SimulationMode
+from .._internal.rtl.tools.simulation import Simulator, run_simulation
 from ._completion import RtlTarget, RtlTop
 from ._options import (
     DevOption,
@@ -212,10 +213,10 @@ def _run_tops(
         typer.echo(folder)
 
 
-for simulator in (Simulator.XCELIUM, Simulator.VCS):
+for simulator in Simulator:
     commands = typer.Typer(
         no_args_is_help=True, help=f"Run RTL simulations with {simulator.label}."
     )
-    for mode in SimulationMode:
+    for mode in simulator.modes:
         _add_simulation_mode(commands, simulator, mode)
     app.add_typer(commands, name=simulator.key)

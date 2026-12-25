@@ -4,8 +4,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from shlex import join
 
-from ..errors import InvalidPackage
-from .model import SourceList
+from ...errors import InvalidPackage
+from ..model import SourceList
 
 
 def _literal(path: Path) -> str:
@@ -16,7 +16,7 @@ def _literal(path: Path) -> str:
 
 
 def _arguments(sources: SourceList, extra: Sequence[str]) -> list[str]:
-    from .sources.tools import SlangOptions
+    from ..sources.tool_options import SlangOptions
 
     settings = SlangOptions.for_target(sources, "slang")
     args = ["--single-unit"] if settings.single_unit else []
