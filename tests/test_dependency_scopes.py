@@ -236,6 +236,41 @@ def test_dft_reads_complete_macro_rtl_without_its_build_inputs(
         )
 
 
+def test_rtl_targets_follow_the_consumer_graph_without_an_inputs_file(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _rtl(env, "base", manifest="targets: {sim: {tops: [tb]}, synth: {}}\n")
+    _rtl(env, "core", "base")
+    _rtl(env, "vip")
+    recipe = _stage(
+        env,
+        "report",
+        "    requires = 'demo.core/1.0'\n    test_requires = 'demo.vip/1.0'\n",
+    )
+    reader = env.new_catalog()
+    snapshot = recipe.parent / ".vectra/inputs.yaml"
+    args = ("rtl", "targets", "--json", "--input")
+    result = json.loads(_command(reader, recipe, *args, "demo.base"))
+    assert result["ref"].startswith("demo.base/1.0#")
+    assert result["targets"] == {"sim": ["tb"], "synth": []}
+    assert not snapshot.exists()
+
+    snapshot.parent.mkdir(exist_ok=True)
+    stale = "inputs: {rtl: [{name: demo.base, ref: demo.base/0.1, source: /stale}]}\n"
+    snapshot.write_text(stale)
+    assert json.loads(_command(reader, recipe, *args, "demo.base")) == result
+    assert snapshot.read_text() == stale
+
+    missing = CliRunner().invoke(
+        app, ["--conan-home", str(reader._client.home), *args, "demo.vip", "--recipe", str(recipe)]
+    )
+    assert missing.exit_code == 1
+    assert "Expected one RTL input named demo.vip, found 0" in missing.output
+    vip = json.loads(_command(reader, recipe, *args, "demo.vip", "--dev"))
+    assert vip["targets"] == {"verif": []}
+
+
 def test_private_rtl_is_available_to_dft_but_skipped_for_its_consumer(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:

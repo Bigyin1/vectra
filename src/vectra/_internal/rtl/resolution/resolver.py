@@ -43,20 +43,9 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     dev: bool = False,
 ) -> SourceList:
     """Resolve the target and collect its inputs in declaration order."""
-    if isinstance(project, Ref):
-        native = catalog._client.install(
-            requires=(str(project),),
-            lockfile=lockfile,
-            update=project.revision is None
-            and lockfile is None
-            and catalog._client.remote is not None,
-        )
-        graph = Graph(catalog, native)
-    else:
-        graph = Graph(
-            catalog, catalog.resolve(project, install=True, dev=dev), local=project._package_ref
-        )
-    ref, root = _source_root(graph, project, input_name, target)
+    graph, ref, root = resolve_source_root(
+        catalog, project, target=target, input_name=input_name, dev=dev, lockfile=lockfile
+    )
     if config is not None:
         manifest = root.manifest.model_copy(update=config.model_dump(exclude_unset=True))
         root = replace(root, manifest=manifest)
@@ -104,9 +93,30 @@ def _collect_sources(
     return prepare_inputs(sources, sort_packages=options.sort_packages)
 
 
-def _source_root(
-    graph: Graph, project: PackageRecipe | Ref, input_name: str | None, target: str | None
-) -> tuple[Ref, ComponentSources]:
+def resolve_source_root(  # noqa: PLR0913 - Same graph and selection options as resolve_sources.
+    catalog: Catalog,
+    project: PackageRecipe | Ref,
+    *,
+    input_name: str | None,
+    dev: bool,
+    target: str | None = None,
+    lockfile: Path | None = None,
+) -> tuple[Graph, Ref, ComponentSources]:
+    """Load the selected RTL manifest before choosing a target or expanding file sets."""
+    if isinstance(project, Ref):
+        native = catalog._client.install(
+            requires=(str(project),),
+            lockfile=lockfile,
+            update=project.revision is None
+            and lockfile is None
+            and catalog._client.remote is not None,
+        )
+        graph = Graph(catalog, native)
+    else:
+        graph = Graph(
+            catalog, catalog.resolve(project, install=True, dev=dev), local=project._package_ref
+        )
+
     if input_name is not None:
         matches = [
             dep.record
@@ -116,10 +126,10 @@ def _source_root(
         if len(matches) != 1:
             raise InvalidPackage(f"Expected one RTL input named {input_name}, found {len(matches)}")
         record = matches[0]
-        return record.ref, declared_sources(graph, record, target, is_root=True)
+        return graph, record.ref, declared_sources(graph, record, target, is_root=True)
     if isinstance(project, Ref):
-        return graph.root_ref, declared_sources(graph, graph.record, target, is_root=True)
-    return graph.root_ref, working_sources(project, target)
+        return graph, graph.root_ref, declared_sources(graph, graph.record, target, is_root=True)
+    return graph, graph.root_ref, working_sources(project, target)
 
 
 def _resolve_components(

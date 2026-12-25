@@ -49,9 +49,9 @@ export class Client {
         return data;
     }
 
-    async targets(signal: AbortSignal, input?: string) {
+    async targets(signal: AbortSignal, input?: { name: string; dev: boolean }) {
         const args = [...this.globalArgs, 'rtl', 'targets', '--json'];
-        if (input) { args.push('--input', input); }
+        if (input) { args.push('--input', input.name, input.dev ? '--dev' : '--no-dev'); }
         const data = await this.read<{ref: string; targets: Targets}>(this.programs.vectra, args, signal);
         if (!data.ref || !data.targets || !Object.values(data.targets).every(Array.isArray)) {
             throw new Error('Expected RTL declarations from vectra rtl targets --json.');

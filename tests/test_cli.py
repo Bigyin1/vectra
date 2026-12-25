@@ -196,29 +196,6 @@ def test_rtl_targets_without_install_or_generated_files(
     assert runner.invoke(app, args).stdout.splitlines() == ["smoke tb tb2", "build"]
 
 
-def test_rtl_targets_for_an_installed_input(tmp_path: Path) -> None:
-    from vectra.tools.main import app
-
-    recipe = tmp_path / "conanfile.py"
-    recipe.touch()
-    args = ["rtl", "targets", "--recipe", str(recipe), "--input", "demo.cpu", "--json"]
-    missing = runner.invoke(app, args)
-    assert missing.exit_code == 1
-    assert "vectra install" in missing.output
-    entry = {"ref": "demo.cpu/1.0#abcd", "name": "demo.cpu", "source": str(tmp_path / "cpu")}
-    write_files(
-        tmp_path,
-        {
-            ".vectra/inputs.yaml": yaml.safe_dump({"inputs": {"rtl": [entry]}}),
-            "sources.yaml": "targets: {sim: {}}\n",
-            "cpu/sources.yaml": "targets: {synth: {tops: [cpu]}}\n",
-        },
-    )
-    result = runner.invoke(app, args)
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == {"ref": entry["ref"], "targets": {"synth": ["cpu"]}}
-
-
 def test_slang_completes_packaged_targets_and_tops_without_a_catalog(tmp_path: Path) -> None:
     app = typer.Typer(callback=lambda: None)
     add_slang_command(app, catalog_factory=lambda _: unavailable_catalog())

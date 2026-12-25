@@ -321,9 +321,15 @@ class Explorer {
             if (!input || signal.aborted) { return; }
             const ref = choices.get(input);
             if (!ref || (inputRef && ref !== inputRef)) { throw new Error('Refresh the dependency tree and select the input again.'); }
-            const target = await inputTarget(client, ref, signal, this.log);
-            if (target === undefined || signal.aborted) { return; }
-            settings = { ...settings, target: target.trim() };
+            try {
+                const target = await inputTarget(client, ref, settings.dev, signal);
+                if (!target || signal.aborted) { return; }
+                settings = { ...settings, target };
+            } catch (error) {
+                if (signal.aborted) { return; }
+                this.log.appendLine(message(error));
+                throw error;
+            }
         } else if (tool !== 'lock' && tool !== 'install') {
             const targets = this.targets;
             if (!targets) { throw new Error('Check sources.yaml and refresh the recipe. See Vectra Output.'); }

@@ -4,8 +4,7 @@ Use the Vectra activity bar icon to inspect a hardware project, switch
 between Conan recipes, and run tools from the selected recipe directory.
 The extension requires a trusted workspace, VS Code 1.108 or newer and
 a Vectra CLI with `tree --json`, `requirements --json` and `rtl targets --json`.
-Install the CLI from the same
-checkout as the extension.
+Install the CLI from the same checkout as the extension.
 
 ## Getting started
 
@@ -27,9 +26,9 @@ checkout as the extension.
   **Elab** and **GUI**. The play button follows the same menu.
 - **Dependencies** shows the resolved tree. Hover to see complete references.
   Right-click a direct or transitive RTL input and choose **Export RTL File List…**
-  to save its `.f` file. The picker reads the installed input's targets when
-  the revision matches. Otherwise, enter a target manually or leave the field
-  empty for a single target. The picker never runs an install.
+  to save its `.f` file. The picker resolves the input through Conan using
+  the selected recipe's lockfile and **Dev inputs** setting. This can fetch
+  missing packages and sources. If the revision changed, refresh the tree.
 - **Packages** searches installed and published versions. Use the versions
   button on a dependency to search its name and mark its selected revision.
 

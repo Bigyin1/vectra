@@ -18,7 +18,7 @@ With `--input` it skips target and top suggestions to avoid fetching dependencie
 | `vectra tree` | Show scopes and options without installing binaries. Use `--json` for editor integration. |
 | `vectra --remote NAME requirements demo.cpu/1.0` | Show direct dependencies recorded at publication. Use `--no-remote` instead of `--remote NAME` for the local cache. |
 | `vectra install` | Write [`inputs.yaml`](recipes.md#dependency-installation) without generating RTL file lists. Use `--output-dir` to change the directory. |
-| `vectra rtl targets --json` | List declared targets and tops without installing inputs. |
+| `vectra rtl targets --json` | List local targets and tops without installing inputs. |
 | `vectra rtl sources -t synth -o sources.f` | Write the file list. Omit `-o` for stdout or use `--format yaml` for scripts. |
 | `vectra rtl sources --input demo.soc -t synth -o soc.f` | Select a direct or transitive RTL input with the consumer's Conan options. |
 | `vectra --remote NAME publish` | Publish the checkout or prepared files. |
@@ -48,8 +48,10 @@ and packages without published artifacts have an empty `artifacts` object.
 Use `--json` for a result such as
 `{"ref":"demo.cpu/1.0","targets":{"sim":["cpu_tb"],"synth":[]}}`.
 The command reads the working source manifest without resolving dependencies.
-With `--input demo.cpu` it reads the source path and reference from the last
-`.vectra/inputs.yaml`. Run `vectra install` to refresh that snapshot.
+With `--input demo.cpu` it resolves the same Conan graph as `rtl sources --input`
+and reads the selected package's manifest. This can fetch missing packages
+and Git sources. No prior `vectra install` is needed. The command leaves
+`.vectra/inputs.yaml` untouched.
 
 ## Development dependencies
 
@@ -57,7 +59,7 @@ Only the working recipe contributes [`test_requires`](recipes.md#dependency-scop
 
 | Commands | Development inputs |
 | --- | --- |
-| `install`, `rtl sources`, `tree`, `slang` | Off by default. Add `--dev`. |
+| `install`, `rtl sources`, `rtl targets --input`, `tree`, `slang` | Off by default. Add `--dev`. |
 | `xcelium sim`, `xcelium elab`, `xcelium gui` | On by default. Add `--no-dev` to skip. |
 | `lock` | Included. Conan checks version conflicts. |
 | `publish` | Excluded from resolution and `conandata.yml` requirements. |

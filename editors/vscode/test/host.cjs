@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const { join } = require('node:path');
 const vscode = require('vscode');
 const { Client } = require('../out/client');
+const { inputTarget } = require('../out/pickers');
 const { dependencyItem, recipeItems } = require('../out/views');
 const { packageSource } = require('../out/packages');
 
@@ -141,6 +142,15 @@ exports.run = async () => {
     assert.deepEqual(rtl.root.pkg_types, ['rtl', 'soft-ip']);
     const { targets } = await client.targets(signal);
     assert.deepEqual(targets, {synth: []});
+    const vip = {
+        targets: async (abort, input) => {
+            assert.equal(abort, signal);
+            assert.deepEqual(input, {name: 'lab.vip', dev: true});
+            return {ref: 'lab.vip/1.0#aaa', targets: {verif: ['vip_tb']}};
+        },
+    };
+    assert.equal(await inputTarget(vip, 'lab.vip/1.0#aaa', true, signal), 'verif');
+    await assert.rejects(inputTarget(vip, 'lab.vip/1.0#old', true, signal), /Refresh the recipe/);
     const rows = recipeItems(file, ['sources.yaml'], rtl, {dev: true, target: 'synth'}, targets);
     const configRows = rows.find(item => item.label === 'Configuration').children;
     assert.deepEqual(configRows.map(item => item.command.command),

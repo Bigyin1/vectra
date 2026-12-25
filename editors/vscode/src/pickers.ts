@@ -30,21 +30,16 @@ export async function chooseTop(target: string, tops: string[], current?: string
     return (await window.showQuickPick(choices, { title: 'Choose top for ' + target }))?.name;
 }
 
-export async function inputTarget(client: Client, ref: string, signal: AbortSignal, log: vscode.OutputChannel) {
-    const input = ref.split('/')[0];
-    try {
-        const data = await client.targets(signal, input);
-        if (signal.aborted) { return; }
-        if (data.ref === ref) { return chooseTarget(data.targets, undefined, input); }
-    } catch (error) {
-        if (signal.aborted) { return; }
-        log.appendLine(String(error));
+export async function inputTarget(client: Client, ref: string, dev: boolean, signal: AbortSignal) {
+    const name = ref.split('/')[0];
+    const data = await window.withProgress({
+        location: vscode.ProgressLocation.Window, title: 'Resolving RTL targets for ' + name,
+    }, () => client.targets(signal, { name, dev }));
+    if (signal.aborted) { return; }
+    if (data.ref !== ref) {
+        throw new Error('The selected RTL dependency changed. Refresh the recipe and select it again.');
     }
-    // A list can be exported before the first install or after a lockfile change.
-    return window.showInputBox({
-        title: 'RTL target for ' + input,
-        prompt: 'No matching installed manifest. Enter a target or leave empty for a single target.',
-    });
+    return chooseTarget(data.targets, undefined, name);
 }
 
 export async function selectLaunch(
