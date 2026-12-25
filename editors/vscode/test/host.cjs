@@ -6,7 +6,8 @@ const { join } = require('node:path');
 const vscode = require('vscode');
 const { Client } = require('../out/client');
 const { inputTarget } = require('../out/pickers');
-const { dependencyItem, recipeItems } = require('../out/views');
+const { dependencyViews } = require('../out/dependencies');
+const { dependencyItem, dependencyItems, recipeItems } = require('../out/views');
 const { packageSource } = require('../out/packages');
 
 async function checkPackageSearch() {
@@ -157,8 +158,14 @@ exports.run = async () => {
         ['vectra.target', 'vectra.top', 'vectra.dev', 'vectra.excludeMacros', 'vectra.generateOnly']);
     assert.equal(configRows[0].description, 'synth');
     assert.equal(configRows[2].description, 'On');
-    assert.equal(dependencyItem(rtl.root).contextValue, 'vectra.dependency');
-    assert.equal(dependencyItem({...rtl.root, scope: 'runtime'}).contextValue, 'vectra.rtlDependency');
+    assert.equal(dependencyItem(rtl.root).contextValue, 'vectra.root');
+    const child = {...rtl.root, scope: 'runtime', artifacts: {model: ['board.sv']}, children: [rtl.root]};
+    const [direct] = dependencyItems({key: 'direct', nodes: [child]},
+        new Map([[child.ref, {kind: 'current', label: 'Up to date'}]]));
+    assert.equal(direct.contextValue, 'vectra.rtlDependency');
+    assert.match(direct.description, /Up to date/);
+    assert.deepEqual(direct.children.map(item => item.label), ['Artifacts']);
+    assert.equal(dependencyItem(child).children.length, 2);
     const commands = rows.find(item => item.label === 'Commands');
     const group = commands.children.find(item => item.label === 'RTL');
     const xcelium = group.children.find(item => item.label === 'Xcelium');
@@ -194,6 +201,28 @@ exports.run = async () => {
         ['xcelium', 'sim', '--target', 'smoke', '--generate-only', '--dev']);
     const edam = join(root, '.vectra', 'xcelium', 'lab_tb', 'sim', 'edam.json');
     assert.equal(JSON.parse(fs.readFileSync(edam, 'utf8')).toplevel, 'lab_tb');
+    const consumer = join(root, 'lock-navigation');
+    fs.mkdirSync(consumer);
+    fs.writeFileSync(join(consumer, 'conanfile.py'), [
+        'from vectra.api import PackageRecipe',
+        'class Consumer(PackageRecipe):',
+        '    name = "lab.consumer"',
+        '    version = "1.0"',
+        '    pkg_types = ("report",)',
+        '    requires = "lab.catalog/1.10"',
+    ].join('\n'));
+    run(consumer, 'lock');
+    const recipe = vscode.Uri.file(join(consumer, 'conanfile.py'));
+    await execute('vectra.select', recipe);
+    const tree = await new Client(folder, recipe).tree(false, signal);
+    const flat = dependencyViews(tree.root).find(view => view.key === 'flat');
+    const [row] = dependencyItems(flat);
+    assert.match(row.ref, /^lab\.catalog\/1\.10#/);
+    await execute('vectra.showInLock', row);
+    const editor = vscode.window.activeTextEditor;
+    assert.equal(editor.document.uri.fsPath, join(consumer, 'conan.lock'));
+    assert.equal(editor.document.getText(editor.selection), row.ref);
+    assert.equal(editor.document.isDirty, false);
     console.log('Vectra Extension Host smoke passed');
 };
 

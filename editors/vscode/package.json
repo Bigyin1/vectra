@@ -125,6 +125,27 @@
         "command": "vectra.exportInput",
         "title": "Export RTL File List…",
         "category": "Vectra"
+      },
+      {
+        "command": "vectra.dependencyView",
+        "title": "Choose Dependency View…",
+        "category": "Vectra",
+        "icon": "$(list-filter)"
+      },
+      {
+        "command": "vectra.showInLock",
+        "title": "Show in conan.lock",
+        "category": "Vectra"
+      },
+      {
+        "command": "vectra.copyName",
+        "title": "Copy Package Name",
+        "category": "Vectra"
+      },
+      {
+        "command": "vectra.copyVersion",
+        "title": "Copy Reference Without Revision",
+        "category": "Vectra"
       }
     ],
     "menus": {
@@ -143,6 +164,11 @@
           "command": "vectra.refresh",
           "when": "view == vectra.recipe",
           "group": "navigation@2"
+        },
+        {
+          "command": "vectra.dependencyView",
+          "when": "view == vectra.dependencies",
+          "group": "navigation@1"
         },
         {
           "command": "vectra.updates",
@@ -168,18 +194,33 @@
       "view/item/context": [
         {
           "command": "vectra.versions",
-          "when": "viewItem == vectra.dependency || viewItem == vectra.rtlDependency",
+          "when": "viewItem == vectra.dependency || viewItem == vectra.rtlDependency || viewItem == vectra.root",
           "group": "inline"
         },
         {
           "command": "vectra.copy",
-          "when": "viewItem == vectra.dependency || viewItem == vectra.rtlDependency || viewItem == vectra.version",
+          "when": "viewItem == vectra.dependency || viewItem == vectra.rtlDependency || viewItem == vectra.version || viewItem == vectra.root",
           "group": "inline"
         },
         {
           "command": "vectra.exportInput",
           "when": "view == vectra.dependencies && viewItem == vectra.rtlDependency",
           "group": "navigation"
+        },
+        {
+          "command": "vectra.showInLock",
+          "when": "view == vectra.dependencies && (viewItem == vectra.dependency || viewItem == vectra.rtlDependency)",
+          "group": "navigation@1"
+        },
+        {
+          "command": "vectra.copyName",
+          "when": "viewItem == vectra.dependency || viewItem == vectra.rtlDependency || viewItem == vectra.version || viewItem == vectra.root",
+          "group": "vectra.copy@1"
+        },
+        {
+          "command": "vectra.copyVersion",
+          "when": "viewItem == vectra.dependency || viewItem == vectra.rtlDependency || viewItem == vectra.version || viewItem == vectra.root",
+          "group": "vectra.copy@2"
         }
       ],
       "commandPalette": [
@@ -193,6 +234,18 @@
         },
         {
           "command": "vectra.exportInput",
+          "when": "false"
+        },
+        {
+          "command": "vectra.showInLock",
+          "when": "false"
+        },
+        {
+          "command": "vectra.copyName",
+          "when": "false"
+        },
+        {
+          "command": "vectra.copyVersion",
           "when": "false"
         }
       ],

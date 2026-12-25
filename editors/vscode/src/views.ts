@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path';
 import * as vscode from 'vscode';
+import type { DependencyView } from './dependencies';
 import type { UpdateStatus } from './revisions';
 import { Artifacts, CommandEntry, Dependency, Launch, RecipeTree, Targets, packageDetails, recipeActions, rtlDependencies } from './model';
 
@@ -26,7 +27,7 @@ export class Panel implements vscode.TreeDataProvider<Item> {
     readonly view: vscode.TreeView<Item>;
 
     constructor(context: vscode.ExtensionContext, name: string) {
-        this.view = vscode.window.createTreeView('vectra.' + name, { treeDataProvider: this });
+        this.view = vscode.window.createTreeView('vectra.' + name, { treeDataProvider: this, showCollapseAll: name === 'dependencies' });
         context.subscriptions.push(this.changes, this.view);
     }
 
@@ -75,13 +76,25 @@ export function dependencyItem(node: Dependency, statuses?: ReadonlyMap<string, 
     const icon = node.editable ? 'edit' : node.repeated ? 'references' : 'package';
     const children = [...artifactItems(node.artifacts), ...node.children.map(child => dependencyItem(child, statuses))];
     const item = new Item(node.ref.split('#')[0], icon, children, node.ref);
-    item.contextValue = node.scope && node.scope !== 'tool' && node.pkg_types.includes('rtl')
-        ? 'vectra.rtlDependency' : 'vectra.dependency';
+    item.contextValue = 'vectra.dependency';
+    if (!node.scope) { item.contextValue = 'vectra.root'; }
+    else if (node.scope !== 'tool' && node.pkg_types.includes('rtl')) {
+        item.contextValue = 'vectra.rtlDependency';
+    }
     const status = node.scope && !node.editable && statuses?.get(node.ref)?.label;
     item.description = [status, node.scope, node.editable && 'editable', ...node.pkg_types].filter(Boolean).join(' · ');
     item.tooltip = [node.ref, status, packageDetails(node), node.repeated && 'Subtree shown at its first occurrence']
         .filter(Boolean).join('\n');
     return item;
+}
+
+export function dependencyItems(view: DependencyView, statuses?: ReadonlyMap<string, UpdateStatus>) {
+    if (view.key === 'tree') {
+        const root = dependencyItem(view.nodes[0], statuses);
+        if (root.children.length) { root.collapsibleState = State.Expanded; }
+        return [root];
+    }
+    return view.nodes.map(node => dependencyItem({ ...node, children: [], repeated: false }, statuses));
 }
 
 function commandItem(entry: CommandEntry, parents: string[]): Item {

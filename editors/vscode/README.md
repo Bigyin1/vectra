@@ -32,6 +32,24 @@ Install the CLI from the same checkout as the extension.
 - **Packages** searches installed and published versions. Use the versions
   button on a dependency to search its name and mark its selected revision.
 
+## Navigate dependencies
+
+Use **Choose Dependency View…** in the **Dependencies** toolbar. VS Code
+remembers the choice for each recipe.
+
+- **Full tree** shows the paths from the recipe to its dependencies.
+- **Direct dependencies** shows only packages requested by the recipe.
+- **Flat list** lists each resolved reference once, keeping Conan tools separate.
+- Select a package type to list matching dependencies at any depth. Types
+  come from the packages in the current graph.
+
+Changing the view uses the loaded graph and preserves artifact lists and
+update results. Update checks still cover the entire resolved graph.
+
+Right-click a dependency to **Show in conan.lock**, **Copy Package Name**
+or **Copy Reference Without Revision**. The copy icon keeps the full
+reference. Lockfile navigation selects the exact entry without editing it.
+
 ## Configure a recipe
 
 Open **Recipe → Configuration**. The workspace remembers settings separately

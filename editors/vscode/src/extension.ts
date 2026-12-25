@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { Client } from './client';
+import { dependencyViews, lockedReferenceOffset, referenceText } from './dependencies';
 import {
     CommandEntry, Launch, RecipeTree, Targets, launchArgs, packagePattern, packageSources,
     recipeActions, rememberSearch, rtlDependencies, validLaunch,
@@ -7,7 +8,7 @@ import {
 import { inputTarget, searchPattern, selectLaunch } from './pickers';
 import { UpdateStatus, checkUpdates, dependencyRefs } from './revisions';
 import { packageSource } from './packages';
-import { Item, Panel, dependencyItem, recipeItems } from './views';
+import { Item, Panel, dependencyItems, recipeItems } from './views';
 
 const { workspace, window, commands } = vscode;
 const ignore = '**/{.git,.venv,.vectra,.conan2,node_modules,dist,__pycache__}/**';
@@ -22,6 +23,8 @@ class Explorer {
     private readonly log = window.createOutputChannel('Vectra');
     private selected?: vscode.Uri;
     private tree?: RecipeTree;
+    private dependencyMode = 'tree';
+    private updatesResult?: { statuses: Map<string, UpdateStatus>; summary: string };
     private loading?: AbortController;
     private searching?: AbortController;
     private checking?: AbortController;
@@ -44,6 +47,8 @@ class Explorer {
             register('select', (uri?: vscode.Uri) => this.select(uri)),
             register('refresh', () => this.refresh()),
             register('updates', () => this.updates()),
+            register('dependencyView', () => this.chooseDependencyView()),
+            register('showInLock', (item: Item) => this.showInLock(item)),
             register('dev', () => this.configure('dev')),
             register('target', () => this.configure('target')),
             register('top', () => this.configure('top')),
@@ -52,9 +57,9 @@ class Explorer {
             register('exportInput', (item: Item) => this.run(['RTL', 'Export file list'], item.ref)),
             register('search', () => this.search()),
             register('versions', (item: Item) => this.search(item.ref)),
-            register('copy', async (item: Item) => {
-                if (item.ref) { await vscode.env.clipboard.writeText(item.ref); }
-            }),
+            register('copy', (item: Item) => this.copy(item, 'full')),
+            register('copyName', (item: Item) => this.copy(item, 'name')),
+            register('copyVersion', (item: Item) => this.copy(item, 'version')),
             register('run', (...args: unknown[]) => this.run(args.filter((arg): arg is string => typeof arg === 'string'))),
             register('log', async () => this.log.show()),
             workspace.onDidChangeConfiguration(event => {
@@ -114,6 +119,7 @@ class Explorer {
         this.loading?.abort();
         this.pendingSearch?.abort();
         this.selected = uri;
+        this.dependencyMode = this.context.workspaceState.get('dependencies:' + uri?.toString(), 'tree');
         this.launch = this.context.workspaceState.get<Launch>('launch:' + uri?.toString(), { dev: false });
         this.searching?.abort();
         this.packages.show([search()]);
@@ -140,6 +146,7 @@ class Explorer {
         this.checking?.abort();
         const recipe = this.selected;
         this.tree = undefined;
+        this.updatesResult = undefined;
         this.targets = undefined;
         this.files = [];
         this.deps.view.description = this.launch.dev ? 'Including dev' : 'Excluding dev';
@@ -185,10 +192,53 @@ class Explorer {
         }
     }
 
-    private showDependencies(tree: RecipeTree, statuses?: Map<string, UpdateStatus>) {
-        const root = dependencyItem(tree.root, statuses);
-        if (root.children.length) { root.collapsibleState = vscode.TreeItemCollapsibleState.Expanded; }
-        this.deps.show([root]);
+    private showDependencies(tree: RecipeTree) {
+        const views = dependencyViews(tree.root);
+        const view = views.find(row => row.key === this.dependencyMode) ?? views[0];
+        const rows = dependencyItems(view, this.updatesResult?.statuses);
+        this.deps.view.description = [
+            view.key !== 'tree' && view.label + ' (' + rows.length + ')',
+            this.launch.dev ? 'Including dev' : 'Excluding dev', this.updatesResult?.summary,
+        ].filter(Boolean).join(' · ');
+        this.deps.show(rows, rows.length ? undefined : 'No dependencies.');
+    }
+
+    private async chooseDependencyView() {
+        const tree = this.tree;
+        if (!tree) { return window.showInformationMessage('Select a resolved recipe first.'); }
+        const views = dependencyViews(tree.root);
+        const active = views.find(view => view.key === this.dependencyMode) ?? views[0];
+        const choices = views.map(view => ({
+            label: view.label, key: view.key,
+            description: [
+                view.key.startsWith('type:') && 'Package type',
+                view.key !== 'tree' && String(view.nodes.length), view === active && 'selected',
+            ].filter(Boolean).join(' · '),
+        }));
+        const choice = await window.showQuickPick(choices, { title: 'Dependency View' });
+        if (!choice || tree !== this.tree || !this.selected) { return; }
+        this.dependencyMode = choice.key;
+        this.showDependencies(tree);
+        await this.context.workspaceState.update('dependencies:' + this.selected.toString(), choice.key);
+    }
+
+    private async copy(item: Item, part: 'name' | 'version' | 'full') {
+        if (item.ref) { await vscode.env.clipboard.writeText(referenceText(item.ref, part)); }
+    }
+
+    private async showInLock(item: Item) {
+        if (!this.selected || !item.ref) { return; }
+        const lock = vscode.Uri.joinPath(this.selected, '..', 'conan.lock');
+        if (!await exists(lock)) {
+            return window.showInformationMessage('No conan.lock found for the selected recipe.');
+        }
+        const doc = await workspace.openTextDocument(lock);
+        const start = lockedReferenceOffset(doc.getText(), item.ref);
+        if (start === undefined) {
+            return window.showInformationMessage('No exact entry for ' + item.ref + ' in conan.lock.');
+        }
+        const selection = new vscode.Range(doc.positionAt(start), doc.positionAt(start + item.ref.length));
+        await window.showTextDocument(doc, { selection });
     }
 
     private async updates() {
@@ -220,14 +270,15 @@ class Explorer {
                 } finally { cancel.dispose(); }
             });
             if (signal.aborted) { return; }
-            this.showDependencies(tree, results);
             const counts = {available: 0, current: 0, unknown: 0, error: 0};
             for (const status of results.values()) { counts[status.kind]++; }
-            this.deps.view.description = [
-                this.launch.dev ? 'Including dev' : 'Excluding dev', source.label,
+            const summary = [
+                source.label,
                 counts.available + (counts.available === 1 ? ' update' : ' updates'),
                 counts.unknown && counts.unknown + ' unknown', counts.error && counts.error + ' failed',
             ].filter(Boolean).join(' · ');
+            this.updatesResult = { statuses: results, summary };
+            this.showDependencies(tree);
         } catch (error) {
             if (!signal.aborted) { throw error; }
         }
