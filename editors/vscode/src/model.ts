@@ -53,11 +53,15 @@ export function packageSources(remotes: string[], saved: string[] = []) {
     ];
 }
 
+export function listingError(source: string, error: unknown) {
+    return new Error(source + ': ' + (typeof error === 'string' ? error : JSON.stringify(error)));
+}
+
 export function groupVersions(data: Record<string, Record<string, unknown>>) {
     const groups = new Map<string, string[]>();
     for (const [source, entries] of Object.entries(data)) {
         if (entries.error) {
-            throw new Error(source + ': ' + entries.error);
+            throw listingError(source, entries.error);
         }
         for (const ref of Object.keys(entries)) {
             const [name, version] = ref.split('/');

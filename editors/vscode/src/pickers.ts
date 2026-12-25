@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
-import { Client } from './client';
-import { Launch, Targets, validLaunch, packagePattern } from './model';
+import type { Client } from './client';
+import type { Launch, Targets } from './model';
+import { validLaunch, packagePattern } from './model';
 
 const { window } = vscode;
 
@@ -78,7 +79,7 @@ export function searchPattern(history: string[]): Promise<string | undefined> {
                 resolve(packagePattern(text));
                 picker.hide();
             } catch (error) {
-                picker.title = (error as Error).message;
+                picker.title = error instanceof Error ? error.message : String(error);
             }
         });
         picker.onDidHide(() => { resolve(undefined); picker.dispose(); });

@@ -131,8 +131,12 @@ to inspect a failed query.
 
 ## Development
 
-From `editors/vscode` with Node.js, npm and the `vsce` CLI installed, run
-`npm ci`, `npm test` and `npm run package`. The output is `vectra.vsix`.
+Use Node.js 24 and npm in `editors/vscode`. Run `npm ci`, then `npm run lint`
+and `npm test`. CI runs both checks. ESLint uses TypeScript project information
+to check promises, unsafe casts, CLI response handling and exhaustive switches.
+It also checks the JavaScript tests. Warnings fail the lint check.
+
+With the `vsce` CLI installed, `npm run package` creates `vectra.vsix`.
 For a development session use `code --extensionDevelopmentPath="$PWD" PROJECT`.
 
 The optional Extension Host test uses Vectra with the `edalize` extra.

@@ -1,4 +1,6 @@
 import type { Dependency } from './model';
+import { listingError } from './model';
+import { record } from './responses';
 
 export interface UpdateStatus {
     kind: 'available' | 'current' | 'unknown' | 'error';
@@ -11,10 +13,11 @@ export type Revision = { ref: string; timestamp?: number };
 export function recipeRevisions(data: Listings, ref: string): Revision[] {
     const rows: Revision[] = [];
     for (const [source, entries] of Object.entries(data)) {
-        if (entries.error) { throw new Error(source + ': ' + entries.error); }
-        const entry = entries[ref] as { revisions?: Record<string, { timestamp?: number }> } | undefined;
-        for (const [id, info] of Object.entries(entry?.revisions ?? {})) {
-            const timestamp = typeof info?.timestamp === 'number' ? info.timestamp : undefined;
+        if (entries.error) { throw listingError(source, entries.error); }
+        const entry = entries[ref];
+        if (!record(entry) || !record(entry.revisions)) { continue; }
+        for (const [id, info] of Object.entries(entry.revisions)) {
+            const timestamp = record(info) && typeof info.timestamp === 'number' ? info.timestamp : undefined;
             rows.push({ ref: ref + '#' + id, timestamp });
         }
     }
@@ -44,7 +47,7 @@ export function newerVersion(data: Listings, ref: string): string | undefined {
     for (const [source, entries] of Object.entries(data)) {
         // An empty range is returned as an error even for a successful list command.
         if (entries.error === "Recipe '" + updatePattern(ref) + "' not found") { continue; }
-        if (entries.error) { throw new Error(source + ': ' + entries.error); }
+        if (entries.error) { throw listingError(source, entries.error); }
         // Conan lists matching references in ascending version order.
         const match = Object.keys(entries).reverse().find(candidate =>
             candidate.startsWith(name + '/') && candidate.split('@')[1] === channel);

@@ -291,11 +291,16 @@
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p .",
     "test": "npm run compile && node --test test/*.test.cjs",
-    "package": "vsce package --no-dependencies --skip-license --out vectra.vsix"
+    "package": "vsce package --no-dependencies --skip-license --out vectra.vsix",
+    "lint": "eslint . --max-warnings 0"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@types/node": "22.19.7",
     "@types/vscode": "1.108.1",
-    "typescript": "5.9.3"
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.77.0"
   }
 }

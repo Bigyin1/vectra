@@ -2,8 +2,10 @@ import { execFile } from 'node:child_process';
 import { dirname } from 'node:path';
 import { promisify } from 'node:util';
 import * as vscode from 'vscode';
-import { Listings, UpdateStatus, newerVersion, recipeRevisions, revisionStatus, updatePattern } from './revisions';
-import { PublishedRequirements, RecipeTree, Targets, groupVersions, tools } from './model';
+import type { UpdateStatus } from './revisions';
+import { newerVersion, recipeRevisions, revisionStatus, updatePattern } from './revisions';
+import { isListings, isRemotes, isRequirements, isTargets, isTree } from './responses';
+import { groupVersions, tools } from './model';
 
 const exec = promisify(execFile);
 
@@ -16,15 +18,17 @@ export class Client {
 
     constructor(readonly folder: vscode.WorkspaceFolder, recipe?: vscode.Uri) {
         const config = vscode.workspace.getConfiguration('vectra', folder.uri);
-        const home = config.get('conanHome', '');
+        const home = config.get<string>('conanHome', '');
         this.env = home ? { CONAN_HOME: home } : {};
-        this.remote = config.get('remote', '');
+        this.remote = config.get<string>('remote', '');
         this.globalArgs = this.remote ? ['--remote', this.remote] : [];
         this.cwd = recipe ? dirname(recipe.fsPath) : folder.uri.fsPath;
-        this.programs = tools(folder.uri.fsPath, config.get('executable', ''), config.get('conanExecutable', ''));
+        this.programs = tools(
+            folder.uri.fsPath, config.get<string>('executable', ''), config.get<string>('conanExecutable', ''),
+        );
     }
 
-    private async read<T>(program: string, args: string[], signal: AbortSignal): Promise<T> {
+    private async read(program: string, args: string[], signal: AbortSignal): Promise<unknown> {
         const child = exec(program, args, {
             cwd: this.cwd,
             env: { ...process.env, ...this.env, NO_COLOR: '1', CONAN_NON_INTERACTIVE: '1' },
@@ -42,8 +46,8 @@ export class Client {
     async tree(dev: boolean, signal: AbortSignal) {
         const args = [...this.globalArgs, 'tree', '--json'];
         if (dev) { args.push('--dev'); }
-        const data = await this.read<RecipeTree>(this.programs.vectra, args, signal);
-        if (!data.root?.ref || !Array.isArray(data.root.pkg_types) || !Array.isArray(data.root.children)) {
+        const data = await this.read(this.programs.vectra, args, signal);
+        if (!isTree(data)) {
             throw new Error('Expected a Vectra recipe tree. Check vectra tree --json.');
         }
         return data;
@@ -52,23 +56,26 @@ export class Client {
     async targets(signal: AbortSignal, input?: { name: string; dev: boolean }) {
         const args = [...this.globalArgs, 'rtl', 'targets', '--json'];
         if (input) { args.push('--input', input.name, input.dev ? '--dev' : '--no-dev'); }
-        const data = await this.read<{ref: string; targets: Targets}>(this.programs.vectra, args, signal);
-        if (!data.ref || !data.targets || !Object.values(data.targets).every(Array.isArray)) {
+        const data = await this.read(this.programs.vectra, args, signal);
+        if (!isTargets(data)) {
             throw new Error('Expected RTL declarations from vectra rtl targets --json.');
         }
         return data;
     }
 
     async remotes(signal: AbortSignal) {
-        const remotes = await this.read<{name: string, enabled: boolean}[]>(
+        const remotes = await this.read(
             this.programs.conan, ['remote', 'list', '--format=json'], signal);
+        if (!isRemotes(remotes)) { throw new Error('Expected a list of Conan remotes.'); }
         return remotes.filter(r => r.enabled).map(r => r.name);
     }
 
     private async list(pattern: string, remote: string | undefined, signal: AbortSignal) {
         const args = ['list', pattern, '--format=json'];
         if (remote) { args.push('--remote', remote); }
-        return this.read<Listings>(this.programs.conan, args, signal);
+        const data = await this.read(this.programs.conan, args, signal);
+        if (!isListings(data)) { throw new Error('Expected Conan package listings.'); }
+        return data;
     }
 
     async versions(pattern: string, remote: string | undefined, signal: AbortSignal) {
@@ -89,9 +96,9 @@ export class Client {
 
     async requirements(ref: string, remote: string | undefined, signal: AbortSignal) {
         const source = remote ? ['--remote', remote] : ['--no-remote'];
-        const result = await this.read<PublishedRequirements>(
+        const result = await this.read(
             this.programs.vectra, [...source, 'requirements', ref, '--json'], signal);
-        if (!result.ref || !Array.isArray(result.pkg_types) || !Array.isArray(result.requires)) {
+        if (!isRequirements(result)) {
             throw new Error('Expected published requirements for ' + ref);
         }
         return result;

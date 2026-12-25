@@ -1,12 +1,14 @@
 import * as vscode from 'vscode';
 import { Client } from './client';
 import { dependencyViews, lockedReferenceOffset, referenceText } from './dependencies';
+import type { CommandEntry, Launch, RecipeTree, Targets } from './model';
 import {
-    CommandEntry, Launch, RecipeTree, Targets, launchArgs, packagePattern, packageSources,
+    launchArgs, packagePattern, packageSources,
     recipeActions, rememberSearch, rtlDependencies, validLaunch,
 } from './model';
 import { inputTarget, searchPattern, selectLaunch } from './pickers';
-import { UpdateStatus, checkUpdates, dependencyRefs } from './revisions';
+import type { UpdateStatus } from './revisions';
+import { checkUpdates, dependencyRefs } from './revisions';
 import { packageSource } from './packages';
 import { Item, Panel, dependencyItems, recipeItems } from './views';
 
@@ -39,50 +41,54 @@ class Explorer {
         this.packages = new Panel(context, 'packages');
         this.packages.show([search()]);
         this.recipe.show([choose()]);
-        const register = <T extends unknown[]>(name: string, handler: (...args: T) => Promise<unknown>) =>
-            commands.registerCommand('vectra.' + name, (...args: T) =>
-                handler(...args).catch(error => window.showErrorMessage(message(error))));
+        const guarded = <T extends unknown[]>(handler: (...args: T) => Promise<unknown>) =>
+            (...args: T) => handler(...args).catch((error: unknown) => window.showErrorMessage(message(error)));
         context.subscriptions.push(
             this.log,
-            register('select', (uri?: vscode.Uri) => this.select(uri)),
-            register('refresh', () => this.refresh()),
-            register('updates', () => this.updates()),
-            register('dependencyView', () => this.chooseDependencyView()),
-            register('showInLock', (item: Item) => this.showInLock(item)),
-            register('dev', () => this.configure('dev')),
-            register('target', () => this.configure('target')),
-            register('top', () => this.configure('top')),
-            register('excludeMacros', () => this.configure('excludeMacros')),
-            register('generateOnly', () => this.configure('generateOnly')),
-            register('exportInput', (item: Item) => this.run(['RTL', 'Export file list'], item.ref)),
-            register('search', () => this.search()),
-            register('versions', (item: Item) => this.search(item.ref)),
-            register('copy', (item: Item) => this.copy(item, 'full')),
-            register('copyName', (item: Item) => this.copy(item, 'name')),
-            register('copyVersion', (item: Item) => this.copy(item, 'version')),
-            register('run', (...args: unknown[]) => this.run(args.filter((arg): arg is string => typeof arg === 'string'))),
-            register('log', async () => this.log.show()),
+            commands.registerCommand('vectra.select', guarded((uri?: vscode.Uri) => this.select(uri))),
+            commands.registerCommand('vectra.refresh', guarded(() => this.refresh())),
+            commands.registerCommand('vectra.updates', guarded(() => this.updates())),
+            commands.registerCommand('vectra.dependencyView', guarded(() => this.chooseDependencyView())),
+            commands.registerCommand('vectra.showInLock', guarded((item: Item) => this.showInLock(item))),
+            commands.registerCommand('vectra.dev', guarded(() => this.configure('dev'))),
+            commands.registerCommand('vectra.target', guarded(() => this.configure('target'))),
+            commands.registerCommand('vectra.top', guarded(() => this.configure('top'))),
+            commands.registerCommand('vectra.excludeMacros', guarded(() => this.configure('excludeMacros'))),
+            commands.registerCommand('vectra.generateOnly', guarded(() => this.configure('generateOnly'))),
+            commands.registerCommand('vectra.exportInput', guarded((item: Item) => this.run(['RTL', 'Export file list'], item.ref))),
+            commands.registerCommand('vectra.search', guarded(() => this.search())),
+            commands.registerCommand('vectra.versions', guarded((item: Item) => this.search(item.ref))),
+            commands.registerCommand('vectra.copy', guarded((item: Item) => this.copy(item, 'full'))),
+            commands.registerCommand('vectra.copyName', guarded((item: Item) => this.copy(item, 'name'))),
+            commands.registerCommand('vectra.copyVersion', guarded((item: Item) => this.copy(item, 'version'))),
+            commands.registerCommand('vectra.run', guarded((...args: unknown[]) =>
+                this.run(args.filter((arg): arg is string => typeof arg === 'string')))),
+            commands.registerCommand('vectra.log', () => { this.log.show(); }),
             workspace.onDidChangeConfiguration(event => {
-                if (event.affectsConfiguration('vectra')) { void this.refresh(); }
+                if (event.affectsConfiguration('vectra')) { this.background(this.refresh()); }
             }),
-            workspace.onDidChangeWorkspaceFolders(() => void this.restore()),
+            workspace.onDidChangeWorkspaceFolders(() => { this.background(this.restore()); }),
             workspace.onDidSaveTextDocument(doc => {
                 const recipe = this.selected;
                 if (recipe && ['conanfile.py', 'conan.lock', 'sources.yaml', 'rtl/sources.yaml'].some(name =>
                     vscode.Uri.joinPath(recipe, '..', name).toString() === doc.uri.toString())) {
-                    void this.refresh();
+                    this.background(this.refresh());
                 }
             }),
             vscode.tasks.onDidEndTaskProcess(event => {
-                const task = event.execution.task;
-                if (task.definition.type === 'vectra' && this.selected &&
-                    ['lock', 'install'].includes(task.definition.args?.[0]) &&
-                    task.definition.cwd === vscode.Uri.joinPath(this.selected, '..').fsPath) {
-                    void this.refresh();
+                const { type, args, cwd } = event.execution.task.definition;
+                if (type === 'vectra' && this.selected && Array.isArray(args) &&
+                    (args[0] === 'lock' || args[0] === 'install') &&
+                    cwd === vscode.Uri.joinPath(this.selected, '..').fsPath) {
+                    this.background(this.refresh());
                 }
             }),
             { dispose: () => { this.loading?.abort(); this.searching?.abort(); this.pendingSearch?.abort(); this.checking?.abort(); } },
         );
+    }
+
+    private background(task: Promise<void>) {
+        task.catch((error: unknown) => { this.log.appendLine(message(error)); });
     }
 
     async restore() {
@@ -119,8 +125,8 @@ class Explorer {
         this.loading?.abort();
         this.pendingSearch?.abort();
         this.selected = uri;
-        this.dependencyMode = this.context.workspaceState.get('dependencies:' + uri?.toString(), 'tree');
-        this.launch = this.context.workspaceState.get<Launch>('launch:' + uri?.toString(), { dev: false });
+        this.dependencyMode = uri ? this.context.workspaceState.get('dependencies:' + uri.toString(), 'tree') : 'tree';
+        this.launch = uri ? this.context.workspaceState.get<Launch>('launch:' + uri.toString(), { dev: false }) : {dev: false};
         this.searching?.abort();
         this.packages.show([search()]);
         this.packages.view.description = undefined;
@@ -197,7 +203,7 @@ class Explorer {
         const view = views.find(row => row.key === this.dependencyMode) ?? views[0];
         const rows = dependencyItems(view, this.updatesResult?.statuses);
         this.deps.view.description = [
-            view.key !== 'tree' && view.label + ' (' + rows.length + ')',
+            view.key !== 'tree' && view.label + ' (' + String(rows.length) + ')',
             this.launch.dev ? 'Including dev' : 'Excluding dev', this.updatesResult?.summary,
         ].filter(Boolean).join(' · ');
         this.deps.show(rows, rows.length ? undefined : 'No dependencies.');
@@ -261,12 +267,12 @@ class Explorer {
                 location: vscode.ProgressLocation.Notification, cancellable: true,
                 title: 'Vectra · Checking ' + source.label,
             }, async (progress, token) => {
-                const cancel = token.onCancellationRequested(() => controller.abort());
+                const cancel = token.onCancellationRequested(() => { controller.abort(); });
                 try {
                     return await checkUpdates(refs, signal,
                         ref => client.updateStatus(ref, source.remote, signal),
-                        ref => progress.report({message: ref.split('#')[0], increment: 100 / refs.size}),
-                        reason => this.log.appendLine(source.label + ' · ' + reason));
+                        ref => { progress.report({message: ref.split('#')[0], increment: 100 / refs.size}); },
+                        reason => { this.log.appendLine(source.label + ' · ' + reason); });
                 } finally { cancel.dispose(); }
             });
             if (signal.aborted) { return; }
@@ -274,8 +280,8 @@ class Explorer {
             for (const status of results.values()) { counts[status.kind]++; }
             const summary = [
                 source.label,
-                counts.available + (counts.available === 1 ? ' update' : ' updates'),
-                counts.unknown && counts.unknown + ' unknown', counts.error && counts.error + ' failed',
+                String(counts.available) + (counts.available === 1 ? ' update' : ' updates'),
+                counts.unknown && String(counts.unknown) + ' unknown', counts.error && String(counts.error) + ' failed',
             ].filter(Boolean).join(' · ');
             this.updatesResult = { statuses: results, summary };
             this.showDependencies(tree);
@@ -294,7 +300,7 @@ class Explorer {
         const folderKey = 'search.sources:' + client.folder.uri.toString();
         this.pendingSearch?.abort();
         const pending = this.pendingSearch = new AbortController();
-        const remotes = await client.remotes(pending.signal).catch(error => {
+        const remotes = await client.remotes(pending.signal).catch((error: unknown) => {
             if (!pending.signal.aborted) { throw error; }
             return [];
         });

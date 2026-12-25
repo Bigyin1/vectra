@@ -2,12 +2,13 @@ import { isAbsolute } from 'node:path';
 import * as vscode from 'vscode';
 import type { DependencyView } from './dependencies';
 import type { UpdateStatus } from './revisions';
-import { Artifacts, CommandEntry, Dependency, Launch, RecipeTree, Targets, packageDetails, recipeActions, rtlDependencies } from './model';
+import type { Artifacts, CommandEntry, Dependency, Launch, RecipeTree, Targets } from './model';
+import { packageDetails, recipeActions, rtlDependencies } from './model';
 
 const State = vscode.TreeItemCollapsibleState;
 
 export class Item extends vscode.TreeItem {
-    constructor(label: string, icon: string, readonly children: Item[] = [], readonly ref?: string) {
+    constructor(readonly label: string, icon: string, readonly children: Item[] = [], readonly ref?: string) {
         super(label, children.length ? State.Collapsed : State.None);
         this.iconPath = new vscode.ThemeIcon(icon);
     }
@@ -15,7 +16,7 @@ export class Item extends vscode.TreeItem {
     getChildren(): Item[] | Promise<Item[]> { return this.children; }
 
     onClick(command: string, ...args: unknown[]) {
-        this.command = { command, title: String(this.label), arguments: args };
+        this.command = { command, title: this.label, arguments: args };
         return this;
     }
 }
@@ -59,7 +60,7 @@ export function artifactItems(artifacts: Artifacts = {}): Item[] {
         }
         if (selection.length === 1) { return artifactFile(selection[0], role); }
         const files = new Item(role, 'files');
-        files.description = selection.length ? selection.length + ' files' : 'No files';
+        files.description = selection.length ? String(selection.length) + ' files' : 'No files';
         if (selection.length) {
             files.collapsibleState = State.Collapsed;
             files.getChildren = () => selection.map(path => artifactFile(path));
@@ -122,7 +123,7 @@ function settingsItems(tree: RecipeTree, launch: Launch, targets?: Targets) {
         const target = new Item('Target', 'target').onClick('vectra.target');
         target.description = launch.target || 'Choose…';
         const top = new Item('Top', 'symbol-module').onClick('vectra.top');
-        top.description = launch.top || (launch.target && targets[launch.target]?.length ? 'All declared' : 'Choose…');
+        top.description = launch.top || (launch.target && Object.hasOwn(targets, launch.target) && targets[launch.target].length ? 'All declared' : 'Choose…');
         rows.unshift(target, top);
     } else if (rtl) {
         rows.unshift(new Item('Targets unavailable', 'warning').onClick('vectra.log'));
