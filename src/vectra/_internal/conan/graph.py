@@ -50,7 +50,7 @@ def host_inputs(
 
 
 def host_requirements(graph: NativeGraph) -> Iterator[str]:
-    """Declared references used for validation and detecting unpinned revisions."""
+    """Keep revision pins for update detection. Conan omits them in serialized edges."""
     for node in graph.nodes:
         if node.conanfile.context == "host":
             yield from declared_requirements(node.conanfile)
@@ -63,10 +63,22 @@ def validate_graph(graph: NativeGraph) -> None:
             f"{ref} ({', '.join(options)})" for ref, options in graph.options_conflicts.items()
         )
         raise InvalidPackage(f"Incompatible Conan options for {details}")
-    for reference in host_requirements(graph):
-        Ref(reference)
+    for node in graph.nodes:
+        if node.conanfile.context == "host":
+            _validate_requirements(node.conanfile)
     for package in host_inputs(graph.root.conanfile).values():
         _validate_package(package)
+
+
+def _validate_requirements(package: NativePackage) -> None:
+    # Serialization retains ranges from requirements() but drops explicit revisions.
+    # Check the pins in the recipe as well, including recorded publication metadata.
+    for reference in declared_requirements(package):
+        if "#" in reference:
+            Ref(reference)
+    for requirement in package.requires.serialize():
+        if not requirement["build"]:
+            Ref(requirement["require"])
 
 
 def validate_root(graph: NativeGraph, root: Ref) -> None:

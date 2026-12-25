@@ -66,6 +66,25 @@ def _stage(env: Sandbox, name: str, declarations: str) -> Path:
     return path
 
 
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "    requires = 'demo.core/[>=1 <2]'",
+        "    def requirements(self):\n        self.requires('demo.core/[>=1 <2]')",
+        "    def requirements(self):\n        self.build_input('demo.core/[>=1 <2]')",
+        "    test_requires = 'demo.core/[>=1 <2]'",
+    ],
+)
+def test_host_inputs_require_exact_versions(
+    conan_server: LocalServer, tmp_path: Path, declaration: str
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _rtl(env, "core")
+    recipe = env.catalog.read_recipe(_stage(env, "consumer", declaration))
+    with pytest.raises(InvalidPackage, match=r"demo\.core/\[>=1 <2\]"):
+        env.catalog.resolve(recipe, dev=True)
+
+
 def test_browse_published_requirements_without_installing(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
@@ -525,7 +544,7 @@ def test_private_edges_of_editable_dependency_stay_private(
 def test_native_tool_is_not_an_artifact_input(conan_server: LocalServer, tmp_path: Path) -> None:
     env = Sandbox(conan_server, tmp_path)
     env.publish(env.package(Ref("demo.generator/1.0"), files={"generator": "script"}))
-    path = _stage(env, "scripts", "    tool_requires = 'demo.generator/1.0'\n")
+    path = _stage(env, "scripts", "    tool_requires = 'demo.generator/[>=1 <2]'\n")
     assert "demo.generator/1.0 [tool]" in _command(env.catalog, path, "tree")
     manifest = Path(_command(env.catalog, path, "install"))
     assert yaml.safe_load(manifest.read_text()) == {"inputs": {}}

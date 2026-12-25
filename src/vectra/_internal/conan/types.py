@@ -40,6 +40,15 @@ class NativeRequirement(Protocol):
     build: bool
 
 
+class _RequirementData(TypedDict):
+    build: bool
+    require: str
+
+
+class _Requirements(Protocol):
+    def serialize(self) -> list[_RequirementData]: ...
+
+
 class NativeDependencies(Protocol):
     host: NativeDependencies
     direct_host: NativeDependencies
@@ -64,6 +73,7 @@ class NativePackage(Protocol):
     package_folder: str | None
     folders: NativeFolders
     dependencies: NativeDependencies
+    requires: _Requirements
     context: str
     settings: NativeConfiguration
     options: NativeOptions
