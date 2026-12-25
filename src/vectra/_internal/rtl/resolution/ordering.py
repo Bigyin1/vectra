@@ -8,8 +8,8 @@ from dataclasses import replace
 from itertools import groupby
 from pathlib import Path
 
-from ..errors import InvalidPackage
-from .model import SourceList
+from ...errors import InvalidPackage
+from ..model import SourceList, SourceOrderBlock
 
 log = logging.getLogger("vectra.rtl.ordering")
 
@@ -87,31 +87,37 @@ def _ordered(
     return ordered + [path for path in group if path not in packages]
 
 
-def prepare_inputs(sources: SourceList, *, sort_packages: bool) -> SourceList:
-    """Index package files even when the manifest specifies manual ordering."""
-    # A flow may pass a subset or an already sorted list. Only use the layout
-    # to recover boundaries, keeping the caller's current files and tie order.
-    groups = {path: i for i, block in enumerate(sources._layout.groups) for path in block.files}
-    hidden = set(sources.blackbox_files)
+def order_files(
+    groups: tuple[SourceOrderBlock, ...],
+    hidden: set[Path],
+    *,
+    sort_packages: bool,
+) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    """Index declarations even when preserving manual order."""
     files: list[Path] = []
     inventory: list[Path] = []
-    for index, paths in groupby(sources.files, key=groups.get):
-        group = tuple(paths)
+    for block in groups:
+        group = block.files
         packages = {}
         for path in group:
-            if path in hidden:
+            if hidden and (path in hidden or not hidden.isdisjoint(path.parents)):
                 continue
             names, imports = _scan(path, imports_needed=sort_packages)
             if names:
                 packages[path] = (names, imports)
         if sort_packages and packages:
-            name = sources._layout.groups[index].fileset if index is not None else "<inputs>"
-            group = tuple(_ordered(group, name, packages))
+            group = tuple(_ordered(group, block.fileset or "<inputs>", packages))
         files.extend(group)
         inventory.extend(path for path in group if path in packages)
-    return replace(sources, files=tuple(files), package_files=tuple(inventory))
+    return tuple(files), tuple(inventory)
 
 
 def sort_packages(sources: SourceList) -> SourceList:
-    """Sort packages by import within File Sets. A standalone list forms one File Set."""
-    return prepare_inputs(sources, sort_packages=True)
+    """Reorder an existing list, respecting subsets and the current tie order."""
+    owners = {path: block for block in sources.groups for path in block.files}
+    groups = tuple(
+        SourceOrderBlock(tuple(paths), block.fileset if block else "")
+        for block, paths in groupby(sources.files, key=owners.get)
+    )
+    files, packages = order_files(groups, set(sources.blackbox_files), sort_packages=True)
+    return replace(sources, files=files, package_files=packages)

@@ -11,7 +11,7 @@ from tests.rtl_corpus.projects import resolve
 from tests.sandbox import Sandbox
 from vectra._internal.packages.install import install
 from vectra._internal.packages.records import Ref
-from vectra._internal.rtl.inputs import sort_packages
+from vectra._internal.rtl.resolution.ordering import sort_packages
 from vectra.testing import LocalServer
 
 pytestmark = pytest.mark.performance

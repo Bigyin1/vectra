@@ -45,18 +45,23 @@ export interface PublishedRequirements {
     artifacts: Artifacts;
 }
 
-export function packageSources(remotes: string[]) {
+export function packageSources(remotes: string[], saved: string[] = []) {
+    const available = saved.filter(source => !source || remotes.includes(source));
     return [
-        { label: 'Local Cache', remote: undefined, picked: true, description: 'Offline' },
-        ...remotes.map(remote => ({ label: remote, remote, picked: false, description: 'Remote' })),
+        { label: 'Local Cache', remote: undefined, picked: !available.length || available.includes(''), description: 'Offline' },
+        ...remotes.map(remote => ({ label: remote, remote, picked: available.includes(remote), description: 'Remote' })),
     ];
+}
+
+export function listingError(source: string, error: unknown) {
+    return new Error(source + ': ' + (typeof error === 'string' ? error : JSON.stringify(error)));
 }
 
 export function groupVersions(data: Record<string, Record<string, unknown>>) {
     const groups = new Map<string, string[]>();
     for (const [source, entries] of Object.entries(data)) {
         if (entries.error) {
-            throw new Error(source + ': ' + entries.error);
+            throw listingError(source, entries.error);
         }
         for (const ref of Object.keys(entries)) {
             const [name, version] = ref.split('/');
@@ -84,16 +89,20 @@ export type CommandEntry = { label: string; icon: string } & (
     { args: string[] } | { children: CommandEntry[] }
 );
 
-export function rtlInputs(tree: RecipeTree) {
-    const names = new Set<string>();
+export function rtlDependencies(tree: RecipeTree) {
+    const inputs = new Map<string, string>();
     function visit(node: Dependency) {
         if (node.scope === 'tool') { return; }
-        if (node.pkg_types.includes('rtl')) { names.add(node.ref.split('/')[0]); }
+        if (node.pkg_types.includes('rtl')) { inputs.set(node.ref.split('/')[0], node.ref); }
         node.children.forEach(visit);
     }
     tree.root.children.forEach(visit);
-    return [...names];
+    return inputs;
 }
+
+const simulators = new Map([['xcelium', 'Xcelium'], ['vcs', 'VCS']]);
+
+export function isSimulator(tool: string) { return simulators.has(tool); }
 
 export function recipeActions(tree?: RecipeTree): CommandEntry[] {
     const commands: CommandEntry[] = [
@@ -102,24 +111,63 @@ export function recipeActions(tree?: RecipeTree): CommandEntry[] {
     ];
     if (!tree) { return commands; }
     const isRtl = tree.root.pkg_types.includes('rtl');
-    if (!isRtl && !rtlInputs(tree).length) {
+    if (!isRtl && !rtlDependencies(tree).size) {
         return commands;
     }
     const rtl: CommandEntry[] = [
         { label: 'Export file list', icon: 'list-ordered', args: ['rtl', 'sources'] },
     ];
     if (isRtl) {
-        rtl.push(
-            { label: 'Slang', icon: 'checklist', args: ['slang'] },
-            {
-                label: 'Xcelium', icon: 'circuit-board', children: [
-                    { label: 'Sim', icon: 'play', args: ['xcelium', 'sim'] },
-                    { label: 'Elab', icon: 'tools', args: ['xcelium', 'elab'] },
-                    { label: 'GUI', icon: 'window', args: ['xcelium', 'gui'] },
+        rtl.push({ label: 'Slang', icon: 'checklist', args: ['slang'] });
+        for (const [tool, label] of simulators) {
+            rtl.push({
+                label, icon: 'circuit-board', children: [
+                    { label: 'Sim', icon: 'play', args: [tool, 'sim'] },
+                    { label: 'Elab', icon: 'tools', args: [tool, 'elab'] },
+                    { label: 'GUI', icon: 'window', args: [tool, 'gui'] },
                 ],
-            },
-        );
+            });
+        }
     }
     commands.push({ label: 'RTL', icon: 'code', children: rtl });
     return commands;
+}
+
+export type Targets = Record<string, string[]>;
+export interface Launch {
+    dev: boolean;
+    target?: string;
+    top?: string;
+    excludeMacros?: boolean;
+    generateOnly?: boolean;
+}
+
+export function validLaunch(saved: Launch, targets: Targets): Launch {
+    const names = Object.keys(targets);
+    const target = saved.target && names.includes(saved.target) ? saved.target :
+        names.length === 1 ? names[0] : undefined;
+    const tops = target ? targets[target] : [];
+    const top = target === saved.target && saved.top && (!tops.length || tops.includes(saved.top))
+        ? saved.top : undefined;
+    return { ...saved, target, top };
+}
+
+export function launchArgs(command: string[], settings: Launch, input?: string): string[] {
+    const [tool] = command;
+    const args = [...command];
+    if (tool === 'lock') { return args; }
+    if (tool !== 'install') {
+        if (input) { args.push('--input', input); }
+        if (settings.target) { args.push('--target', settings.target); }
+        if (!input && settings.top) { args.push(settings.top); }
+        if (isSimulator(tool)) {
+            if (settings.generateOnly) { args.push('--generate-only'); }
+        } else if (settings.excludeMacros) { args.push('--exclude-macros'); }
+    }
+    args.push(settings.dev ? '--dev' : '--no-dev');
+    return args;
+}
+
+export function rememberSearch(history: string[], pattern: string) {
+    return [pattern, ...history.filter(value => value !== pattern)].slice(0, 10);
 }

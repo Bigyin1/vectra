@@ -13,11 +13,9 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.helpers import local_record, write_rtl_recipe
-from vectra._internal.conan.lockfile import create_lockfile
 from vectra._internal.errors import CatalogError
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Record, Ref
-from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
 from vectra.testing.configuration import configured_home
 
@@ -37,7 +35,7 @@ def test_clean_conan_home_needs_profiles_only_for_dependency_resolution(
     assert catalog._client.home == home
     ref = Ref("ip.consumer/1.0")
     recipe = write_rtl_recipe(tmp_path / "project", ref)
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     workspace.init()
     workspace.add(recipe.parent)
     assert workspace.members == {ref: recipe.parent}
@@ -46,7 +44,7 @@ def test_clean_conan_home_needs_profiles_only_for_dependency_resolution(
     lock = recipe.with_name("conan.lock")
     lock.write_bytes(b"previous lock contents\n")
     with pytest.raises(CatalogError, match="Could not create the dependency lockfile") as caught:
-        create_lockfile(catalog._client, recipe)
+        catalog.lock(recipe)
     assert f"default build profile '{home / 'profiles/default'}' doesn't exist" in str(caught.value)
     assert "conan profile detect" in str(caught.value)
     assert lock.read_bytes() == b"previous lock contents\n"
@@ -98,7 +96,7 @@ def test_unknown_explicit_remote_is_named_in_lock_error(tmp_path: Path) -> None:
     home = configured_home(tmp_path / "home")
     recipe = write_rtl_recipe(tmp_path / "project", Ref("ip.consumer/1.0"))
     with pytest.raises(CatalogError, match=r"Remote 'unknown'.*disabled"):
-        create_lockfile(Catalog(home, remote="unknown")._client, recipe)
+        Catalog(home, remote="unknown").lock(recipe)
     assert not recipe.with_name("conan.lock").exists()
 
 

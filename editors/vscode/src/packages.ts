@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
-import { latestRevision, Revision } from './revisions';
-import { Client } from './client';
+import type { Revision } from './revisions';
+import { latestRevision } from './revisions';
+import type { Client } from './client';
 import { artifactItems, Item } from './views';
 
 const State = vscode.TreeItemCollapsibleState;
@@ -16,7 +17,7 @@ export function packageSource(
         let pending: Promise<Item[]> | undefined;
         item.getChildren = () => {
             if (signal.aborted) { return []; }
-            return pending ??= load().catch(error => {
+            return pending ??= load().catch((error: unknown) => {
                 pending = undefined;
                 if (signal.aborted) { return []; }
                 const reason = error instanceof Error ? error.message : String(error);

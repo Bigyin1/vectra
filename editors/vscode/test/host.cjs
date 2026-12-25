@@ -5,7 +5,9 @@ const fs = require('node:fs');
 const { join } = require('node:path');
 const vscode = require('vscode');
 const { Client } = require('../out/client');
-const { dependencyItem, recipeItems } = require('../out/views');
+const { inputTarget } = require('../out/pickers');
+const { dependencyViews } = require('../out/dependencies');
+const { dependencyItem, dependencyItems, recipeItems } = require('../out/views');
 const { packageSource } = require('../out/packages');
 
 async function checkPackageSearch() {
@@ -139,13 +141,40 @@ exports.run = async () => {
     const client = new Client(folder, file);
     const rtl = await client.tree(false, signal);
     assert.deepEqual(rtl.root.pkg_types, ['rtl', 'soft-ip']);
-    const commands = recipeItems(file, [], rtl).find(item => item.label === 'Commands');
+    const { targets } = await client.targets(signal);
+    assert.deepEqual(targets, {synth: []});
+    const vip = {
+        targets: async (abort, input) => {
+            assert.equal(abort, signal);
+            assert.deepEqual(input, {name: 'lab.vip', dev: true});
+            return {ref: 'lab.vip/1.0#aaa', targets: {verif: ['vip_tb']}};
+        },
+    };
+    assert.equal(await inputTarget(vip, 'lab.vip/1.0#aaa', true, signal), 'verif');
+    await assert.rejects(inputTarget(vip, 'lab.vip/1.0#old', true, signal), /Refresh the recipe/);
+    const rows = recipeItems(file, ['sources.yaml'], rtl, {dev: true, target: 'synth'}, targets);
+    const configRows = rows.find(item => item.label === 'Configuration').children;
+    assert.deepEqual(configRows.map(item => item.command.command),
+        ['vectra.target', 'vectra.top', 'vectra.dev', 'vectra.excludeMacros', 'vectra.generateOnly']);
+    assert.equal(configRows[0].description, 'synth');
+    assert.equal(configRows[2].description, 'On');
+    assert.equal(dependencyItem(rtl.root).contextValue, 'vectra.root');
+    const child = {...rtl.root, scope: 'runtime', artifacts: {model: ['board.sv']}, children: [rtl.root]};
+    const [direct] = dependencyItems({key: 'direct', nodes: [child]},
+        new Map([[child.ref, {kind: 'current', label: 'Up to date'}]]));
+    assert.equal(direct.contextValue, 'vectra.rtlDependency');
+    assert.match(direct.description, /Up to date/);
+    assert.deepEqual(direct.children.map(item => item.label), ['Artifacts']);
+    assert.equal(dependencyItem(child).children.length, 2);
+    const commands = rows.find(item => item.label === 'Commands');
     const group = commands.children.find(item => item.label === 'RTL');
-    const xcelium = group.children.find(item => item.label === 'Xcelium');
-    assert.equal(xcelium.collapsibleState, vscode.TreeItemCollapsibleState.Collapsed);
-    assert.deepEqual(xcelium.children.map(item => item.command.arguments), [
-        ['RTL', 'Xcelium', 'Sim'], ['RTL', 'Xcelium', 'Elab'], ['RTL', 'Xcelium', 'GUI'],
-    ]);
+    for (const label of ['Xcelium', 'VCS']) {
+        const simulator = group.children.find(item => item.label === label);
+        assert.equal(simulator.collapsibleState, vscode.TreeItemCollapsibleState.Collapsed);
+        assert.deepEqual(simulator.children.map(item => item.command.arguments), [
+            ['RTL', label, 'Sim'], ['RTL', label, 'Elab'], ['RTL', label, 'GUI'],
+        ]);
+    }
     assert.ok(Array.isArray(await client.remotes(signal)));
     assert.ok(Array.isArray(await client.versions('lab.*/*', undefined, signal)));
     await execute('vectra.packages.focus');
@@ -157,19 +186,63 @@ exports.run = async () => {
     const data = await new Client(folder, report).tree(false, signal);
     assert.deepEqual(data.root.pkg_types, ['report']);
     assert.equal(data.output_manifest, 'deliverables.yml');
+    await checkTask(execute, ['Install inputs'], ['install', '--no-dev']);
+    assert.ok(fs.existsSync(join(nested, '.vectra', 'inputs.yaml')));
+    assert.ok(!fs.existsSync(join(root, '.vectra', 'inputs.yaml')));
+    await execute('vectra.select', file);
+    await checkTask(execute, ['Install inputs'], ['install', '--dev']);
+    assert.ok(fs.existsSync(join(root, '.vectra', 'inputs.yaml')));
+    fs.writeFileSync(join(root, 'lab_tb.sv'), 'module lab_tb; endmodule\n');
+    fs.writeFileSync(join(root, 'sources.yaml'), [
+        'filesets: {tb: {add: [lab_tb.sv]}}',
+        'targets: {smoke: {filesets: [tb], tops: [lab_tb]}}',
+    ].join('\n'));
+    await execute('vectra.refresh');
+    await execute('vectra.generateOnly');
+    for (const [label, tool] of [['Xcelium', 'xcelium'], ['VCS', 'vcs']]) {
+        await checkTask(execute, ['RTL', label, 'Sim'],
+            [tool, 'sim', '--target', 'smoke', '--generate-only', '--dev']);
+        const file = join(root, '.vectra', tool, 'lab_tb', 'sim', 'edam.json');
+        const edam = JSON.parse(fs.readFileSync(file, 'utf8'));
+        assert.equal(edam.toplevel, 'lab_tb');
+        assert.equal(edam.flow_options.tool, tool);
+    }
+    const consumer = join(root, 'lock-navigation');
+    fs.mkdirSync(consumer);
+    fs.writeFileSync(join(consumer, 'conanfile.py'), [
+        'from vectra.api import PackageRecipe',
+        'class Consumer(PackageRecipe):',
+        '    name = "lab.consumer"',
+        '    version = "1.0"',
+        '    pkg_types = ("report",)',
+        '    requires = "lab.catalog/1.10"',
+    ].join('\n'));
+    run(consumer, 'lock');
+    const recipe = vscode.Uri.file(join(consumer, 'conanfile.py'));
+    await execute('vectra.select', recipe);
+    const tree = await new Client(folder, recipe).tree(false, signal);
+    const flat = dependencyViews(tree.root).find(view => view.key === 'flat');
+    const [row] = dependencyItems(flat);
+    assert.match(row.ref, /^lab\.catalog\/1\.10#/);
+    await execute('vectra.showInLock', row);
+    const editor = vscode.window.activeTextEditor;
+    assert.equal(editor.document.uri.fsPath, join(consumer, 'conan.lock'));
+    assert.equal(editor.document.getText(editor.selection), row.ref);
+    assert.equal(editor.document.isDirty, false);
+    console.log('Vectra Extension Host smoke passed');
+};
+
+async function checkTask(execute, action, args) {
     const done = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('Task timeout')), 20000);
         const listener = vscode.tasks.onDidEndTaskProcess(event => {
             if (event.execution.task.definition.type === 'vectra') {
                 clearTimeout(timer);
                 listener.dispose();
-                resolve(event.exitCode);
+                resolve({code: event.exitCode, args: event.execution.task.definition.args});
             }
         });
     });
-    await execute('vectra.run', 'Install inputs');
-    assert.equal(await done, 0);
-    assert.ok(fs.existsSync(join(nested, '.vectra', 'inputs.yaml')));
-    assert.ok(!fs.existsSync(join(root, '.vectra', 'inputs.yaml')));
-    console.log('Vectra Extension Host smoke passed');
-};
+    await execute('vectra.run', ...action);
+    assert.deepEqual(await done, {code: 0, args});
+}

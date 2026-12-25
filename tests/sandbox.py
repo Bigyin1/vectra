@@ -118,7 +118,7 @@ class Sandbox(TestEnvironment):
         Set directory to the project directory or an ancestor for normal discovery.
         """
         directory = directory or self.root / f"workspace-{next(self._sequence)}"
-        workspace = Workspace(self.catalog, directory / "conanws.yml")
+        workspace = self.catalog.workspace(directory / "conanws.yml")
         workspace.init()
         return workspace
 

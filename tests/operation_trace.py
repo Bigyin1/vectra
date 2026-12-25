@@ -15,6 +15,8 @@ from requests import PreparedRequest, Response, Session
 
 from vectra._internal.conan.client import ConanClient
 from vectra._internal.packages.recipe import StoredRecipe
+from vectra._internal.publication.inputs import PackageInput
+from vectra.api import PackageRecipe
 
 
 @dataclass
@@ -25,6 +27,7 @@ class OperationTrace:
     _archives: list[str] = field(default_factory=list, repr=False)
     _clones: list[str] = field(default_factory=list, repr=False)
     _recipes: list[str] = field(default_factory=list, repr=False)
+    editable_reads: int = 0
 
     def _download(self, request: PreparedRequest, response: Response) -> None:
         if request.method != "GET" or response.status_code != HTTPStatus.OK:
@@ -68,6 +71,12 @@ def trace_operations() -> Iterator[OperationTrace]:
     trace = OperationTrace()
     originals = (ConanClient.run, StoredRecipe.__init__, Session.send, Git.clone)
 
+    publication_input = PackageRecipe._publication_input
+
+    def inputs(recipe: PackageRecipe, *, editable: bool = False) -> PackageInput:
+        trace.editable_reads += int(editable)
+        return publication_input(recipe, editable=editable)
+
     def run(client: ConanClient, *arguments: str, workspace: Path | None = None) -> object:
         trace._commands.append(arguments)
         return originals[0](client, *arguments, workspace=workspace)
@@ -105,6 +114,7 @@ def trace_operations() -> Iterator[OperationTrace]:
         resources.enter_context(
             patch.object(StoredRecipe, "__init__", autospec=True, side_effect=read)
         )
+        resources.enter_context(patch.object(PackageRecipe, "_publication_input", inputs))
         resources.enter_context(patch.object(Session, "send", autospec=True, side_effect=send))
         resources.enter_context(patch.object(Git, "clone", autospec=True, side_effect=clone))
         yield trace

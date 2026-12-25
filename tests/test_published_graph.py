@@ -35,6 +35,7 @@ def test_published_graph_has_an_exact_root_without_a_consumer_node(catalog: Cata
     assert graph.requirements == (leaf.ref,)
     assert tuple(sorted(graph.edges)) == ((root.ref, leaf.ref),)
     assert graph.records == (leaf, root)
+    assert [dep.record for dep in graph.inputs] == [leaf]
     with pytest.raises(InvalidPackage, match="requirements come from"):
         Graph(catalog, root.ref, dependencies=(leaf.ref,))
     with pytest.raises(NotFound):
@@ -114,7 +115,7 @@ def test_recipe_changes_preserve_published_recipe_readability(
     recipe.write_text(FIXTURE_RECIPE.read_text() + "\n# Recipe documentation changed.\n")
     second = publish(catalog, recipe, local, seed=True)
     assert first.ref != second.ref
-    assert catalog.info(first.ref) == first
+    assert catalog.published_recipe(first.ref).record == first
     assert Graph(catalog, first.ref).records == (first,)
     assert catalog.get(first.ref) == first
     assert catalog.get(second.ref) == second

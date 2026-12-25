@@ -8,9 +8,8 @@ from typing import Annotated, cast
 
 import typer
 
-from .._internal import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from .._internal.errors import InvalidPackage
-from .._internal.rtl.inputs import BuildContext
+from .._internal.rtl.model import BuildContext
 from .._internal.rtl.sources.manifest import SourcesManifest
 
 
@@ -28,10 +27,7 @@ def _manifest_for_completion(ctx: typer.Context) -> SourcesManifest | None:
     recipe = cast("str | Path | None", _option_value(ctx, "--recipe"))
     try:
         root = Path(recipe or "conanfile.py").expanduser().resolve().parent
-        packaged = root / PACKAGED_SOURCES_MANIFEST
-        if not (root / SOURCES_MANIFEST).is_file() and packaged.is_file():
-            return SourcesManifest.load(packaged.parent, manifest_path=packaged)
-        return SourcesManifest.load(root)
+        return SourcesManifest.local(root)
     except (InvalidPackage, OSError, RuntimeError):
         # Completion is also requested while paths or manifests are being edited.
         return None

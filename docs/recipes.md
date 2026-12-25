@@ -41,6 +41,10 @@ from each entry in `inputs.yaml`.
 | `dev` | `test_requires = "demo.vip/1.0"` | Local simulation and [`--dev` runs](cli.md#development-dependencies) |
 | `tool` | `tool_requires = "generator/1.0"` | Conan's build environment, outside file lists and `inputs.yaml` |
 
+Use an exact `name/version` or `name/version#revision` for runtime, build and dev
+inputs, whether declared as attributes or in `requirements()`. Conan handles
+version ranges for `tool_requires`.
+
 **Choose the scope for each use.** The same CPU layout is optional for
 [SoC RTL checks](../examples/projects/soc/rtl/conanfile.py) and required for
 [synthesis](../examples/projects/soc/backend/synth/conanfile.py).

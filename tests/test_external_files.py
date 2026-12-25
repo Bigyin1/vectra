@@ -38,7 +38,7 @@ def test_external_only_package_needs_neither_mount_nor_binary_archive(
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
 
     with trace_operations() as trace:
-        metadata = reader.info(published.ref)
+        metadata = reader.published_recipe(published.ref).record
         result = reader.get(published.ref)
 
     assert not shared_path.exists()
@@ -70,7 +70,7 @@ def test_mixed_package_resolves_both_paths_and_installs_only_embedded_files(
             pkg_types=("fixture",),
         ),
     )
-    recipe_folder = catalog._package(published.ref).recipe().directory
+    recipe_folder = catalog.published_recipe(published.ref).directory
     exported = yaml.safe_load((recipe_folder / "conandata.yml").read_text())["vectra"]
     assert exported["payload"] == {"stage": "route"}
     assert exported["external_files"] == {"gds": str(layout)}

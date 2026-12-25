@@ -11,6 +11,7 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
 from tests.helpers import content, local_record, release, run
 from vectra._internal.errors import InvalidPackage
+from vectra._internal.packages.artifacts import Artifacts
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import JSON, Record, Ref
 
@@ -34,7 +35,7 @@ def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog
     original = tuple(
         publish(catalog, FIXTURE_RECIPE, local_record(record)) for record in (a, execution)
     )
-    records = tuple(catalog.info(record.ref) for record in original)
+    records = tuple(catalog.published_recipe(record.ref).record for record in original)
     assert records == original
     assert tuple(json.dumps(record.payload, allow_nan=False) for record in records) == tuple(
         json.dumps(record.payload, allow_nan=False) for record in original
@@ -49,7 +50,7 @@ def test_invalid_envelopes(payload: str, *, catalog: Catalog) -> None:
     directory = catalog._client.cache_path(str(record.ref))
     (directory / "conandata.yml").write_text(f"vectra: {payload}\n")
     with pytest.raises(InvalidPackage):
-        catalog.info(record.ref)
+        catalog.published_recipe(record.ref)
 
 
 def test_minimal_record() -> None:
@@ -65,10 +66,10 @@ def test_installed_paths_and_payload_are_detached_and_read_only(tmp_path: Path) 
     record = Record(
         Ref("soc.cpu.rtl/1.0"),
         payload={"external": paths},
-        file_names=("report",),
+        artifacts=Artifacts(("report",)),
         has_source=True,
         pkg_types=("fixture",),
-    )._with_contents(source=tmp_path / "source", files={"report": tmp_path / "report.txt"})
+    ).with_contents(source=tmp_path / "source", files={"report": tmp_path / "report.txt"})
     paths.clear()
     output = json.loads(json.dumps(record.to_dict(), allow_nan=False))
     assert output["source"] == str(record.source)

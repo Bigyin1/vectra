@@ -44,7 +44,7 @@ def test_project_lock_pins_publication_and_installation(
         lockfile=lockfile,
     )
     assert tuple(record.files) == ("cpu.lib",)
-    recipe = catalog._package(project.root_ref).recipe().directory
+    recipe = catalog.published_recipe(project.root_ref).directory
     assert not (recipe / "conan.lock").exists()
     assert tuple(sorted(project.edges)) == ((project.root_ref, dependency.ref),)
     installed = catalog.get(record.ref)

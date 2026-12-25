@@ -15,7 +15,6 @@ from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.install import install
 from vectra._internal.packages.records import Ref
-from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
 from vectra._internal.rtl.inputs import source_list
 
@@ -35,7 +34,7 @@ def test_add_directory_needs_no_git_cache_or_remote(
 ) -> None:
     directory = tmp_path / "existing cpu"
     ref = local_package(directory)
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     with patch("requests.sessions.Session.send", side_effect=AssertionError("Network")):
         workspace.add(directory)
         stamp = (directory / "conanfile.py").stat().st_mtime_ns
@@ -60,7 +59,7 @@ def test_native_recipe_reads_project_edits_without_sync(
     util = local_package(tmp_path / "util", "util")
     directory = tmp_path / "cpu"
     cpu = local_package(directory)
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     workspace.add(directory)
     workspace.add(tmp_path / "util")
     monkeypatch.chdir(workspace.path.parent)
@@ -92,14 +91,14 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
         ref,
         "    outputs = {'timing': {'path': 'build/timing/result.lib', 'destination': 'cpu.lib'}}\n",
     )
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, ref)
     editable = graph.records[0]
     artifact = directory / "build/timing/result.lib"
     assert editable.source == directory and editable.files == {"cpu.lib": artifact}
-    assert graph.dependency(ref).recipe.roles == {"timing": ["cpu.lib"]}
+    assert graph.info(ref).artifacts.published() == {"timing": ["cpu.lib"]}
     assert not artifact.exists()
     path = workspace.path.parent / "conanfile.py"
     path.write_text(
@@ -136,7 +135,7 @@ def test_native_add_preserves_an_existing_user_recipe(catalog: Catalog, tmp_path
         '    name = "soc.cpu.rtl"\n    version = "1.0"\n'
     )
     recipe.write_text(text)
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     workspace.add(directory)
     assert recipe.read_text() == text
     assert workspace.members == {Ref("soc.cpu.rtl/1.0"): directory}
@@ -151,7 +150,7 @@ def test_editable_cannot_silently_return_cache_sources(
     write_rtl_recipe(
         directory, ref, f"    def layout(self):\n        self.folders.source = {str(source)!r}\n"
     )
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
     with pytest.raises(InvalidPackage, match="package storage"):
@@ -173,14 +172,14 @@ def test_workspace_and_its_packages_can_move(
     root = tmp_path / "environment"
     directory = root / "cpu"
     ref = local_package(directory)
-    workspace = Workspace(catalog, root / "project/conanws.yml")
+    workspace = catalog.workspace(root / "project/conanws.yml")
     workspace.add(directory)
     moved = tmp_path / "moved"
     root.rename(moved)
-    workspace = Workspace(catalog, moved / "project/conanws.yml")
+    workspace = catalog.workspace(moved / "project/conanws.yml")
     monkeypatch.chdir(workspace.path.parent)
     assert workspace.members == {ref: moved / "cpu"}
-    assert catalog.get_with_sources(ref).source == moved / "cpu"
+    assert catalog.get(ref, with_sources=True).source == moved / "cpu"
 
 
 def test_local_consumer_gets_editable_dependencies_automatically(
@@ -188,7 +187,7 @@ def test_local_consumer_gets_editable_dependencies_automatically(
 ) -> None:
     directory = tmp_path / "cpu"
     ref = local_package(directory)
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
     root = PackageInput(Ref("soc.top.rtl/1.0"), pkg_types=("fixture",))
@@ -201,7 +200,7 @@ def test_workspace_requires_a_checked_in_recipe(catalog: Catalog, tmp_path: Path
     directory.mkdir()
     source = directory / "cpu.sv"
     source.write_text("module cpu; endmodule\n")
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     with pytest.raises(InvalidPackage, match=r"requires a conanfile\.py"):
         workspace.add(directory)
     assert source.is_file()
@@ -216,7 +215,7 @@ def test_short_name_with_underscore_is_native_editable(
     directory.mkdir()
     ref = Ref("shared.std_lib/1.0")
     write_rtl_recipe(directory, ref)
-    workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "project/conanws.yml")
     workspace.add(directory)
     assert workspace.members == {ref: directory}
     monkeypatch.chdir(workspace.path.parent)
@@ -239,7 +238,7 @@ def test_installed_directory_tracks_local_dft_output(
         "    name = 'soc.cpu.dft.output'\n    version = '1.0'\n"
         "    outputs = {'dft_rtl': {'directory': 'build/rtl'}}\n"
     )
-    workspace = Workspace(catalog, tmp_path / "synth/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "synth/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
     path = workspace.path.parent / "conanfile.py"
@@ -264,7 +263,7 @@ def test_synthesis_inputs_follow_workspace_edits(
     catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = tmp_path / "synth"
-    workspace = Workspace(catalog, project / "conanws.yml")
+    workspace = catalog.workspace(project / "conanws.yml")
     for name in ("cpu", "dsp"):
         directory = tmp_path / name
         write_rtl_recipe(
@@ -293,7 +292,8 @@ def test_synthesis_inputs_follow_workspace_edits(
         install(catalog, consumer, output_dir=output)
     assert trace.installs == 1
     entries = yaml.safe_load((output / "inputs.yaml").read_text())["inputs"]["rtl"]
-    assert len(entries) == trace.recipe_reads == 2
+    assert len(entries) == trace.editable_reads == 2
+    assert trace.recipe_reads == 0
     assert not (output / "rtl").exists()
     for entry in entries:
         name = Path(entry["source"]).name

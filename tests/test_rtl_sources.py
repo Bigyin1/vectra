@@ -11,14 +11,13 @@ import pytest
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.sandbox import Sandbox
-from vectra._internal.config import RtlOptions
 from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
-from vectra._internal.packages.workspace import Workspace
 from vectra._internal.rtl import inputs as rtl
-from vectra._internal.rtl.slang import run_slang
-from vectra._internal.rtl.sources.manifest import SourcesManifest
+from vectra._internal.rtl.model import BuildContext
+from vectra._internal.rtl.sources.manifest import RtlOptions, SourcesManifest
+from vectra._internal.rtl.tools.slang import run_slang
 from vectra.api.recipes import PackageRecipe
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -139,13 +138,12 @@ def test_manual_order_preserves_files_and_tracks_explicit_exclusions(
     assert design.excluded_files == (recipe.lockfile.parent / "rtl/model.sv",)
     assert all(not path.name.startswith("tb_") for path in design.files)
 
-    benches = rtl.testbench_sources(catalog, recipe, config=MANUAL_ORDER)
-    assert set(benches) == {"tb_a", "tb_b"}
-    for inputs in benches.values():
-        assert set(inputs.excluded_files) == {
-            recipe.lockfile.parent / path
-            for path in ("rtl/implementation.sv", "pkg/a_pkg.sv", "tb/unused.sv")
-        }
+    simulation = rtl.source_list(catalog, recipe, target="sim", dev=True, config=MANUAL_ORDER)
+    assert set(simulation.tops) == {"tb_a", "tb_b"}
+    assert set(simulation.excluded_files) == {
+        recipe.lockfile.parent / path
+        for path in ("rtl/implementation.sv", "pkg/a_pkg.sv", "tb/unused.sv")
+    }
 
 
 def test_single_unit_tracks_only_selected_files_excluded_by_glob_or_directory(
@@ -324,13 +322,13 @@ targets:
         },
     )
     recipe = locked_recipe(catalog, path)
-    context = rtl.BuildContext(model="gate")
+    context = BuildContext(model="gate")
     inputs = rtl.source_list(catalog, recipe, context=context, config=MANUAL_ORDER)
-    assert [tuple(p.name for p in block.files) for block in inputs._layout.groups] == [
+    assert [tuple(p.name for p in block.files) for block in inputs.groups] == [
         ("a.svh", "b.svh", "extra.sv", "top.sv", "words.sv"),
     ]
     ordered = rtl.source_list(catalog, recipe, context=context)
-    assert ordered._layout.groups == inputs._layout.groups
+    assert ordered.groups == inputs.groups
     assert ordered.files == (root / "words.sv", *inputs.files[:-1])
 
 
@@ -364,12 +362,12 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
             "top.sv": "module top; endmodule\n",
         },
     )
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     workspace.add(library)
     monkeypatch.chdir(workspace.path.parent)
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path), config=MANUAL_ORDER)
     assert inputs.files == (shared, library / "library.sv", root / "top.sv")
-    assert [block.files for block in inputs._layout.groups] == [
+    assert [block.files for block in inputs.groups] == [
         (shared, library / "library.sv"),
         (root / "top.sv",),
     ]
@@ -379,7 +377,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     library = tmp_path / "library"
     root = tmp_path / "project"
     write_rtl_recipe(library, Ref("ip.library/1.0"))
@@ -465,7 +463,7 @@ def test_blackbox_filesets_protect_only_the_owning_component(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     tech = tmp_path / "tech"
     root = tmp_path / "project"
     write_rtl_recipe(tech, Ref("ip.tech/1.0"))
@@ -520,7 +518,7 @@ targets: {synth: {filesets: [rtl], tops: [top]}}
     inputs = rtl.source_list(
         catalog,
         locked_recipe(catalog, path),
-        context=rtl.BuildContext(eda_vendor="cadence"),
+        context=BuildContext(eda_vendor="cadence"),
         config=RtlOptions.model_validate({"auto_incdirs": True}),
     )
     assert inputs.files == (
@@ -548,7 +546,7 @@ def test_sorting_never_loads_blackbox_models_without_module_names(
     from pyslang.driver import Driver
 
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     tech = tmp_path / "tech"
     root = tmp_path / "project"
     write_rtl_recipe(tech, Ref("ip.tech/1.0"))
@@ -743,7 +741,7 @@ targets:
     assert sim.files == common.files
     assert sim.incdirs == (root / "manual", root / "tb/headers")
     cadence = rtl.source_list(
-        catalog, recipe, target="sim", context=rtl.BuildContext(eda_vendor="cadence")
+        catalog, recipe, target="sim", context=BuildContext(eda_vendor="cadence")
     )
     assert cadence.incdirs == (root / "manual", root / "vendor", root / "tb/headers")
     assert rtl.source_list(catalog, recipe, target="fpga").incdirs == (root / "manual",)
@@ -794,8 +792,7 @@ targets:
     sim = rtl.source_list(catalog, recipe, target="sim")
     assert sim.files == (*common.files, root / "tb/options.svh")
     assert sim.incdirs == ()
-    benches = rtl.testbench_sources(catalog, recipe, module="top")
-    assert benches["top"].files == sim.files
+    assert rtl.source_list(catalog, recipe, "top", target="sim", dev=True).files == sim.files
 
 
 def test_package_sorting_respects_interleaved_header_filesets(tmp_path: Path) -> None:
@@ -863,11 +860,9 @@ def test_target_edits_sources_and_can_provide_multiple_tops(
     assert sim.tops == ("tb_b", "tb_a")
     assert sim.defines == ("COMMON", "SIM")
 
-    benches = rtl.testbench_sources(catalog, recipe)
-    assert tuple(benches) == ("tb_b", "tb_a")
-    assert tuple(sources.tops for sources in benches.values()) == (("tb_b",), ("tb_a",))
-    assert all(sources.files == sim.files for sources in benches.values())
-    assert tuple(rtl.testbench_sources(catalog, recipe, "tb_a")) == ("tb_a",)
+    selected = rtl.source_list(catalog, recipe, "tb_a", target="sim", dev=True)
+    assert selected.tops == ("tb_a",)
+    assert selected.files == sim.files
 
 
 def test_target_replacement_controls_discovered_packages(
@@ -898,7 +893,7 @@ def test_conflicting_defines_warn_and_preserve_tool_arguments(
     (library / "sources.yaml").write_text(
         "targets:\n  synth: &flags {defines: [WIDTH=8, FLAG, 'EXPR=a=b']}\n  verif: *flags\n"
     )
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     workspace.add(library)
     monkeypatch.chdir(workspace.path.parent)
 
@@ -1184,7 +1179,7 @@ targets:
     <<: *common
     defines: [SIM]
 """)
-    selected = SourcesManifest.load(tmp_path).select(rtl.RtlTarget.SIM).definition
+    selected = SourcesManifest.load(tmp_path).select("sim").definition
     assert selected.defines == ["SIM"]
     assert selected.tops == ["tb"]
 
@@ -1280,7 +1275,7 @@ targets:
     (root / "vendor/alias.v").symlink_to("legacy/hidden.v")
     recipe = locked_recipe(catalog, path)
     generic = rtl.source_list(catalog, recipe)
-    cadence = rtl.source_list(catalog, recipe, context=rtl.BuildContext(eda_vendor="cadence"))
+    cadence = rtl.source_list(catalog, recipe, context=BuildContext(eda_vendor="cadence"))
 
     assert generic.vlibs == (root / "vendor/search", root / "vendor/common.v")
     assert cadence.vlibs == (root / "vendor/search", root / "vendor/cadence/cell.v")
@@ -1389,7 +1384,7 @@ targets: {synth: {filesets: [rtl, ram], tops: [ram_1]}}
             "top.sv": "module top; pkg::word_t v; ram_1 a(); ram_2 b(); ram_3 c(); endmodule\n",
         },
     )
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     workspace.add(memory)
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, path)
@@ -1572,20 +1567,20 @@ targets: {verif: {filesets: [models, wrappers]}}
         root / "generic.sv",
         root / "wrapper.sv",
     )
-    context = rtl.BuildContext(eda_vendor="vendor", simulation_mode="gate")
+    context = BuildContext(eda_vendor="vendor", simulation_mode="gate")
     assert rtl.source_list(catalog, recipe, target="verif", context=context).files == (
         root / "vendor.sv",
         root / "gate_checks.sv",
         root / "wrapper.sv",
     )
-    unknown = rtl.BuildContext(eda_vendor="vendor", simulation_mode="unknown")
+    unknown = BuildContext(eda_vendor="vendor", simulation_mode="unknown")
     with pytest.raises(InvalidPackage, match=r"simulation_mode.*has no case for 'unknown'"):
         rtl.source_list(catalog, recipe, target="verif", context=unknown)
 
 
 def test_build_context_snapshots_options() -> None:
     defaults = {"eda_vendor": "cadence", "simulation_mode": "rtl"}
-    context = rtl.BuildContext(defaults, simulation_mode="gate")
+    context = BuildContext(defaults, simulation_mode="gate")
     defaults["eda_vendor"] = "synopsys"
     assert dict(context) == {"eda_vendor": "cadence", "simulation_mode": "gate"}
     assert deepcopy(context) == context
@@ -1594,7 +1589,7 @@ def test_build_context_snapshots_options() -> None:
 @pytest.mark.parametrize("options", [{"": "gate"}, {"simulation_mode": ""}])
 def test_build_context_rejects_empty_names_or_values(options: dict[str, str]) -> None:
     with pytest.raises(InvalidPackage, match="non-empty name and value"):
-        rtl.BuildContext(**options)
+        BuildContext(**options)
 
 
 @pytest.mark.conan_remote
@@ -1639,17 +1634,17 @@ targets: {verif: {filesets: [models]}}
     )
     git_upstream(root, tmp_path / "cells.git")
     recipe = locked_recipe(publisher, root / "conanfile.py", commit=True)
-    context = rtl.BuildContext(eda_vendor="custom")
+    context = BuildContext(eda_vendor="custom")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["7t.sv", "custom.sv"]
     first = publisher.publish(recipe)
-    first = publisher.get_with_sources(first.ref)
+    first = publisher.get(first.ref, with_sources=True)
 
     profile.write_text(initial_profile + "\n[options]\nip.cells/*:tracks=9\n")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["9t.sv", "custom.sv"]
     assert publisher.publish(recipe).ref == first.ref
-    second = publisher.get_with_sources(first.ref)
+    second = publisher.get(first.ref, with_sources=True)
     assert first.binary_ref is not None
     assert second.binary_ref is not None and second.binary_ref != first.binary_ref
     assert first.file_names == second.file_names == ()
@@ -1672,18 +1667,18 @@ targets: {verif: {filesets: [models]}}
     assert [file.name for file in selected.files] == ["9t.sv", "custom.sv"]
     for vendor, model in (("custom", "custom.sv"), ("other", "other.sv")):
         sources = rtl.source_list(
-            publisher, project, target="verif", context=rtl.BuildContext(eda_vendor=vendor)
+            publisher, project, target="verif", context=BuildContext(eda_vendor=vendor)
         )
         assert [file.name for file in sources.files] == ["9t.sv", model, "top.sv"]
     generic = rtl.source_list(
-        publisher, project, target="verif", context=rtl.BuildContext(eda_vendor="generic")
+        publisher, project, target="verif", context=BuildContext(eda_vendor="generic")
     )
     assert [file.name for file in generic.files] == ["9t.sv", "top.sv"]
     with pytest.raises(InvalidPackage, match=r"eda_vendor.*is missing"):
         rtl.source_list(publisher, project, target="verif")
     with pytest.raises(InvalidPackage, match=r"eda_vendor.*has no case"):
         rtl.source_list(
-            publisher, project, target="verif", context=rtl.BuildContext(eda_vendor="unsupported")
+            publisher, project, target="verif", context=BuildContext(eda_vendor="unsupported")
         )
 
 
@@ -1702,7 +1697,7 @@ def test_usage_propagates_through_transitive_rtl_dependencies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expected: tuple[str, ...]
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     for name, requirements in (("leaf", ""), ("mid", '    requires = ("ip.leaf/1.0",)\n')):
         root = tmp_path / name
         write_rtl_recipe(root, Ref(f"ip.{name}/1.0"), requirements)
@@ -1770,7 +1765,7 @@ targets:
 @pytest.fixture
 def shared_rtl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Catalog, Path]:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     leaf = tmp_path / "leaf"
     write_rtl_recipe(leaf, Ref("ip.leaf/1.0"))
     write_files(
@@ -1912,7 +1907,7 @@ def test_dependency_target_selection_diagnoses_invalid_graph(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: str, message: str
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     for package in ("leaf", "left", "right"):
         root = tmp_path / package
         requirements = "" if package == "leaf" else '    requires = ("ip.leaf/1.0",)\n'
@@ -1984,7 +1979,7 @@ def test_rejects_conflicting_options_in_a_conan_diamond(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     library = tmp_path / "cells"
     write_rtl_recipe(
         library,
@@ -2030,10 +2025,8 @@ def test_macro_benches_share_preprocessing_and_ordering(tmp_path: Path) -> None:
     recipe = locked_recipe(catalog, path)
     assert "rtl" in recipe.pkg_types
     with patch("pyslang.driver.Driver", wraps=Driver) as driver:
-        benches = rtl.testbench_sources(catalog, recipe)
+        inputs = rtl.source_list(catalog, recipe, target="sim", dev=True)
     driver.assert_not_called()
-    assert tuple(benches) == ("one", "two")
-    for top, inputs in benches.items():
-        assert inputs.tops == (top,)
-        assert inputs.files == (root / "lib.sv", root / "bench.sv")
-        assert run_slang(inputs)
+    assert inputs.tops == ("one", "two")
+    assert inputs.files == (root / "lib.sv", root / "bench.sv")
+    assert run_slang(inputs)

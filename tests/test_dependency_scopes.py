@@ -13,11 +13,10 @@ from tests.fixture_publication import create_lockfile as editable_lock
 from tests.helpers import write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
-from vectra._internal.conan.lockfile import create_lockfile
 from vectra._internal.errors import CatalogError, InvalidPackage
 from vectra._internal.packages.catalog import Catalog
-from vectra._internal.packages.records import Ref
-from vectra._internal.packages.workspace import Workspace
+from vectra._internal.packages.install import install
+from vectra._internal.packages.records import Record, Ref
 from vectra._internal.rtl.inputs import source_list
 from vectra.testing import LocalServer
 from vectra.tools.main import app
@@ -63,8 +62,27 @@ def _stage(env: Sandbox, name: str, declarations: str) -> Path:
         "    outputs = {'result': 'result.txt'}\n" + declarations
     )
     (folder / "result.txt").write_text(name)
-    create_lockfile(env.catalog._client, path)
+    env.catalog.lock(path)
     return path
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "    requires = 'demo.core/[>=1 <2]'",
+        "    def requirements(self):\n        self.requires('demo.core/[>=1 <2]')",
+        "    def requirements(self):\n        self.build_input('demo.core/[>=1 <2]')",
+        "    test_requires = 'demo.core/[>=1 <2]'",
+    ],
+)
+def test_host_inputs_require_exact_versions(
+    conan_server: LocalServer, tmp_path: Path, declaration: str
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _rtl(env, "core")
+    recipe = env.catalog.read_recipe(_stage(env, "consumer", declaration))
+    with pytest.raises(InvalidPackage, match=r"demo\.core/\[>=1 <2\]"):
+        env.catalog.resolve(recipe, dev=True)
 
 
 def test_browse_published_requirements_without_installing(
@@ -109,17 +127,9 @@ def test_browse_published_requirements_without_installing(
         assert trace.installs == trace.package_downloads == trace.source_clones == 0
 
 
-def test_tree_and_package_search_share_published_artifacts(
-    catalog: Catalog, tmp_path: Path
-) -> None:
-    library = tmp_path / "cells.lib"
-    library.write_text("external")
-    outputs = {
-        "library": {"path": str(library), "external": True},
-        "reports": "*.txt",
-        "models": {"directory": "rtl"},
-        "optional": {"path": "*.csv", "required": False},
-    }
+def _publish_bundle(
+    catalog: Catalog, tmp_path: Path, outputs: dict[str, object]
+) -> tuple[Record, Path]:
     producer = tmp_path / "conanfile.py"
     producer.write_text(
         "from vectra.api import PackageRecipe\nclass Bundle(PackageRecipe):\n"
@@ -127,17 +137,32 @@ def test_tree_and_package_search_share_published_artifacts(
         "    name = 'lab.bundle'\n    version = '1.0'\n"
         f"    outputs = {outputs!r}\n"
     )
+    catalog.lock(producer)
+    published = catalog.publish(catalog.read_recipe(producer))
+    consumer = write_rtl_recipe(
+        tmp_path / "consumer", Ref("lab.consumer/1.0"), "    requires = 'lab.bundle/1.0'\n"
+    )
+    catalog.lock(consumer)
+    return published, consumer
+
+
+def test_tree_and_package_search_share_published_artifacts(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    library = tmp_path / "cells.lib"
+    library.write_text("external")
+    outputs: dict[str, object] = {
+        "library": {"path": str(library), "external": True},
+        "reports": "*.txt",
+        "models": {"directory": "rtl"},
+        "optional": {"path": "*.csv", "required": False},
+    }
     (tmp_path / "rtl").mkdir()
     (tmp_path / "rtl" / "model.v").touch()
     for name in ("b.txt", "a.txt"):
         (tmp_path / name).touch()
-    create_lockfile(catalog._client, producer)
-    published = catalog.publish(catalog.read_recipe(producer))
+    published, consumer = _publish_bundle(catalog, tmp_path, outputs)
     library.unlink()  # Inspecting published metadata must work without the external mount.
-    consumer = write_rtl_recipe(
-        tmp_path / "consumer", Ref("lab.consumer/1.0"), "    requires = 'lab.bundle/1.0'\n"
-    )
-    create_lockfile(catalog._client, consumer)
     with trace_operations() as trace:
         tree = json.loads(_command(catalog, consumer, "tree", "--json"))
         result = CliRunner().invoke(
@@ -169,6 +194,42 @@ def test_tree_and_package_search_share_published_artifacts(
         == 0
     )
 
+    with pytest.raises(InvalidPackage, match="Missing artifact 'library'"):
+        install(catalog, catalog.read_recipe(consumer))
+
+
+def test_install_checks_shared_artifact_paths_once(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "cells.lib"
+    library.touch()
+    (tmp_path / "core.sv").touch()
+    external = {"path": str(library), "external": True}
+    published, consumer = _publish_bundle(
+        catalog,
+        tmp_path,
+        {"rtl": "core.sv", "model": "core.sv", "timing": external, "library": external},
+    )
+    core = published.files["core.sv"]
+    checks: list[Path] = []
+    is_file = Path.is_file
+
+    def track(path: Path) -> bool:
+        if path in (core, library):
+            checks.append(path)
+        return is_file(path)
+
+    monkeypatch.setattr(Path, "is_file", track)
+    manifest = install(catalog, catalog.read_recipe(consumer))
+    (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["fixture"]
+    assert entry["artifacts"] == {
+        "rtl": [str(core)],
+        "model": [str(core)],
+        "library": [str(library)],
+        "timing": [str(library)],
+    }
+    assert checks.count(core) == checks.count(library) == 1
+
 
 def _publish_complete_macro(env: Sandbox) -> None:
     manifest = _MANIFEST + "  synth: {filesets: [rtl]}\n"
@@ -185,7 +246,7 @@ def _publish_complete_macro(env: Sandbox) -> None:
         self.build_input("demo.core/1.0")
 """,
     )
-    create_lockfile(env.catalog._client, recipe)
+    env.catalog.lock(recipe)
 
     # The producer prepares the portable bundle before publication.
     rtl = recipe.parent / "rtl"
@@ -228,12 +289,76 @@ def test_dft_reads_complete_macro_rtl_without_its_build_inputs(
     names = (rtl / "sources.f").read_text().splitlines()
     assert names == ["base.sv", "core.sv", "cpu.sv"]
     assert all((rtl / name).is_file() for name in names)
-    if compiler := shutil.which("iverilog"):
+    if compiler := shutil.which("verilator"):
         subprocess.run(  # noqa: S603
-            [compiler, "-g2012", "-t", "null", "-s", "cpu", "-f", "sources.f"],
+            [compiler, "--lint-only", "--top-module", "cpu", "-f", "sources.f"],
             cwd=rtl,
             check=True,
         )
+
+
+def test_rtl_targets_follow_the_consumer_graph_without_an_inputs_file(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _rtl(env, "base", manifest="targets: {sim: {tops: [tb]}, synth: {}}\n")
+    _rtl(env, "core", "base")
+    _rtl(env, "vip")
+    recipe = _stage(
+        env,
+        "report",
+        "    requires = 'demo.core/1.0'\n    test_requires = 'demo.vip/1.0'\n",
+    )
+    reader = env.new_catalog()
+    snapshot = recipe.parent / ".vectra/inputs.yaml"
+    args = ("rtl", "targets", "--json", "--input")
+    result = json.loads(_command(reader, recipe, *args, "demo.base"))
+    assert result["ref"].startswith("demo.base/1.0#")
+    assert result["targets"] == {"sim": ["tb"], "synth": []}
+    assert not snapshot.exists()
+
+    snapshot.parent.mkdir(exist_ok=True)
+    stale = "inputs: {rtl: [{name: demo.base, ref: demo.base/0.1, source: /stale}]}\n"
+    snapshot.write_text(stale)
+    assert json.loads(_command(reader, recipe, *args, "demo.base")) == result
+    assert snapshot.read_text() == stale
+
+    missing = CliRunner().invoke(
+        app, ["--conan-home", str(reader._client.home), *args, "demo.vip", "--recipe", str(recipe)]
+    )
+    assert missing.exit_code == 1
+    assert "Expected one RTL input named demo.vip, found 0" in missing.output
+    vip = json.loads(_command(reader, recipe, *args, "demo.vip", "--dev"))
+    assert vip["targets"] == {"verif": []}
+
+
+def test_rtl_input_through_non_rtl_package_keeps_its_own_subtree(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _rtl(env, "base")
+    _rtl(env, "core", "base")
+    _rtl(env, "other")
+    bundle = _stage(env, "bundle", "    requires = 'demo.core/1.0'\n")
+    env.catalog.publish(env.catalog.read_recipe(bundle))
+    project = _stage(
+        env,
+        "report",
+        "    requires = ('demo.bundle/1.0', 'demo.base/1.0', 'demo.other/1.0')\n",
+    )
+    reader = env.new_catalog()
+    manifest = Path(_command(reader, project, "install"))
+    entries = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
+    names = [entry["name"] for entry in entries]
+    assert names.index("demo.base") < names.index("demo.core")
+    assert len(entries) == 3
+    assert {item["name"]: item["direct"] for item in entries} == {
+        "demo.base": True,
+        "demo.core": False,
+        "demo.other": True,
+    }
+    files = _command(reader, project, "rtl", "sources", "--input", "demo.core")
+    assert [Path(path).name for path in files.splitlines()] == ["base.sv", "core.sv"]
 
 
 def test_private_rtl_is_available_to_dft_but_skipped_for_its_consumer(
@@ -300,6 +425,42 @@ def _check_dev_inputs(reader: Catalog, dft: Path) -> None:
     ]
 
 
+def test_simulator_vendor_selects_transitive_models(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    models = env.package(
+        Ref("demo.models/1.0"),
+        sources={
+            "sources.yaml": """\
+filesets:
+  models:
+    select:
+      - context: eda_vendor
+        cases:
+          cadence: {add: [cadence.sv]}
+          synopsys: {add: [synopsys.sv]}
+targets: {verif: {filesets: [models]}}
+""",
+            "cadence.sv": "module cell_model; endmodule",
+            "synopsys.sv": "module cell_model; endmodule",
+        },
+    )
+    env.publish(models)
+    _rtl(env, "core", "models")
+    top = write_rtl_recipe(tmp_path, Ref("demo.top/1.0"), "    requires = 'demo.core/1.0'\n")
+    (tmp_path / "sources.yaml").write_text(
+        "filesets: {tb: {add: [tb.sv]}}\ntargets: {sim: {filesets: [tb], tops: [tb]}}\n"
+    )
+    (tmp_path / "tb.sv").write_text("module tb; endmodule\n")
+    env.catalog.lock(top)
+    reader = env.new_catalog()
+    for tool, vendor in (("xcelium", "cadence"), ("vcs", "synopsys")):
+        folder = Path(_command(reader, top, tool, "sim", "--generate-only"))
+        files = json.loads((folder / "edam.json").read_text())["files"]
+        assert [Path(f["name"]).name for f in files] == [f"{vendor}.sv", "core.sv", "tb.sv"]
+
+
 def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
@@ -318,7 +479,7 @@ def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
         "filesets: {rtl: {add: [top.sv]}}\ntargets: {sim: {filesets: [rtl], tops: [top]}}\n"
     )
     (tmp_path / "top.sv").write_text("module top; vip dut(); endmodule\n")
-    create_lockfile(env.catalog._client, top)
+    env.catalog.lock(top)
     reader = env.new_catalog()
     normal = _command(reader, top, "rtl", "sources", "-t", "sim")
     assert [Path(f).name for f in normal.splitlines()] == ["shared.sv", "top.sv"]
@@ -337,11 +498,12 @@ def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
         "demo.vip": "dev",
     }
     assert "passed" in _command(reader, top, "slang", "--dev")
-    args = ("xcelium", "sim", "--generate-only")
-    folder = Path(_command(reader, top, *args))
-    assert "vip.sv" in (folder / "edam.json").read_text()
-    _command(reader, top, *args, "--no-dev")
-    assert "vip.sv" not in (folder / "edam.json").read_text()
+    for tool in ("xcelium", "vcs"):
+        args = (tool, "sim", "--generate-only")
+        folder = Path(_command(reader, top, *args))
+        assert "vip.sv" in (folder / "edam.json").read_text()
+        _command(reader, top, *args, "--no-dev")
+        assert "vip.sv" not in (folder / "edam.json").read_text()
 
 
 def test_private_edges_of_editable_dependency_stay_private(
@@ -363,7 +525,7 @@ def test_private_edges_of_editable_dependency_stay_private(
         write_rtl_recipe(directory, Ref(f"demo.{name}/1.0"), fields)
         (directory / "sources.yaml").write_text(_MANIFEST)
         (directory / f"{name}.sv").write_text(f"module {name}; endmodule\n")
-    workspace = Workspace(env.catalog, tmp_path / "top/conanws.yml")
+    workspace = env.catalog.workspace(tmp_path / "top/conanws.yml")
     workspace.add(tmp_path / "block")
     monkeypatch.chdir(tmp_path / "top")
     editable_lock(env.catalog, tmp_path / "top")
@@ -382,7 +544,7 @@ def test_private_edges_of_editable_dependency_stay_private(
 def test_native_tool_is_not_an_artifact_input(conan_server: LocalServer, tmp_path: Path) -> None:
     env = Sandbox(conan_server, tmp_path)
     env.publish(env.package(Ref("demo.generator/1.0"), files={"generator": "script"}))
-    path = _stage(env, "scripts", "    tool_requires = 'demo.generator/1.0'\n")
+    path = _stage(env, "scripts", "    tool_requires = 'demo.generator/[>=1 <2]'\n")
     assert "demo.generator/1.0 [tool]" in _command(env.catalog, path, "tree")
     manifest = Path(_command(env.catalog, path, "install"))
     assert yaml.safe_load(manifest.read_text()) == {"inputs": {}}
@@ -404,4 +566,4 @@ def test_lock_checks_versions_shared_by_runtime_and_dev(
     client = env.catalog._client
     assert len(client.graph(top).nodes) == 2
     with pytest.raises(CatalogError, match=r"demo\.common"):
-        create_lockfile(client, top)
+        env.catalog.lock(top)

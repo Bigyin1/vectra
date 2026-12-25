@@ -15,7 +15,8 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
-from vectra._internal.rtl.inputs import SourceList, source_list
+from vectra._internal.rtl.inputs import source_list
+from vectra._internal.rtl.model import SourceList
 from vectra.testing.configuration import configured_home
 
 _PROJECTS = Path(__file__).parent / "single_unit"

@@ -3,8 +3,8 @@
 Use the Vectra activity bar icon to inspect a hardware project, switch
 between Conan recipes, and run tools from the selected recipe directory.
 The extension requires a trusted workspace, VS Code 1.108 or newer and
-a Vectra CLI with `tree --json` and `requirements --json`. Install the CLI from the same
-checkout as the extension.
+a Vectra CLI with `tree --json`, `requirements --json` and `rtl targets --json`.
+Install the CLI from the same checkout as the extension.
 
 ## Getting started
 
@@ -22,19 +22,49 @@ checkout as the extension.
   Open the recipe, lockfile, source manifest, declared output manifest or
   generated inputs. Use **Refresh lockfile** to create a missing lockfile.
   **Install inputs** runs Vectra in a VS Code task. Expand **Commands → RTL**
-  to export a file list or run Slang. Expand **Xcelium** there for **Sim**,
-  **Elab** and **GUI**. The play button follows the same menu. Enter a target
-  for file list export and Slang when several are declared. Xcelium uses
-  `sim` if left empty. Other recipes can export a list
-  from a direct or transitive RTL input. The recipe and its input types determine the
-  available commands, regardless of package names.
-- **Dependencies** shows the selected recipe and its resolved tree.
-  Hover to see full references with revisions. Shared subtrees expand
-  at their first occurrence. The beaker toggles development inputs for
-  the tree, install, file lists and Slang. Simulators use their normal
-  CLI defaults. Refresh after changing a dependency or editing a lockfile.
+  to export a file list or run Slang. Expand **Xcelium** or **VCS** for **Sim**,
+  **Elab** and **GUI**. The play button follows the same menu.
+- **Dependencies** shows the resolved tree. Hover to see complete references.
+  Right-click a direct or transitive RTL input and choose **Export RTL File List…**
+  to save its `.f` file. The picker resolves the input through Conan using
+  the selected recipe's lockfile and **Dev inputs** setting. This can fetch
+  missing packages and sources. If the revision changed, refresh the tree.
 - **Packages** searches installed and published versions. Use the versions
   button on a dependency to search its name and mark its selected revision.
+
+## Navigate dependencies
+
+Use **Choose Dependency View…** in the **Dependencies** toolbar. VS Code
+remembers the choice for each recipe.
+
+- **Full tree** shows the paths from the recipe to its dependencies.
+- **Direct dependencies** shows only packages requested by the recipe.
+- **Flat list** lists each resolved reference once, keeping Conan tools separate.
+- Select a package type to list matching dependencies at any depth. Types
+  come from the packages in the current graph.
+
+Changing the view uses the loaded graph and preserves artifact lists and
+update results. Update checks still cover the entire resolved graph.
+
+Right-click a dependency to **Show in conan.lock**, **Copy Package Name**
+or **Copy Reference Without Revision**. The copy icon keeps the full
+reference. Lockfile navigation selects the exact entry without editing it.
+
+## Configure a recipe
+
+Open **Recipe → Configuration**. The workspace remembers settings separately
+for each recipe. Saving the recipe, lockfile or source manifest refreshes the panel.
+
+- **Target** lists the targets in `sources.yaml`. A single target is automatic.
+  With several targets, select one here or at the first launch.
+- **Top** selects one module or all declared tops for that target. If none are
+  declared, enter a module name for Xcelium or VCS.
+- **Dev inputs** controls the tree, install, export, Slang and both simulators.
+  It starts off. Enable it for test dependencies, including when simulating
+  from the extension. Both simulator commands default to `--dev` in the CLI.
+- **Exclude macros** applies to file list export and Slang.
+- **Simulators · Generate only** prepares an Xcelium or VCS project without
+  launching the simulator.
 
 ## Check for dependency updates
 
@@ -56,7 +86,8 @@ Refreshing the recipe clears the results.
 
 1. Search for a name or glob such as `demo.cpu`, `demo.*` or `demo.cpu/1.*`.
 2. Select **Local Cache**, one or more enabled Conan remotes, or both.
-   The cache is preselected. With no enabled remotes, search runs locally.
+   The picker remembers the last ten patterns in the workspace and the last
+   source selection per folder. The first search defaults to the local cache.
    Check `conan remote list` in the same Conan home if a registry is missing.
 3. Expand a source, package and version to list recipe revisions by date.
    `latest` marks the newest known revision in that source. `selected` marks a
@@ -101,11 +132,16 @@ to inspect a failed query.
 
 ## Development
 
-From `editors/vscode` with Node.js, npm and the `vsce` CLI installed, run
-`npm ci`, `npm test` and `npm run package`. The output is `vectra.vsix`.
+Use Node.js 24 and npm in `editors/vscode`. Run `npm ci`, then `npm run lint`
+and `npm test`. CI runs both checks. ESLint uses TypeScript project information
+to check promises, unsafe casts, CLI response handling and exhaustive switches.
+It also checks the JavaScript tests. Warnings fail the lint check.
+
+With the `vsce` CLI installed, `npm run package` creates `vectra.vsix`.
 For a development session use `code --extensionDevelopmentPath="$PWD" PROJECT`.
 
-The optional Extension Host test exports sample recipe revisions, checks updates and runs an install.
+The optional Extension Host test uses Vectra with the `edalize` extra.
+It checks revisions, recipe switching, installs and project generation for Xcelium and VCS.
 Use an empty disposable workspace, a separate VS Code profile, and a
 test Conan home with a default profile. Run the following in a POSIX shell
 with Vectra and Conan on PATH.

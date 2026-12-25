@@ -1,23 +1,27 @@
 # Vectra
 
-Vectra uses Conan to prepare hardware projects for EDA tools. Each project
-declares its dependencies in `conanfile.py` and pins revisions in `conan.lock`.
+Vectra uses Conan to manage dependencies and share results between hardware
+design teams. Use it to assemble an RTL file list, run a simulation, or give
+a synthesis script the RTL, memory models and libraries it needs.
 
-`vectra install` groups direct inputs and their runtime dependencies by
-[package type](docs/recipes.md#package-types) in
-[`.vectra/inputs.yaml`](docs/recipes.md#dependency-installation) for both
-[RTL projects](examples/projects/soc/rtl/conanfile.py) and
-[downstream projects](examples/projects/soc/backend/synth/conanfile.py).
-Use `vectra rtl sources` on demand for the current RTL project or
-[select an RTL dependency](docs/recipes.md#synthesis-inputs) from a downstream project.
+Each project has a `conanfile.py` that declares its inputs and a `conan.lock`
+that pins their revisions. Vectra resolves paths to Git checkouts, files in the
+Conan cache and shared storage such as NFS. Your team chooses the tools and
+scripts that produce each result.
 
-**Your tools produce the results.** `vectra publish` records the RTL checkout
-or packages the files you declare in [`outputs.yaml`](docs/recipes.md#outputs).
-See [how artifacts are published](docs/recipes.md#publishing-artifacts).
+![Example SoC data flow from RTL through DFT insertion and synthesis to place and route, with a simulation branch and shared backend inputs](docs/images/soc.svg)
+
+In the [example SoC](examples/projects/soc), the CPU supplies RTL for
+[simulation](examples/projects/soc/rtl/sources.yaml) and a separate layout
+for [synthesis](examples/projects/soc/backend/synth/conanfile.py).
+[Place and route](examples/projects/soc/backend/route/conanfile.py) consumes
+both the synthesized netlist and a [scan script](examples/projects/soc/dft/scan-tcl/conanfile.py)
+derived from it. Each of these packages can have its own version and live in
+the same repository as its consumers or in a separate one.
 
 ## Try RTL locally
 
-From a virtual environment in this checkout, run the following commands.
+Start in a checkout of this repository with a Python 3.10+ virtual environment.
 Skip `conan profile detect` if you already have a default profile.
 
 ```sh
@@ -30,17 +34,46 @@ vectra lock
 vectra rtl sources
 ```
 
-The last command prints the path to `counter.sv`. Edit `sources.yaml` to
-select files, tops and [RTL settings](docs/sources-yaml.md#rtl-settings).
-Install `vectra[edalize]` for [Xcelium simulation](docs/cli.md#simulation).
-After changing dependencies, run `vectra lock`
-again and commit the updated lockfile.
+The last command prints the path to `counter.sv`. Edit [`sources.yaml`](docs/sources-yaml.md)
+to group files, name top modules and define targets for simulation or synthesis.
+With multiple targets, select one explicitly, for example
+`vectra rtl sources -t synth -o sources.f`.
+
+## Pass a result from DFT to synthesis
+
+The [DFT recipe](examples/projects/soc/dft/dft-rtl/conanfile.py) uses
+`self.build_input("demo.soc/1.0")` to make the SoC RTL a private build input.
+Once that package is available, run these commands from the DFT project directory.
+
+```sh
+vectra lock
+vectra install
+vectra rtl sources --input demo.soc -t synth -o soc.f
+```
+
+1. **Prepare the inputs.** Commit `conan.lock` with the recipe.
+   `vectra install` writes local paths to `.vectra/inputs.yaml`,
+   grouped by `pkg_types` with dependencies before consumers. The last command
+   generates `soc.f` for the selected RTL package and its RTL dependencies.
+2. **Run DFT.** Your script reads `soc.f` and writes the transformed RTL and a
+   relative `sources.f` into `rtl/`. The project declares this directory as
+   one artifact in [`outputs.yaml`](examples/projects/soc/dft/dft-rtl/outputs.yaml).
+3. **Publish and reuse.** `vectra --remote NAME publish` packages the prepared
+   directory. In the synthesis project, `vectra install` lists the directory
+   under [`inputs.dft-rtl`](docs/recipes.md#dependency-installation). The synthesis
+   script can run there with `-f sources.f` without checking out the original RTL.
 
 ## Guides
 
-- [VS Code extension](editors/vscode/README.md) for selecting recipes, browsing
-  dependency trees and package versions, and running tools.
-- [Recipes, dependency scopes and publication](docs/recipes.md)
-- [RTL targets and files](docs/sources-yaml.md) · [Compilation order](docs/single-unit.md)
-- [CLI, workspace, simulation and Slang](docs/cli.md)
+- [Recipes and artifacts](docs/recipes.md) — choose dependency scopes, combine
+  Git sources with generated files and publish results.
+- [RTL source lists](docs/sources-yaml.md) — configure targets, file sets,
+  include directories and [SystemVerilog package order](docs/single-unit.md).
+- [Simulation](docs/cli.md#simulation) — install `vectra[edalize]` for Xcelium,
+  VCS or Verilator. Use `--generate-only` to inspect the generated project.
+- [Slang](docs/cli.md#slang) — install `vectra[slang]` for optional RTL checks.
+- [CLI and workspaces](docs/cli.md) — inspect the dependency tree and try
+  changes in a local checkout before publishing.
+- [VS Code extension](editors/vscode/README.md) — select recipes, browse package
+  versions and run commands from the editor.
 - [Development and testing](docs/development.md)

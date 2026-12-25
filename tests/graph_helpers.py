@@ -7,10 +7,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from tests.fixture_publication import save_lockfile
-from vectra._internal.conan.graph import validate_root
 from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.graph import Graph as ResolvedGraph
-from vectra._internal.packages.records import Ref
+from vectra._internal.packages.records import Record, Ref
 from vectra._internal.publication import PackageInput
 
 if TYPE_CHECKING:
@@ -51,9 +50,15 @@ class Graph(ResolvedGraph):
                 and any(dep.revision is None for dep in dependencies)
             ),
         )
-        if local is not None:
-            validate_root(self._native, local)
-        super().__init__(catalog, self._native, local=local, installed=install)
+        super().__init__(catalog._client, self._native, local=local, installed=install)
+
+    @property
+    def record(self) -> Record:
+        return self.info(self.root_ref)
+
+    @cached_property
+    def records(self) -> tuple[Record, ...]:
+        return tuple(self.info(ref) for ref in sorted(self.consumers_first) if ref != self._local)
 
     @property
     def requirements(self) -> tuple[Ref, ...]:

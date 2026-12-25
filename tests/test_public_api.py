@@ -28,8 +28,9 @@ def test_recipe_api_and_lightweight_internal_models(catalog: Catalog, tmp_path: 
         sys.path.insert(0, sys.argv[3])
         from vectra._internal import errors
         from vectra._internal.packages import records
-        from vectra._internal.rtl.inputs import source_list, sort_packages
-        from vectra._internal.rtl.slang import run_slang
+        from vectra._internal.rtl.inputs import source_list
+        from vectra._internal.rtl.resolution.ordering import sort_packages
+        from vectra._internal.rtl.tools.slang import run_slang
 
         offline = records.Ref("public.offline.rtl/v1")
         assert str(offline) == "public.offline.rtl/v1"

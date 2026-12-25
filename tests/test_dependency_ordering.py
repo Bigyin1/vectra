@@ -10,12 +10,12 @@ from typer.testing import CliRunner
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
-from vectra._internal.config import RtlOptions
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
-from vectra._internal.packages.workspace import Workspace
-from vectra._internal.rtl.inputs import sort_packages, source_list
-from vectra._internal.rtl.slang import run_slang
+from vectra._internal.rtl.inputs import source_list
+from vectra._internal.rtl.resolution.ordering import sort_packages
+from vectra._internal.rtl.sources.manifest import RtlOptions
+from vectra._internal.rtl.tools.slang import run_slang
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import LogLevelOption, add_slang_command
@@ -29,7 +29,7 @@ _TOP = "module top; leaf dut(); endmodule\n"
 
 def _workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Catalog:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     library = tmp_path / "library"
     write_rtl_recipe(library, Ref("ip.library/1.0"))
     workspace.add(library)
@@ -97,7 +97,7 @@ def test_manual_root_preserves_every_transitive_group(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     library = tmp_path / "library"
     write_rtl_recipe(library, Ref("ip.library/1.0"))
     write_files(
@@ -202,7 +202,7 @@ def test_check_uses_the_generated_dependency_order(
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     (root / "sources.yaml").write_text(f"sort_packages: {enabled}\n" + _FILES)
     inputs = source_list(catalog, locked_recipe(catalog, path), "top")
-    with patch("vectra._internal.rtl.slang.run_slang", wraps=run_slang) as driver:
+    with patch("vectra._internal.rtl.tools.slang.run_slang", wraps=run_slang) as driver:
         result = CliRunner().invoke(_cli(catalog), ["slang", "top", "--recipe", str(path)])
     driver.assert_called_once_with(inputs)
     assert result.exit_code == int(not run_slang(inputs))
@@ -261,7 +261,7 @@ def test_progress_does_not_resolve_workspace_twice(
             )
         assert result.exit_code == 0, result.stderr
         assert [command[:2] for command in trace.commands] == [("install", str(path))]
-        assert trace.recipe_reads == 1
+        assert trace.editable_reads == 1 and trace.recipe_reads == 0
         assert ("workspace=1, packaged=0" in result.stderr) is (level != "warning")
         outputs.add(result.stdout)
     assert len(outputs) == 1

@@ -15,7 +15,20 @@ uv build
 ```
 
 The default suite includes temporary Conan servers and isolated caches.
+Install Verilator 5, Make and a C++ compiler to run the SystemVerilog
+simulation tests locally. CI runs them with the Edalize adapter.
 CI requires 95% coverage. Benchmarks and the RTL corpus run separately.
+
+## RTL internals
+
+Start at `_internal/rtl/inputs.py` for `source_list()`. The `sources` package
+reads one manifest and expands its File Sets. The `resolution` package
+selects Conan dependencies and targets, combines the File Sets in dependency
+order and sorts SystemVerilog packages within each set.
+
+The resulting `SourceList` feeds the exporters in `formats.py` and the
+adapters in `tools`. Each simulator configures one Edalize project per top.
+The CLI selects the simulator and passes its vendor to the entire RTL graph.
 
 ## Property tests
 

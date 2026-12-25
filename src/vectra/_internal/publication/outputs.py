@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..config import _read_yaml
 from ..errors import InvalidPackage
-from ..packages.records import DirectoryRole, _validate_packaged_name
+from ..packages.artifacts import DirectoryRole, _validate_packaged_name
 from .inputs import PackageInput
 
 

@@ -20,7 +20,6 @@ from tests.operation_trace import trace_operations
 from vectra._internal.errors import CatalogError, InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Record, Ref
-from vectra._internal.packages.workspace import Workspace
 from vectra._internal.rtl.sources.manifest import SourcesManifest
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
@@ -152,7 +151,10 @@ def _complete(app: typer.Typer, arguments: tuple[str, ...]) -> list[str]:
     return completed.stdout.split()
 
 
-@pytest.mark.parametrize("command", [("rtl", "sources"), ("slang",), ("xcelium", "sim")])
+@pytest.mark.parametrize(
+    "command",
+    [("rtl", "sources"), ("slang",), ("xcelium", "sim"), ("vcs", "gui"), ("verilator", "sim")],
+)
 def test_target_completion_only_lists_local_declarations(
     tmp_path: Path, command: tuple[str, ...]
 ) -> None:
@@ -167,6 +169,33 @@ def test_target_completion_only_lists_local_declarations(
     assert _complete(app, (*args, "--target", "s")) == ["smoke"]
     if command[0] == "rtl":
         assert _complete(app, (*args, "--input", "demo.cpu", "-t", "")) == []
+
+
+@pytest.mark.parametrize("track_sources", [True, False])
+def test_rtl_targets_without_install_or_generated_files(
+    tmp_path: Path, catalog: Catalog, *, track_sources: bool
+) -> None:
+    from vectra.tools.main import app
+
+    recipe = write_rtl_recipe(
+        tmp_path,
+        Ref("demo.board/1.0"),
+        f"    track_sources = {track_sources}\n"
+        "    outputs = {'rtl': {'directory': 'missing'}}\n"
+        "    requires = ('missing/1.0',)\n",
+    )
+    manifest = "sources.yaml" if track_sources else "rtl/sources.yaml"
+    write_files(tmp_path, {manifest: "targets: {smoke: {tops: [tb, tb2, tb]}, build: {}}\n"})
+    args = ["--conan-home", str(catalog._client.home), "rtl", "targets", "--recipe", str(recipe)]
+    with trace_operations() as trace:
+        result = runner.invoke(app, [*args, "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {
+        "ref": "demo.board/1.0",
+        "targets": {"smoke": ["tb", "tb2"], "build": []},
+    }
+    assert trace.installs == trace.package_downloads == trace.source_clones == 0
+    assert runner.invoke(app, args).stdout.splitlines() == ["smoke tb tb2", "build"]
 
 
 def test_slang_completes_packaged_targets_and_tops_without_a_catalog(tmp_path: Path) -> None:
@@ -502,7 +531,7 @@ def test_dotted_editable_names_are_quiet_during_workspace_reads(
     ref = Ref("demo.design/1.0")
     write_rtl_recipe(package, ref)
     project = tmp_path / "workspace"
-    workspace = Workspace(catalog, project / "conanws.yml")
+    workspace = catalog.workspace(project / "conanws.yml")
     workspace.add(package)
     monkeypatch.setattr(ConanOutput, "_conan_output_level", LEVEL_WARNING)
     monkeypatch.chdir(project)
@@ -514,7 +543,7 @@ def test_dotted_editable_names_are_quiet_during_workspace_reads(
     assert "Name containing special chars" not in result.stderr
 
     capsys.readouterr()
-    assert catalog.get_with_sources(ref).is_editable
+    assert catalog.get(ref, with_sources=True).is_editable
     assert "Name containing special chars" not in capsys.readouterr().err
     assert ConanOutput.get_output_level() == LEVEL_WARNING
 
@@ -564,7 +593,7 @@ def test_cli_workspace_lifecycle_preserves_working_copy(
     result = runner.invoke(app, ["workspace", "remove", str(source), *options])
     assert result.exit_code == 0, result.output
     assert (source / "cpu.sv").read_text() == "local work"
-    assert Workspace(catalog, project / "conanws.yml").members == {}
+    assert catalog.workspace(project / "conanws.yml").members == {}
     result = runner.invoke(app, ["workspace", "remove", str(source), *options])
     assert result.exit_code == 1
     assert "Could not update the workspace" in result.stderr
@@ -599,11 +628,11 @@ def test_cli_opens_two_nested_recipes_in_one_checkout(
     assert synth == route.parent / "synth"
     assert route.name == "route" and (route.parent / ".git").is_dir()
     assert local_file.read_text() == "local edits"
-    assert Workspace(catalog, project / "conanws.yml").members == {
+    assert catalog.workspace(project / "conanws.yml").members == {
         first.ref.without_revision(): synth,
         second.ref.without_revision(): route,
     }
-    installed = catalog.get_with_sources(second.ref)
+    installed = catalog.get(second.ref, with_sources=True)
     assert installed.source is not None
     assert (installed.source / "route/conanfile.py").is_file()
 
@@ -640,7 +669,7 @@ def test_cli_adds_an_existing_package_with_a_recipe(catalog: Catalog, tmp_path: 
     assert not (package / ".git").exists()
     assert (package / "cpu.sv").read_text() == "uncommitted local source"
     ref = Ref("soc.cpu.rtl/1.0")
-    assert Workspace(catalog, project / "conanws.yml").members == {ref: package}
+    assert catalog.workspace(project / "conanws.yml").members == {ref: package}
     result = runner.invoke(app, ["remove", str(package), "--project-dir", str(project)])
     assert result.exit_code == 0
     assert recipe.is_file()

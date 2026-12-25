@@ -15,7 +15,6 @@ from tests.helpers import write_rtl_recipe
 from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
-from vectra._internal.packages.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import add_lock_command, add_slang_command
 
@@ -74,7 +73,7 @@ def test_editable_workspace_uses_the_existing_release_lock(
     catalog = Catalog(configured_home(tmp_path / "conan"))
     _export_dependency(catalog, tmp_path / "released")
     recipe = _consumer(tmp_path / "workspace")
-    workspace = Workspace(catalog, recipe.with_name("conanws.yml"))
+    workspace = catalog.workspace(recipe.with_name("conanws.yml"))
     workspace.init()
     monkeypatch.chdir(recipe.parent)
     monkeypatch.setenv("CONAN_HOME", str(catalog._client.home))

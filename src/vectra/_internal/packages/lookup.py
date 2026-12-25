@@ -1,66 +1,45 @@
-"""Find stored Conan recipes and fetch their files."""
+"""Inspect working recipes and select published recipes without installing packages."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from pathlib import Path
 
-from ..conan import registry, workspace
-from ..conan.graph import host_nodes, validate_graph
+from ...api import PackageRecipe
+from ..conan import registry
+from ..conan.client import ConanClient
 from ..errors import Conflict, InvalidPackage, NotFound
-from .graph import Dependency
 from .recipe import StoredRecipe
-from .records import Record, Ref
-
-if TYPE_CHECKING:
-    from .catalog import Catalog
+from .records import Ref
 
 
-class StoredPackage:
-    """Look up one package in the Conan registry or active workspace."""
+def read_recipe(client: ConanClient, path: str | Path) -> PackageRecipe:
+    """Load a checked-in Vectra recipe through Conan's local inspector."""
+    file = Path(path).expanduser().resolve()
+    if file.name != "conanfile.py":
+        raise InvalidPackage("A Vectra recipe must be named conanfile.py")
+    recipe = client.inspect_recipe(file)
+    if not isinstance(recipe, PackageRecipe):
+        raise InvalidPackage(f"{file} must inherit from PackageRecipe")
+    try:
+        _ = recipe._package_types
+    except InvalidPackage as error:
+        raise InvalidPackage(f"{file}: {error}") from error
+    return recipe
 
-    def __init__(self, catalog: Catalog, ref: Ref) -> None:
-        if not isinstance(ref, Ref):
-            raise InvalidPackage("This operation requires a Ref with an exact version")
-        self.ref = ref
-        self._catalog = catalog
-        self._client = catalog._client
 
-    def recipe(self) -> StoredRecipe:
-        reference = str(self.ref)
-        if self.ref.revision is not None:
-            return self._load_recipe(reference)
-        revisions = registry.list_packages(self._client, f"{reference}#*")
+def published_recipe(client: ConanClient, ref: Ref) -> StoredRecipe:
+    """Honor an exact revision, or select the latest when the package permits it."""
+    reference = str(ref)
+    multiple = False
+    if ref.revision is None:
+        revisions = registry.list_packages(client, f"{ref}#*")
         multiple = len(revisions) > 1
-        candidates = (
-            registry.list_packages(self._client, f"{reference}#latest") if multiple else revisions
-        )
-        if not candidates:
-            raise NotFound(self.ref)
-        recipe = self._load_recipe(next(iter(candidates)))
-        if multiple and not recipe.record._allows_recipe_revisions:
-            raise Conflict(f"Multiple published recipe revisions for {self.ref}")
-        return recipe
-
-    def _load_recipe(self, reference: str) -> StoredRecipe:
-        return StoredRecipe(self._client.download_recipe(reference), reference=reference)
-
-    def get(self, *, with_sources: bool = False) -> Record:
-        if workspace.is_editable(self._client, self.ref._logical):
-            graph = self._client.graph(requires=(str(self.ref),))
-            validate_graph(graph)
-            ((_, node),) = host_nodes(graph, direct=True)
-            return Dependency.load(self._catalog, node, installed=False).record
-        recipe = self.recipe()
-        fetch_source = with_sources and recipe.has_source
-        if not recipe.record._packaged_names and not fetch_source:
-            return recipe.record._with_contents()
-        graph = self._client.install(requires=(recipe.reference,), sources=fetch_source)
-        validate_graph(graph)
-        ((_, node),) = host_nodes(graph, direct=True)
-        if node.recipe == "Editable":
-            raise Conflict("Workspace changed; resolve the project again")
-        if node.conanfile.ref.repr_notime() != recipe.reference:
-            raise InvalidPackage(f"Conan selected a different revision for {recipe.reference}")
-        return recipe.installed(
-            node.conanfile, source_client=self._client if fetch_source else None
-        )
+        if multiple:
+            revisions = registry.list_packages(client, f"{ref}#latest")
+        if not revisions:
+            raise NotFound(ref)
+        reference = next(iter(revisions))
+    recipe = StoredRecipe(client.download_recipe(reference), reference=reference)
+    if multiple and not recipe.record._allows_recipe_revisions:
+        raise Conflict(f"Multiple published recipe revisions for {ref}")
+    return recipe
