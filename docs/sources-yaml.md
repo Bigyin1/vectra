@@ -30,14 +30,23 @@ targets:
 - **List tops explicitly.** Simulation and Slang need a top. A positional
   top overrides `tops` for one run. File list export works without one.
 - Each target is complete. A target with no `filesets` adds no local files.
-  Use separate File Sets to [control compilation order](single-unit.md).
 
 ## RTL settings
 
-Two optional settings apply across targets. `sort_packages` defaults to
-`true` and controls [package ordering](single-unit.md). `auto_incdirs`
-defaults to `false`. Each dependency inherits header discovery unless
-its own manifest overrides it.
+Two settings apply across targets.
+
+- **`sort_packages`** defaults to `true`. Within each File Set, Vectra puts
+  SystemVerilog packages first and orders them by explicit `import` statements.
+  Other files keep their relative order. A cycle or duplicate package across
+  files triggers a warning and preserves the original File Set order.
+  Set `sort_packages: false` for manual ordering.
+- **`auto_incdirs`** defaults to `false`. When enabled, Vectra appends directories
+  containing `.h`, `.vh` or `.svh` files after the explicit `incdirs`.
+  Each RTL dependency can override discovery in its own manifest.
+
+Vectra keeps the first occurrence of each file and never moves files between
+File Sets. The scanner skips preprocessing and cannot infer dependencies from
+`pkg::type_t`. Put required definitions in an earlier File Set.
 
 Put compiler and simulator options under `targets.<name>.tools`. Only the
 selected root target supplies tool settings. With `rtl sources --input NAME`,
@@ -123,7 +132,7 @@ and can override environment values for that recipe.
 | --- | --- |
 | `add` | Files, globs or directories. Directories contribute `.sv` and `.v` recursively. List compiled headers explicitly or use a matching glob. |
 | `exclude` | Filter selected `add` and `vlibs` paths, including explicit files. A directory match removes its descendants. Unmatched exclusions are allowed. |
-| `incdirs` | Include search roots. For `"bus/defs.svh"`, list the parent of `bus`. See [automatic discovery](single-unit.md#include-search). |
+| `incdirs` | Include search roots. For `"bus/defs.svh"`, list the parent of `bus`. See [`auto_incdirs`](#rtl-settings). |
 | `vlibs` | Pass library files with `-v` and whole directories with `-y`. To filter individual files, select them with a glob. |
 
 Git directory and glob searches respect `.gitignore`. An explicit file path

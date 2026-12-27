@@ -62,7 +62,7 @@ can find the netlist in its own `inputs.yaml` and use it without rerunning synth
 - [Recipes and artifacts](docs/recipes.md) — choose dependency scopes, combine
   Git sources with generated files and publish results.
 - [RTL source lists](docs/sources-yaml.md) — configure targets, file sets,
-  include directories and [SystemVerilog package order](docs/single-unit.md).
+  include directories and SystemVerilog package order.
 - [Simulation](docs/cli.md#simulation) — install `vectra[edalize]` for Xcelium,
   VCS or Verilator. Use `--generate-only` to inspect the generated project.
 - [Slang](docs/cli.md#slang) — install `vectra[slang]` for optional RTL checks.
