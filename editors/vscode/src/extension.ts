@@ -19,6 +19,7 @@ const search = () => new Item('Search Packages…', 'search').onClick('vectra.se
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 class Explorer {
+    private readonly simulations = new Map<vscode.TaskExecution, number>();
     private readonly recipe: Panel;
     private readonly deps: Panel;
     private readonly packages: Panel;
@@ -46,6 +47,7 @@ class Explorer {
         context.subscriptions.push(
             this.log,
             commands.registerCommand('vectra.select', guarded((uri?: vscode.Uri) => this.select(uri))),
+            commands.registerCommand('vectra.stopSimulation', guarded(() => this.stopSimulation())),
             commands.registerCommand('vectra.refresh', guarded(() => this.refresh())),
             commands.registerCommand('vectra.updates', guarded(() => this.updates())),
             commands.registerCommand('vectra.dependencyView', guarded(() => this.chooseDependencyView())),
@@ -75,7 +77,19 @@ class Explorer {
                     this.background(this.refresh());
                 }
             }),
+            vscode.tasks.onDidStartTaskProcess(({ execution, processId }) => {
+                const { type, args } = execution.task.definition;
+                if (type !== 'vectra' || execution.task.source !== 'Vectra' || !Array.isArray(args)) { return; }
+                const tool: unknown = args[0];
+                if (typeof tool === 'string' && isSimulator(tool) && !args.includes('--generate-only') && processId > 1) {
+                    this.simulations.set(execution, processId);
+                    this.background(commands.executeCommand('setContext', 'vectra.simulating', true));
+                }
+            }),
             vscode.tasks.onDidEndTaskProcess(event => {
+                if (this.simulations.delete(event.execution) && !this.simulations.size) {
+                    this.background(commands.executeCommand('setContext', 'vectra.simulating', false));
+                }
                 const { type, args, cwd } = event.execution.task.definition;
                 if (type === 'vectra' && this.selected && Array.isArray(args) &&
                     (args[0] === 'lock' || args[0] === 'install') &&
@@ -87,8 +101,8 @@ class Explorer {
         );
     }
 
-    private background(task: Promise<void>) {
-        task.catch((error: unknown) => { this.log.appendLine(message(error)); });
+    private background(task: PromiseLike<unknown>) {
+        Promise.resolve(task).catch((error: unknown) => { this.log.appendLine(message(error)); });
     }
 
     async restore() {
@@ -357,6 +371,26 @@ class Explorer {
         const next = await selectLaunch(this.launch, targets, field);
         if (next && recipe === this.selected && targets === this.targets) {
             await this.saveLaunch(next);
+        }
+    }
+
+    private async stopSimulation() {
+        if (!this.simulations.size) { return; }
+        const choices = [...this.simulations.keys()].map(execution => ({
+            execution, label: execution.task.name, description: String(execution.task.definition.cwd),
+            detail: String(execution.task.definition.args),
+        }));
+        const choice = choices.length === 1 ? choices[0] :
+            await window.showQuickPick(choices, { title: 'Stop simulation' });
+        if (!choice) { return; }
+        // The task may have finished while the picker was open.
+        const pid = this.simulations.get(choice.execution);
+        if (!pid) { return; }
+        if (process.platform === 'win32') {
+            choice.execution.terminate();
+        } else {
+            // Signal only the CLI. It owns the Make group and the shutdown timeout.
+            process.kill(pid, 'SIGINT');
         }
     }
 

@@ -17,6 +17,7 @@ from .._internal.log_sections import (
     strip_ansi_colors,
 )
 from .._internal.packages.catalog import Catalog
+from .._internal.rtl.tools.runner import ToolInterrupted
 
 
 class _CliLogHandler(logging.Handler):
@@ -115,6 +116,10 @@ RecipeOption = Annotated[
 def command_errors() -> Iterator[None]:
     try:
         yield
+    except KeyboardInterrupt as error:
+        code = 128 + error.signum if isinstance(error, ToolInterrupted) else 130
+        typer.echo("Interrupted.", err=True)
+        raise typer.Exit(code) from error
     except (CatalogError, OSError, ValueError, TypeError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error

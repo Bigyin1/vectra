@@ -10,6 +10,6 @@ def configure(sim: Simulation, folder: Path) -> Any:
     project = sim.create_project(
         folder, "verilator", mode="binary", verilator_options=sim.compile_options()
     )
-    sim.add_run_target(project, "verilator")
+    sim.add_targets(project, "verilator")
     project.configure()
     return project

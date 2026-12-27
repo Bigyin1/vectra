@@ -117,6 +117,13 @@
         "category": "Vectra"
       },
       {
+        "command": "vectra.stopSimulation",
+        "title": "Stop Simulation",
+        "category": "Vectra",
+        "enablement": "vectra.simulating",
+        "icon": "$(debug-stop)"
+      },
+      {
         "command": "vectra.generateOnly",
         "title": "Toggle Simulator Generate Only",
         "category": "Vectra"
@@ -150,6 +157,11 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "vectra.stopSimulation",
+          "when": "view == vectra.recipe && vectra.simulating",
+          "group": "navigation@3"
+        },
         {
           "command": "vectra.select",
           "when": "view == vectra.recipe",

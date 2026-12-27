@@ -98,18 +98,58 @@ Only the `sim` command is available for this simulator.
 
 ```sh
 vectra verilator sim soc_tb
-vectra verilator sim soc_tb --generate-only
-make -B -C .vectra/verilator/soc_tb/sim
 ```
 
-Use `--generate-only` to save the EDAM description and Edalize Makefile
-under `.vectra/<tool>/<top>/<mode>/` without starting Make or the simulator.
-The default Make target performs the selected mode.
+### Build once and rerun
+
+Each combination of simulator, RTL target and top has its own project.
+The following commands elaborate once, then run in batch and GUI modes.
 
 ```sh
-vectra vcs gui soc_tb --generate-only
-make -B -C .vectra/vcs/soc_tb/gui
+vectra xcelium elab soc_tb
+vectra xcelium sim soc_tb --no-build
+vectra xcelium gui soc_tb --no-build
 ```
+
+Normal launches force a rebuild. `--no-build` still resolves the inputs
+and regenerates the project so updated `run_args` apply. It requires a
+successful build in the same directory. It does **not** check whether RTL,
+headers or build options changed. Rebuild after changing them.
+An interrupted or failed build invalidates the previous build marker.
+Use `--no-build` with `sim` or `gui` only, separately from `--generate-only`.
+
+### Generate a standalone project
+
+`--generate-only` writes `edam.json`, the Edalize Makefile and tool options
+to `.vectra/<tool>/<target>/<top>/` without starting Make. The default Make
+target runs the requested mode. You can also choose another mode directly.
+
+```sh
+vectra vcs elab soc_tb --generate-only
+cd .vectra/vcs/sim/soc_tb
+make -B elab
+make sim-only
+make gui-only
+```
+
+Use `make -B sim` or `make -B gui` to rebuild and run in one command.
+Verilator supports `sim` and `sim-only`. Avoid concurrent launches that
+write to the same project directory.
+
+### Stop a running simulation
+
+On Linux and macOS, Ctrl+C sends `SIGINT` to the current Make process group,
+including the simulator and workers that remain in that group. Vectra waits
+up to 10 seconds, sends `SIGTERM`, then allows two more seconds before
+`SIGKILL`. Press Ctrl+C again to force the group to stop immediately.
+Vectra exits with status 130 and skips any remaining tops. A `SIGTERM` from
+CI starts at the termination step and exits with status 143. Detached
+processes that start a separate process group require their own cleanup.
+
+Use `vectra --log-level status xcelium sim soc_tb` to see input preparation,
+project generation, the Make target and elapsed times on stderr.
+
+### Simulator options
 
 Set [per-target tool options](sources-yaml.md#rtl-settings) in `sources.yaml`.
 All three adapters require `single_unit: true` (the default). Vectra passes
@@ -118,8 +158,9 @@ All three adapters require `single_unit: true` (the default). Vectra passes
 - Verilator reads `vectra_<top>.vc`, builds `V<top>` and runs it with `run_args`.
 - Xcelium uses `xrun.f` and runs the snapshot with `xrun -R`.
 - VCS uses Edalize's two-stage flow. One `vcs` invocation reads `vcs.f` and
-  the ordered sources and builds `simv`. GUI mode adds `-debug_access+all`
-  unless `args` already contains a `-debug_access` option, then runs `./simv -gui`.
+  the ordered sources and builds `simv`. `elab` and `gui` enable `-debug_access+all`
+  unless `args` already specifies debug access. For `gui --no-build`,
+  first build with `elab` or `gui`, or supply debug access explicitly for `sim`.
 
 ## Slang
 

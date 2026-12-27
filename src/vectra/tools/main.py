@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from typing import Annotated
@@ -15,7 +16,7 @@ from .._internal.packages.install import install
 from .._internal.packages.records import Ref
 from .._internal.rtl.formats import as_yaml, file_list
 from .._internal.rtl.inputs import source_list
-from .._internal.rtl.model import BuildContext, SourceList
+from .._internal.rtl.model import BuildContext
 from .._internal.rtl.tools.edam import SimulationMode
 from .._internal.rtl.tools.simulation import Simulator, run_simulation
 from ._completion import RtlTarget, RtlTop
@@ -177,11 +178,16 @@ def _add_simulation_mode(commands: typer.Typer, tool: Simulator, mode: Simulatio
         recipe: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = "sim",
         generate_only: bool = False,
+        no_build: Annotated[
+            bool, typer.Option("--no-build", help="Run an existing build without recompiling.")
+        ] = False,
         dev: DevOption = True,
     ) -> None:
         """Simulate an explicit top or each top listed for the target."""
         with command_errors():
             catalog = catalog_for_context(ctx)
+            if no_build and (generate_only or mode is SimulationMode.ELAB):
+                raise typer.BadParameter("--no-build requires sim or gui without --generate-only")
             project = catalog.read_recipe(recipe)
             if "rtl" not in project.pkg_types:
                 raise InvalidPackage("Simulation requires an RTL project")
@@ -193,22 +199,27 @@ def _add_simulation_mode(commands: typer.Typer, tool: Simulator, mode: Simulatio
                 context=BuildContext(eda_vendor=tool.vendor),
                 dev=dev,
             )
-            _run_tops(
-                data, recipe.resolve().parent / ".vectra", tool, mode, generate_only=generate_only
+            execute = partial(
+                run_simulation,
+                data,
+                tool=tool,
+                mode=mode,
+                generate_only=generate_only,
+                no_build=no_build,
             )
+            root = recipe.resolve().parent / ".vectra" / tool.key / data.target
+            _run_tops(data.tops, root, execute)
 
 
-def _run_tops(
-    data: SourceList, root: Path, tool: Simulator, mode: SimulationMode, *, generate_only: bool
-) -> None:
-    if not data.tops:
+def _run_tops(tops: tuple[str, ...], root: Path, execute: Callable[[str, Path], None]) -> None:
+    if not tops:
         raise InvalidPackage("Pass TOP or list tops in sources.yaml")
-    for name in dict.fromkeys(data.tops):
+    for name in dict.fromkeys(tops):
         if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", name):
             raise InvalidPackage(f"Expected a simple module name, got {name!r}")
-        folder = root / tool.key / name / mode.value
+        folder = root / name
         folder.mkdir(parents=True, exist_ok=True)
-        run_simulation(data, name, folder, tool=tool, mode=mode, generate_only=generate_only)
+        execute(name, folder)
         typer.echo(folder)
 
 
