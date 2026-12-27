@@ -149,3 +149,14 @@ def test_invalid_reuse(tmp_path: Path, args: list[str]) -> None:
     assert result.exit_code != 0
     assert "--no-build" in result.stderr
     assert not (tmp_path / ".vectra/xcelium/sim/first/Makefile").exists()
+
+
+@pytest.mark.parametrize("target,top", [("../other", "tb"), ("sim", "../other")])
+def test_replay_rejects_paths(tmp_path: Path, target: str, top: str) -> None:
+    result = CliRunner().invoke(
+        app,
+        ["vcs", "sim", "--no-build", "-t", target, top, "--recipe", str(tmp_path / "conanfile.py")],
+    )
+    assert result.exit_code != 0
+    assert "Invalid RTL target" in result.stderr or "Expected a simple module name" in result.stderr
+    assert not (tmp_path / ".vectra").exists()

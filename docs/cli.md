@@ -111,12 +111,21 @@ vectra xcelium sim soc_tb --no-build
 vectra xcelium gui soc_tb --no-build
 ```
 
-Normal launches force a rebuild. `--no-build` still resolves the inputs
-and regenerates the project so updated `run_args` apply. It requires a
-successful build in the same directory. It does **not** check whether RTL,
-headers or build options changed. Rebuild after changing them.
-An interrupted or failed build invalidates the previous build marker.
-Use `--no-build` with `sim` or `gui` only, separately from `--generate-only`.
+Normal launches force a rebuild. `--no-build` runs `make sim-only` or
+`make gui-only` in the existing project. It skips Conan resolution,
+`sources.yaml` processing and Edalize generation. It uses the `run_args`
+already in the Makefile. Changes to `--dev` or `--no-dev` have no effect.
+
+Pass a top to run just that project. Without a top, Vectra replays the
+selection saved in `.vectra/<tool>/<target>/tops.txt` during the last
+preparation, in order. A preparation for a single top saves just that top.
+Use `-t NAME` to select a target other than `sim`.
+
+Vectra checks the Makefile and build marker for every selected top before
+starting the first simulation. An interrupted or failed build invalidates
+the previous build marker. Rebuild after changing sources or build options.
+To change only `run_args`, refresh the Makefile with `--generate-only`
+before using `--no-build`.
 
 ### Generate a standalone project
 

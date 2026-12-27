@@ -478,6 +478,49 @@ def test_directory_must_supply_packaged_files(tmp_path: Path) -> None:
 
 
 @pytest.mark.conan_remote
+def test_replay_prepared_tops_without_recipe_or_generation(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recipe = write_rtl_recipe(tmp_path, Ref("demo.replay/1.0"))
+    locked_recipe(catalog, recipe)
+    (tmp_path / "bench.sv").touch()
+    manifest = tmp_path / "sources.yaml"
+    manifest.write_text(
+        "filesets: {tb: [bench.sv]}\n"
+        "targets:\n  smoke:\n    filesets: [tb]\n    tops: [second, first]\n"
+        "    tools: {xcelium: {run_args: ['+seed=7']}}\n"
+    )
+    tool = tmp_path / "xrun"
+    tool.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> args\n')
+    tool.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    _cli(catalog, tmp_path, "xcelium", "elab", "stale", "-t", "smoke")
+    paths = _cli(catalog, tmp_path, "xcelium", "elab", "-t", "smoke").splitlines()
+    second, first = map(Path, paths)
+    assert [second.name, first.name] == ["second", "first"]
+    for folder in (second, first):
+        (folder / "args").unlink()
+        (folder / "edam.json").unlink()
+
+    recipe.unlink()
+    manifest.unlink()
+    (tmp_path / "conan.lock").unlink()
+    (tmp_path / "bench.sv").unlink()
+    args = ("xcelium", "gui", "-t", "smoke", "--no-build")
+    with patch("vectra.tools.main.catalog_for_context", side_effect=AssertionError):
+        assert _cli(catalog, tmp_path, *args).splitlines() == paths
+        (first / ".vectra-elab").unlink()
+        result = CliRunner().invoke(app, [*args, "--recipe", str(recipe)])
+        assert result.exit_code == 1
+        assert f"No successful build in {first}" in result.stderr
+        (first.parent / "tops.txt").unlink()
+        assert _cli(catalog, tmp_path, *args, "second") == str(second)
+    for folder, count in ((second, 2), (first, 1)):
+        assert (folder / "args").read_text().splitlines() == ["-R", "-gui", "+seed=7"] * count
+        assert not (folder / "edam.json").exists()
+
+
+@pytest.mark.conan_remote
 def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     recipe = write_rtl_recipe(tmp_path, Ref("demo.sim/1.0"))
     locked_recipe(catalog, recipe)

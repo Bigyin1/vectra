@@ -2,7 +2,6 @@
 
 import json
 import re
-from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from typing import Annotated
@@ -17,8 +16,9 @@ from .._internal.packages.records import Ref
 from .._internal.rtl.formats import as_yaml, file_list
 from .._internal.rtl.inputs import source_list
 from .._internal.rtl.model import BuildContext
+from .._internal.rtl.sources.manifest import TARGET_PATTERN
 from .._internal.rtl.tools.edam import SimulationMode
-from .._internal.rtl.tools.simulation import Simulator, run_simulation
+from .._internal.rtl.tools.simulation import Simulator, run_prepared, run_simulation
 from ._completion import RtlTarget, RtlTop
 from ._options import (
     DevOption,
@@ -175,19 +175,32 @@ def _add_simulation_mode(commands: typer.Typer, tool: Simulator, mode: Simulatio
         ctx: typer.Context,
         top: RtlTop = None,
         *,
-        recipe: RecipeOption = Path("conanfile.py"),
+        recipe: Annotated[
+            Path, typer.Option("--recipe", dir_okay=False, help="Recipe file.")
+        ] = Path("conanfile.py"),
         target: RtlTarget = "sim",
         generate_only: bool = False,
         no_build: Annotated[
-            bool, typer.Option("--no-build", help="Run an existing build without recompiling.")
+            bool,
+            typer.Option(
+                "--no-build",
+                help="Run the prepared Makefile without resolving or rebuilding inputs.",
+            ),
         ] = False,
         dev: DevOption = True,
     ) -> None:
         """Simulate an explicit top or each top listed for the target."""
         with command_errors():
+            root = _simulation_root(recipe, tool, target)
+            if no_build:
+                if generate_only or mode is SimulationMode.ELAB:
+                    raise typer.BadParameter(
+                        "--no-build requires sim or gui without --generate-only"
+                    )
+                _replay(root, top, tool, mode)
+                return
+
             catalog = catalog_for_context(ctx)
-            if no_build and (generate_only or mode is SimulationMode.ELAB):
-                raise typer.BadParameter("--no-build requires sim or gui without --generate-only")
             project = catalog.read_recipe(recipe)
             if "rtl" not in project.pkg_types:
                 raise InvalidPackage("Simulation requires an RTL project")
@@ -199,28 +212,47 @@ def _add_simulation_mode(commands: typer.Typer, tool: Simulator, mode: Simulatio
                 context=BuildContext(eda_vendor=tool.vendor),
                 dev=dev,
             )
-            execute = partial(
-                run_simulation,
-                data,
-                tool=tool,
-                mode=mode,
-                generate_only=generate_only,
-                no_build=no_build,
+            tops = _checked_tops(data.tops)
+            root.mkdir(parents=True, exist_ok=True)
+            (root / "tops.txt").write_text("\n".join(tops) + "\n", encoding="utf-8")
+            for name in tops:
+                folder = root / name
+                folder.mkdir(exist_ok=True)
+                run_simulation(
+                    data, name, folder, tool=tool, mode=mode, generate_only=generate_only
+                )
+                typer.echo(folder)
+
+
+def _simulation_root(recipe: Path, tool: Simulator, target: str | None) -> Path:
+    # Reuse bypasses manifest validation. Never interpret a target as a path.
+    if not target or not re.fullmatch(TARGET_PATTERN, target):
+        raise typer.BadParameter(f"Invalid RTL target {target!r}")
+    return recipe.resolve().parent / ".vectra" / tool.key / target
+
+
+def _replay(root: Path, top: str | None, tool: Simulator, mode: SimulationMode) -> None:
+    if top is None:
+        path = root / "tops.txt"
+        if not path.is_file():
+            raise InvalidPackage(
+                f"No prepared tops in {root}. Pass TOP or run without --no-build first."
             )
-            root = recipe.resolve().parent / ".vectra" / tool.key / data.target
-            _run_tops(data.tops, root, execute)
+        names = path.read_text(encoding="utf-8").splitlines()
+    else:
+        names = [top]
+    folders = [root / name for name in _checked_tops(tuple(names))]
+    for folder in run_prepared(folders, tool, mode):
+        typer.echo(folder)
 
 
-def _run_tops(tops: tuple[str, ...], root: Path, execute: Callable[[str, Path], None]) -> None:
+def _checked_tops(tops: tuple[str, ...]) -> tuple[str, ...]:
     if not tops:
         raise InvalidPackage("Pass TOP or list tops in sources.yaml")
-    for name in dict.fromkeys(tops):
+    for name in tops:
         if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", name):
             raise InvalidPackage(f"Expected a simple module name, got {name!r}")
-        folder = root / name
-        folder.mkdir(parents=True, exist_ok=True)
-        execute(name, folder)
-        typer.echo(folder)
+    return tuple(dict.fromkeys(tops))
 
 
 for simulator in Simulator:

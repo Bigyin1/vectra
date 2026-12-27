@@ -2,7 +2,7 @@
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from enum import Enum
 from pathlib import Path
 from time import perf_counter
@@ -53,7 +53,6 @@ def run_simulation(  # noqa: PLR0913 - explicit simulator and execution settings
     tool: Simulator,
     mode: SimulationMode = SimulationMode.SIM,
     generate_only: bool,
-    no_build: bool = False,
 ) -> None:
     if mode not in tool.modes:
         raise InvalidPackage(f"{tool.label} does not support {mode.value}")
@@ -61,25 +60,35 @@ def run_simulation(  # noqa: PLR0913 - explicit simulator and execution settings
     settings = SimulationOptions.for_target(sources, tool.key)
     if not settings.single_unit:
         raise InvalidPackage(f"The {tool.label} adapter requires single_unit: true")
-    if no_build and not (folder / BUILD_STAMP).is_file():
-        raise InvalidPackage(
-            f"No successful build for {top} in {folder}. Run without --no-build first."
-        )
     try:
         log.info("Preparing %s %s for %s in %s", tool.label, mode.value, top, folder)
         start = perf_counter()
         project = tool.configure(Simulation(sources, top, mode, settings), folder)
         log.info("Generated simulation project in %.2f s", perf_counter() - start)
-        if generate_only:
-            return
-
-        command, options = project.build_runner.get_build_command()
-        target = f"{mode.value}-only" if no_build else mode.value
-        log.info("Running %s %s", command, target)
-        start = perf_counter()
-        run_command([command, *options, target], folder)
-        log.info("Finished %s %s in %.2f s", tool.label, mode.value, perf_counter() - start)
     except (RuntimeError, OSError) as error:
         raise InvalidPackage(
-            f"{tool.label} {mode.value} failed for {top} in {folder}: {error}"
+            f"Cannot prepare {tool.label} for {top} in {folder}: {error}"
         ) from error
+    if not generate_only:
+        command, options = project.build_runner.get_build_command()
+        _execute([command, *options, mode.value], folder, f"{tool.label} {mode.value}", top)
+
+
+def run_prepared(folders: list[Path], tool: Simulator, mode: SimulationMode) -> Iterator[Path]:
+    """Check all requested builds before starting the first simulation."""
+    for folder in folders:
+        if not (folder / "Makefile").is_file() or not (folder / BUILD_STAMP).is_file():
+            raise InvalidPackage(f"No successful build in {folder}. Run without --no-build first.")
+    for folder in folders:
+        _execute(["make", f"{mode.value}-only"], folder, f"{tool.label} {mode.value}", folder.name)
+        yield folder
+
+
+def _execute(command: list[str], folder: Path, label: str, top: str) -> None:
+    log.info("Running %s in %s", " ".join(command), folder)
+    start = perf_counter()
+    try:
+        run_command(command, folder)
+    except (RuntimeError, OSError) as error:
+        raise InvalidPackage(f"{label} failed for {top} in {folder}: {error}") from error
+    log.info("Finished %s in %.2f s", label, perf_counter() - start)
