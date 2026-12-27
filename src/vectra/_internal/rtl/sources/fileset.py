@@ -8,8 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
-from typing_extensions import Self
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 
 from ...errors import InvalidPackage
 from ..model import BuildContext
@@ -24,42 +23,23 @@ class FileSelection(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    add: list[Name] = Field(default_factory=list)
+    files: list[Name] = Field(default_factory=list)
     exclude: list[Name] = Field(default_factory=list)
     incdirs: list[Name] | None = None
     vlibs: list[Name] = Field(default_factory=list)
 
 
-class SelectorCases(BaseModel):
-    """Map resolved parameter values to File Set changes."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    cases: dict[Name, FileSelection] = Field(min_length=1)
+def expand_files(value: object) -> object:
+    """A list in a File Set or a selector case names its source files."""
+    return {"files": value} if isinstance(value, list) else value
 
 
-class ConanOptionSelector(SelectorCases):
-    """Select a case using the current package's Conan option."""
-
-    conan_option: Name
-
-
-class ContextSelector(SelectorCases):
-    """Select a case using the flow's build context.
-
-    The default case applies when the flow omits this option.
-    """
-
-    context: Name
-
-
-Selector = ConanOptionSelector | ContextSelector
-
-
-def _selector_key(selector: Selector) -> tuple[str, str]:
-    if isinstance(selector, ConanOptionSelector):
-        return "Conan option", selector.conan_option
-    return "build context", selector.context
+SelectorName = Annotated[str, StringConstraints(pattern=r"^(options|context)\.\S+$")]
+Case = Annotated[
+    FileSelection,
+    BeforeValidator(expand_files, json_schema_input_type=FileSelection | list[Name]),
+]
+Cases = Annotated[dict[Name, Case], Field(min_length=1)]
 
 
 class FileSet(FileSelection):
@@ -69,26 +49,11 @@ class FileSet(FileSelection):
         default=False,
         description="Keep these files for the EDA tool and skip their contents during analysis.",
     )
-    modules: list[TopName] = Field(
-        default_factory=list,
-        description="Case-sensitive module names or globs for blackbox models.",
+    select: dict[SelectorName, Cases] = Field(
+        default_factory=dict,
+        description="Select cases by options.<name> or context.<name>, in declaration order.",
+        json_schema_extra={"additionalProperties": False},
     )
-    select: list[Selector] = Field(default_factory=list)
-
-    @model_validator(mode="after")
-    def _check_select(self) -> Self:
-        if self.modules and not self.blackbox:
-            raise ValueError("modules requires blackbox: true")
-        seen: set[tuple[str, str]] = set()
-        for selector in self.select:
-            kind, field = _selector_key(selector)
-            if (kind, field) in seen:
-                raise ValueError(
-                    f"Duplicate select group for {kind} {field!r}. "
-                    "Put all its cases in one select group in this File Set."
-                )
-            seen.add((kind, field))
-        return self
 
     def selected(
         self,
@@ -97,21 +62,22 @@ class FileSet(FileSelection):
         description: str,
     ) -> tuple[FileSelection, ...]:
         matching = []
-        for selector in self.select:
-            kind, field = _selector_key(selector)
-            if isinstance(selector, ConanOptionSelector):
+        for selector, cases in self.select.items():
+            source, _, field = selector.partition(".")
+            if source == "options":
+                kind = "Conan option"
                 value = options.get(field)
             else:
-                default = "default" if "default" in selector.cases else None
-                value = context.get(field, default)
+                kind = "build context"
+                value = context.get(field, "default" if "default" in cases else None)
             if value is None:
                 raise InvalidPackage(f"{description}: {kind} {field!r} is missing")
-            if value not in selector.cases:
+            if value not in cases:
                 raise InvalidPackage(f"{description}: {kind} {field!r} has no case for {value!r}")
             logging.getLogger(__name__).debug(
                 "Selected case for %s: %s %s=%r", description, kind, field, value
             )
-            matching.append(selector.cases[value])
+            matching.append(cases[value])
         return tuple(matching)
 
 
@@ -125,7 +91,6 @@ class FileInputs:
     name: str
     excluded_files: tuple[Path, ...] = ()
     blackbox: bool = False
-    modules: tuple[str, ...] = ()
 
 
 def resolve_fileset(
@@ -135,13 +100,13 @@ def resolve_fileset(
     *,
     name: str = "rtl",
 ) -> FileInputs:
-    """Expand declared additions and apply exclusions in declaration order."""
+    """Expand declared sources and apply exclusions in declaration order."""
     selected = (definition, *cases)
-    add = tuple(entry for item in selected for entry in item.add)
+    sources = (entry for item in selected for entry in item.files)
     excluded = paths.exclusions(entry for item in selected for entry in item.exclude)
     omitted: dict[Path, None] | None = None if definition.blackbox else {}
     candidates = source_candidates(
-        paths, paths.matches(add, name=name), prune=excluded if definition.blackbox else None
+        paths, paths.matches(sources, name=name), prune=excluded if definition.blackbox else None
     )
     files = tuple(dict.fromkeys(filtered_paths(paths, candidates, excluded, omitted)))
     incdirs = _include_dirs(paths, (path for item in selected for path in item.incdirs or ()))
@@ -156,7 +121,6 @@ def resolve_fileset(
         name,
         tuple(omitted or ()),
         blackbox=definition.blackbox,
-        modules=tuple(definition.modules) if files or libraries else (),
     )
 
 

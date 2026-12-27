@@ -24,14 +24,14 @@ from vectra.testing.configuration import configured_home
 
 _MANIFEST = """\
 filesets:
-  rtl: {add: [pkg, rtl], exclude: [rtl/model.sv], incdirs: [headers, common/include]}
+  rtl: {files: [pkg, rtl], exclude: [rtl/model.sv], incdirs: [headers, common/include]}
   sim-rtl:
-    add: [extras/first_pkg.sv, pkg, extras/sim_pkg.sv, rtl]
+    files: [extras/first_pkg.sv, pkg, extras/sim_pkg.sv, rtl]
     exclude: [rtl/implementation.sv, pkg/a_pkg.sv]
     incdirs: [sim/prelude, common/include, sim/include]
-  testbench: {add: [tb], exclude: [tb/unused.sv]}
-  minimal: {add: [extras/sim_pkg.sv, rtl/model.sv], incdirs: []}
-  packages: {add: [pkg], incdirs: [headers, common/include]}
+  testbench: {files: [tb], exclude: [tb/unused.sv]}
+  minimal: {files: [extras/sim_pkg.sv, rtl/model.sv], incdirs: []}
+  packages: {files: [pkg], incdirs: [headers, common/include]}
 targets:
   synth: {filesets: [rtl], defines: [COMMON]}
   sim: {filesets: [sim-rtl, testbench], defines: [COMMON, SIM], tops: [tb_b, tb_a]}
@@ -158,7 +158,7 @@ def test_single_unit_tracks_only_selected_files_excluded_by_glob_or_directory(
             "sources.yaml": """\
 filesets:
   rtl:
-    add: [rtl]
+    files: [rtl]
     exclude: [rtl/models, rtl/skipped*.sv, optional/unselected.sv, libs/excluded.v]
     vlibs: [libs/excluded.v, libs/kept.v]
 targets:
@@ -183,10 +183,10 @@ targets:
 @pytest.mark.parametrize(
     ("filesets", "accepted"),
     (
-        ("  rtl: {add: [rtl]}\n  memory-models: {add: [models]}", True),
-        ("  rtl: {add: [rtl, models], exclude: [models]}", False),
+        ("  rtl: [rtl]\n  memory-models: [models]", True),
+        ("  rtl: {files: [rtl, models], exclude: [models]}", False),
         (
-            "  rtl: {add: [rtl, models], exclude: [models]}\n  memory-models: {add: [models]}",
+            "  rtl: {files: [rtl, models], exclude: [models]}\n  memory-models: [models]",
             False,
         ),
     ),
@@ -235,8 +235,8 @@ def test_single_unit_skips_unavailable_paths_in_unselected_filesets(
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [rtl]}
-  models: {add: ['${VECTRA_TEST_OMITTED_LIBRARY}/models.sv', models/memory.sv]}
+  rtl: [rtl]
+  models: ['${VECTRA_TEST_OMITTED_LIBRARY}/models.sv', models/memory.sv]
 targets:
   synth: {filesets: [rtl], tops: [top]}
   sim: {filesets: [rtl, models], tops: [top]}
@@ -267,10 +267,10 @@ def test_missing_module_never_triggers_a_second_parse(
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [top.sv]}
-  models: {add: ['${VECTRA_MODELS}/*.sv']}
-  other: {add: ['more/**/*.sv']}
-  skipped: {blackbox: true, add: ['vendor/*.v']}
+  rtl: [top.sv]
+  models: ['${VECTRA_MODELS}/*.sv']
+  other: ['more/**/*.sv']
+  skipped: {blackbox: true, files: ['vendor/*.v']}
 targets:
   synth: {filesets: [rtl], tops: [top]}
 """,
@@ -301,14 +301,13 @@ def test_single_unit_groups_selected_entries_in_source_order(tmp_path: Path) -> 
             "sources.yaml": """\
 filesets:
   rtl:
-    add: ["headers/*.svh", headers/b.svh, rtl, headers/skip.svh]
+    files: ["headers/*.svh", headers/b.svh, rtl, headers/skip.svh]
     select:
-      - context: model
-        cases:
-          gate:
-            add: [headers/a.svh, rtl/top.sv, words.sv]
-            exclude: [headers/skip.svh]
-          rtl: {add: [inactive.sv]}
+      context.model:
+        gate:
+          files: [headers/a.svh, rtl/top.sv, words.sv]
+          exclude: [headers/skip.svh]
+        rtl: [inactive.sv]
 targets:
   synth: {filesets: [rtl]}
 """,
@@ -346,7 +345,7 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
         library,
         {
             "sources.yaml": (
-                f"filesets: {{rtl: {{add: [{str(shared.parent)!r}, library.sv]}}}}\n"
+                f"filesets: {{rtl: {{files: [{str(shared.parent)!r}, library.sv]}}}}\n"
                 "targets: {synth: {filesets: [rtl]}}\n"
             ),
             "library.sv": "module library_module; endmodule\n",
@@ -356,7 +355,7 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
         root,
         {
             "sources.yaml": (
-                f"filesets: {{rtl: {{add: [{str(shared)!r}, top.sv]}}}}\n"
+                f"filesets: {{rtl: {{files: [{str(shared)!r}, top.sv]}}}}\n"
                 "targets: {synth: {filesets: [rtl]}}\n"
             ),
             "top.sv": "module top; endmodule\n",
@@ -382,7 +381,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     root = tmp_path / "project"
     write_rtl_recipe(library, Ref("ip.library/1.0"))
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.library/1.0",)\n')
-    manifest = "filesets: {rtl: {add: ['*.sv']}}\ntargets: {synth: {filesets: [rtl]}}\n"
+    manifest = "filesets: {rtl: ['*.sv']}\ntargets: {synth: {filesets: [rtl]}}\n"
     write_files(
         library,
         {
@@ -416,13 +415,13 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     ("selected", "model_inputs"),
     [
         ("rtl, cells", "vlibs: [vendor/*.v], exclude: [vendor/secret.v]"),
-        ("rtl, cells", "add: [vendor], exclude: [vendor/secret.v]"),
+        ("rtl, cells", "files: [vendor], exclude: [vendor/secret.v]"),
         ("rtl", "vlibs: [vendor]"),
-        ("rtl", "add: [vendor/*.v]"),
+        ("rtl", "files: [vendor/*.v]"),
         (
             "rtl, cells",
-            "select: [{context: vendor, cases: {default: {vlibs: [vendor/*.v], "
-            "exclude: [vendor/secret.v]}, other: {add: ['${UNUSED_MODEL_ROOT}/other.v']}}}]",
+            "select: {context.vendor: {default: {vlibs: [vendor/*.v], "
+            "exclude: [vendor/secret.v]}, other: ['${UNUSED_MODEL_ROOT}/other.v']}}",
         ),
     ],
 )
@@ -439,9 +438,9 @@ def test_slang_never_reads_excluded_or_unselected_models(
         {
             "sources.yaml": f"""\
 filesets:
-  rtl: {{add: [top.sv, vendor/secret.v, public.v], exclude: [vendor, public.v]}}
+  rtl: {{files: [top.sv, vendor/secret.v, public.v], exclude: [vendor, public.v]}}
   cells: {{blackbox: true, {model_inputs}}}
-  models: {{add: [stub.sv, vendor/other.v]}}
+  models: {{files: [stub.sv, vendor/other.v]}}
 targets:
   synth: {{filesets: [{selected}], tops: [top]}}
 """,
@@ -474,19 +473,17 @@ def test_blackbox_filesets_protect_only_the_owning_component(
             "sources.yaml": """\
 filesets:
   cells:
-    add: [helper.sv]
+    files: [helper.sv]
     incdirs: [explicit]
     vlibs: [open.v]
   secure:
     blackbox: true
-    modules: [secure, memory]
     select:
-      - context: eda_vendor
-        cases:
-          cadence:
-            add: [secure.v, excluded.v]
-            vlibs: [encrypted]
-            exclude: [excluded.v]
+      context.eda_vendor:
+        cadence:
+          files: [secure.v, excluded.v]
+          vlibs: [encrypted]
+          exclude: [excluded.v]
   helpers: {vlibs: [helpers]}
 targets: {synth: {filesets: [cells, secure, helpers]}}
 """,
@@ -504,7 +501,7 @@ targets: {synth: {filesets: [cells, secure, helpers]}}
         root,
         {
             "sources.yaml": """\
-filesets: {rtl: {add: ['*.sv'], vlibs: [unused.v]}}
+filesets: {rtl: {files: ['*.sv'], vlibs: [unused.v]}}
 targets: {synth: {filesets: [rtl], tops: [top]}}
 """,
             "top.sv": "module top; secure a(); memory b(); endmodule\n",
@@ -536,11 +533,10 @@ targets: {synth: {filesets: [rtl], tops: [top]}}
     assert inputs.blackbox_files == (tech / "secure.v",)
     assert inputs.blackbox_vlibs == (tech / "encrypted",)
     assert inputs.incdirs == (tech / "explicit", tech / "discovered", root / "unused")
-    assert inputs.blackboxes == ("secure", "memory")
     assert run_slang(inputs, args=["--ignore-unknown-modules"])
 
 
-def test_sorting_never_loads_blackbox_models_without_module_names(
+def test_sorting_never_loads_blackbox_models(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pyslang.driver import Driver
@@ -558,9 +554,9 @@ def test_sorting_never_loads_blackbox_models_without_module_names(
 filesets:
   rtl:
     blackbox: true
-    add: [secure.v]
+    files: [secure.v]
     vlibs: [bundle.v, encrypted]
-  models: {add: [encrypted]}
+  models: [encrypted]
 targets: {synth: {filesets: [rtl]}}
 """,
             "bundle.v": "module bundle; endmodule\n",
@@ -573,7 +569,7 @@ targets: {synth: {filesets: [rtl]}}
         root,
         {
             "sources.yaml": """\
-filesets: {rtl: {add: ['*.sv']}}
+filesets: {rtl: ['*.sv']}
 targets: {synth: {filesets: [rtl], tops: [top]}}
 """,
             "types.sv": "package types; endpackage\n",
@@ -612,7 +608,6 @@ targets: {synth: {filesets: [rtl], tops: [top]}}
     )
     assert inputs.blackbox_files == (tech / "secure.v",)
     assert inputs.vlibs == inputs.blackbox_vlibs == (tech / "bundle.v", tech / "encrypted")
-    assert inputs.blackboxes == ()
     assert inputs.incdirs == (tech / "encrypted", root / "public")
     assert not any(call.args[0] in protected for call in opened.call_args_list)
     assert drivers
@@ -653,7 +648,7 @@ def test_literal_paths_and_globs_keep_their_declared_order_in_manual_mode(tmp_pa
             "sources.yaml": f"""\
 filesets:
   rtl:
-    add:
+    files:
       - rtl/z_init.vh
       - 'rtl/prelude/*.svh'
       - rtl/b_config.sv
@@ -706,17 +701,16 @@ def test_include_directories_come_from_selected_filesets_and_cases(tmp_path: Pat
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [rtl, 'vendor/*.v'], exclude: [rtl/unused]}
+  rtl: {files: [rtl, 'vendor/*.v'], exclude: [rtl/unused]}
   explicit:
-    add: [rtl, 'vendor/*.v']
+    files: [rtl, 'vendor/*.v']
     incdirs: [manual]
     select:
-      - context: eda_vendor
-        cases:
-          default: {}
-          cadence: {incdirs: [manual, vendor]}
-  empty: {add: [rtl], incdirs: []}
-  testbench: {add: [tb], incdirs: [tb/headers]}
+      context.eda_vendor:
+        default: {}
+        cadence: {incdirs: [manual, vendor]}
+  empty: {files: [rtl], incdirs: []}
+  testbench: {files: [tb], incdirs: [tb/headers]}
 targets:
   synth: {filesets: [rtl]}
   sim: {filesets: [explicit, testbench]}
@@ -758,10 +752,10 @@ def test_compilation_headers_require_a_file_or_glob_entry(tmp_path: Path) -> Non
             "sources.yaml": """\
 filesets:
   rtl:
-    add: [rtl/z_base.vh, 'rtl/*_config.svh', 'rtl/*.vh', rtl]
+    files: [rtl/z_base.vh, 'rtl/*_config.svh', 'rtl/*.vh', rtl]
     exclude: [rtl/unused.vh]
   sim-rtl:
-    add: [rtl/z_base.vh, 'rtl/*_config.svh', rtl, tb/options.svh]
+    files: [rtl/z_base.vh, 'rtl/*_config.svh', rtl, tb/options.svh]
     exclude: [rtl/unused.vh]
     incdirs: []
 targets:
@@ -804,10 +798,10 @@ def test_package_sorting_respects_interleaved_header_filesets(tmp_path: Path) ->
         {
             "sources.yaml": """\
 filesets:
-  config: {add: [config.vh]}
-  packages: {add: [consumer.sv, base.sv]}
-  declarations: {add: [types.svh, defs.svh]}
-  rtl: {add: [top.sv, independent.sv, helper.sv]}
+  config: [config.vh]
+  packages: [consumer.sv, base.sv]
+  declarations: [types.svh, defs.svh]
+  rtl: [top.sv, independent.sv, helper.sv]
 targets: {synth: {filesets: [config, packages, declarations, rtl]}}
 """,
             "config.vh": "`define WIDTH 4\n",
@@ -933,7 +927,7 @@ def test_discovered_packages_are_sorted_by_their_systemverilog_references(tmp_pa
         root,
         {
             "sources.yaml": (
-                "filesets: {rtl: {add: [helper.sv, '*.sv']}}\ntargets: {synth: {filesets: [rtl]}}\n"
+                "filesets: {rtl: [helper.sv, '*.sv']}\ntargets: {synth: {filesets: [rtl]}}\n"
             ),
             "z.sv": r"""
 package automatic consumer;
@@ -990,7 +984,7 @@ def test_selected_svh_packages_follow_package_order(tmp_path: Path) -> None:
         root,
         {
             "sources.yaml": (
-                "filesets:\n  rtl:\n    add: [config.svh, 'packages/*.sv*', top.sv, .]\n"
+                "filesets:\n  rtl:\n    files: [config.svh, 'packages/*.sv*', top.sv, .]\n"
                 "    incdirs: [include]\n"
                 "targets: {synth: {filesets: [rtl]}}\n"
             ),
@@ -1033,9 +1027,7 @@ def test_package_order_cycle_identifies_the_files(
     write_files(
         root,
         {
-            "sources.yaml": (
-                "filesets: {rtl: {add: ['*.sv']}}\ntargets: {synth: {filesets: [rtl]}}\n"
-            ),
+            "sources.yaml": ("filesets: {rtl: ['*.sv']}\ntargets: {synth: {filesets: [rtl]}}\n"),
             "first.sv": "package first; import second::*; endpackage\n",
             "second.sv": "package second; import first::*; endpackage\n",
         },
@@ -1057,8 +1049,8 @@ def test_distinct_compilation_paths_can_share_filenames(
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [design/config.sv, design/helper.v]}
-  testbench: {add: [sim/config.sv, sim/helper.v]}
+  rtl: [design/config.sv, design/helper.v]
+  testbench: [sim/config.sv, sim/helper.v]
 targets:
   synth: {filesets: [rtl]}
   verif: {filesets: [rtl, testbench]}
@@ -1097,7 +1089,7 @@ def test_dependency_source_blocks_precede_the_consumer(
             sources={
                 "sources.yaml": (
                     "filesets:\n  rtl:\n"
-                    "    add: [library_config.vh, 'library_*.sv', .]\n"
+                    "    files: [library_config.vh, 'library_*.sv', .]\n"
                     "    incdirs: [include]\n"
                     "targets: {synth: {filesets: [rtl]}}\n"
                 ),
@@ -1122,8 +1114,7 @@ endpackage
         root,
         {
             "sources.yaml": (
-                "filesets: {rtl: {add: [local_config.svh, .]}}\n"
-                "targets: {synth: {filesets: [rtl]}}\n"
+                "filesets: {rtl: [local_config.svh, .]}\ntargets: {synth: {filesets: [rtl]}}\n"
             ),
             "local_pkg.sv": (
                 "package local_pkg; import library_pkg::*, local_types::*; endpackage\n"
@@ -1154,7 +1145,7 @@ endpackage
     [
         ("filesets: {}\nfilesets: {}\n", "filesets", 2),
         ("targets:\n  sim: {defines: [SIM]}\n  'sim': {tops: [tb]}\n", "sim", 3),
-        ("filesets:\n  rtl: {add: [a.sv], add: [b.sv]}\n", "add", 2),
+        ("filesets:\n  rtl: {files: [a.sv], files: [b.sv]}\n", "files", 2),
     ],
 )
 def test_sources_manifest_rejects_duplicate_keys(
@@ -1208,15 +1199,15 @@ def test_target_vlibs_and_environment_paths(
             "sources.yaml": """\
 filesets:
   rtl:
-    add: &design ['${VECTRA_TEST_TOOL_HOME}/design.sv']
+    files: &design ['${VECTRA_TEST_TOOL_HOME}/design.sv']
     incdirs: ['${VECTRA_TEST_TOOL_HOME}/include']
     vlibs: [cells.v, '${VECTRA_TEST_TOOL_HOME}/models']
   sim-rtl:
-    add: *design
+    files: *design
     vlibs: ['${VECTRA_TEST_TOOL_HOME}/preferred', cells.v]
-  no-libraries: {add: *design}
+  no-libraries: {files: *design}
   missing:
-    add: *design
+    files: *design
     vlibs: ['${VECTRA_TEST_UNSET}/models']
 targets:
   synth: {filesets: [rtl]}
@@ -1255,12 +1246,11 @@ filesets:
     vlibs: [vendor/search, vendor/legacy, 'vendor/*.v', 'vendor/legacy/*.v']
     exclude: [vendor/legacy, 'vendor/*.obsolete.v', vendor/absent.v]
     select:
-      - context: eda_vendor
-        cases:
-          default: {}
-          cadence:
-            exclude: [vendor/common.v, 'vendor/cadence/*.legacy.v']
-            vlibs: ['vendor/cadence/*.v']
+      context.eda_vendor:
+        default: {}
+        cadence:
+          exclude: [vendor/common.v, 'vendor/cadence/*.legacy.v']
+          vlibs: ['vendor/cadence/*.v']
 targets:
   synth: {filesets: [models]}
 """,
@@ -1292,10 +1282,10 @@ def test_blackbox_directory_and_glob_respect_exclusions_in_manual_order(tmp_path
 filesets:
   closed:
     blackbox: true
-    add: [vendor]
+    files: [vendor]
     vlibs: ['libs/*.v']
     exclude: [vendor/drop.v, libs/drop.v]
-  clear: {add: [public.sv]}
+  clear: [public.sv]
 targets:
   verif: {filesets: [closed, clear]}
   synth: {filesets: [closed]}
@@ -1324,8 +1314,8 @@ def test_unselected_blackbox_models_are_never_inspected(tmp_path: Path) -> None:
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [top.sv]}
-  vendor: {blackbox: true, add: [cell.v], modules: [vendor_cell]}
+  rtl: [top.sv]
+  vendor: {blackbox: true, files: [cell.v]}
 targets: {synth: {filesets: [rtl], tops: [top]}}
 """,
             "cell.v": "module vendor_cell; endmodule",
@@ -1334,7 +1324,6 @@ targets: {synth: {filesets: [rtl], tops: [top]}}
     )
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
     assert not inputs.blackbox_files
-    assert not inputs.blackboxes
     assert not run_slang(inputs)
 
 
@@ -1351,18 +1340,16 @@ def test_leaf_models_skip_compilation_and_keep_ordinary_rtl(
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [unused.sv]}
+  rtl: [unused.sv]
   ram:
     blackbox: true
-    modules: ["ram_*"]
     incdirs: [include]
     select:
-      - context: vendor
-        cases:
-          default:
-            add: ["models/*.sv"]
-            exclude: [models/drop.sv]
-            vlibs: [lib.v, cells]
+      context.vendor:
+        default:
+          files: ["models/*.sv"]
+          exclude: [models/drop.sv]
+          vlibs: [lib.v, cells]
 targets: {synth: {filesets: [rtl, ram], tops: [ram_1]}}
 """,
             "models/one.sv": "module ram_1; int x = ; endmodule\n",
@@ -1378,7 +1365,7 @@ targets: {synth: {filesets: [rtl, ram], tops: [ram_1]}}
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {rtl: {add: [top.sv, pkg.sv]}}\n"
+            "sources.yaml": "filesets: {rtl: [top.sv, pkg.sv]}\n"
             "targets: {synth: {filesets: [rtl], tops: [top]}}\n",
             "pkg.sv": "package pkg; typedef logic word_t; endpackage\n",
             "top.sv": "module top; pkg::word_t v; ram_1 a(); ram_2 b(); ram_3 c(); endmodule\n",
@@ -1425,10 +1412,10 @@ def test_blackbox_filesets_are_preserved_for_each_top(tmp_path: Path) -> None:
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [top.sv]}
-  a: {blackbox: true, modules: ['sram_*', extra], add: [a.v, b.v], vlibs: [lib.v, cells]}
-  b: {blackbox: true, modules: [rom], add: [rom.v]}
-  unknown: {blackbox: true, add: [unknown.v]}
+  rtl: [top.sv]
+  a: {blackbox: true, files: [a.v, b.v], vlibs: [lib.v, cells]}
+  b: {blackbox: true, files: [rom.v]}
+  unknown: {blackbox: true, files: [unknown.v]}
 targets: {synth: {filesets: [rtl, a, b, unknown]}}
 """,
             "top.sv": "module one; sram_12 a(); endmodule\nmodule two; rom b(); endmodule\n",
@@ -1451,7 +1438,6 @@ targets: {synth: {filesets: [rtl, a, b, unknown]}}
         == tuple(root / name for name in ("top.sv", "a.v", "b.v", "rom.v", "unknown.v"))
     )
     assert one.blackbox_files == two.blackbox_files == one.files[1:]
-    assert one.blackboxes == two.blackboxes == ("sram_*", "extra", "rom")
     assert one.vlibs == two.vlibs == (root / "lib.v", root / "cells")
     assert one.blackbox_vlibs == two.blackbox_vlibs == one.vlibs
     for design in (one, two):
@@ -1459,7 +1445,7 @@ targets: {synth: {filesets: [rtl, a, b, unknown]}}
         assert run_slang(design, args=["--ignore-unknown-modules"])
 
 
-def test_blackbox_with_no_names_keeps_unknown_module_errors(tmp_path: Path) -> None:
+def test_blackbox_keeps_unknown_module_errors(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "ip"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -1468,9 +1454,9 @@ def test_blackbox_with_no_names_keeps_unknown_module_errors(tmp_path: Path) -> N
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [top.sv]}
-  cells: {blackbox: true, add: [ram.sv]}
-  dropped: {blackbox: true, modules: ['ram*'], add: [ram.sv], exclude: [ram.sv]}
+  rtl: [top.sv]
+  cells: {blackbox: true, files: [ram.sv]}
+  dropped: {blackbox: true, files: [ram.sv], exclude: [ram.sv]}
 targets: {synth: {filesets: [rtl, cells, dropped], tops: [top]}}
 """,
             "top.sv": "module top; ram r(); endmodule\n",
@@ -1478,20 +1464,42 @@ targets: {synth: {filesets: [rtl, cells, dropped], tops: [top]}}
         },
     )
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
-    assert not inputs.blackboxes
     assert not run_slang(inputs)
 
 
-def test_encrypted_is_not_a_fileset_option(tmp_path: Path) -> None:
-    (tmp_path / "sources.yaml").write_text("filesets: {ram: {encrypted: true}}")
-    with pytest.raises(InvalidPackage, match="encrypted"):
+@pytest.mark.parametrize("key", ["encrypted", "modules", "add"])
+def test_removed_fileset_fields_are_rejected(tmp_path: Path, key: str) -> None:
+    (tmp_path / "sources.yaml").write_text(
+        f"filesets:\n  ram:\n    blackbox: true\n    {key}: [secret]\ntargets: {{sim: [ram]}}"
+    )
+    with pytest.raises(InvalidPackage, match=rf"ram\.{key}"):
         SourcesManifest.load(tmp_path)
 
 
-def test_modules_require_a_skipped_fileset(tmp_path: Path) -> None:
-    (tmp_path / "sources.yaml").write_text("filesets: {rtl: {modules: [secret]}}")
-    with pytest.raises(InvalidPackage, match="modules requires blackbox: true"):
-        SourcesManifest.load(tmp_path)
+def test_compact_manifest_matches_explicit_declarations() -> None:
+    compact = SourcesManifest.model_validate(
+        {
+            "filesets": {
+                "rtl": ["prelude.svh", "rtl", "extra/*.sv"],
+                "models": {"select": {"context.eda_vendor": {"cadence": ["cells"], "default": []}}},
+            },
+            "targets": {"sim": ["rtl", "models"], "empty": []},
+        }
+    )
+    explicit = SourcesManifest.model_validate(
+        {
+            "filesets": {
+                "rtl": {"files": ["prelude.svh", "rtl", "extra/*.sv"]},
+                "models": {
+                    "select": {
+                        "context.eda_vendor": {"cadence": {"files": ["cells"]}, "default": {}}
+                    }
+                },
+            },
+            "targets": {"sim": {"filesets": ["rtl", "models"]}, "empty": {}},
+        }
+    )
+    assert compact == explicit
 
 
 def test_sources_schema_matches_manifest() -> None:
@@ -1502,31 +1510,22 @@ def test_sources_schema_matches_manifest() -> None:
 @pytest.mark.parametrize(
     ("groups", "message"),
     [
-        ("[{cases: {small: {}}}]", "Field required"),
+        ("{variant: {small: []}}", "match pattern"),
+        ("{context.: {small: []}}", "match pattern"),
+        ("{options.variant: {}}", "at least 1 item"),
+        ("{options.tracks: {7: []}}", "valid string"),
         (
-            "[{conan_option: variant, context: eda_vendor, cases: {small: {}}}]",
-            "Extra inputs",
+            "{options.variant: {small: []}, options.variant: {large: []}}",
+            "duplicate key 'options.variant'",
         ),
-        ("[{conan_option: variant, cases: {}}]", "at least 1 item"),
-        ("[{conan_option: tracks, cases: {7: {}}}]", "valid string"),
-        (
-            "[{conan_option: variant, cases: {small: {}}}, "
-            "{conan_option: variant, cases: {large: {}}}]",
-            "Duplicate select group for Conan option 'variant'",
-        ),
-        (
-            "[{context: eda_vendor, cases: {cadence: {}}}, "
-            "{context: eda_vendor, cases: {synopsys: {}}}]",
-            "Put all its cases in one select group in this File Set.",
-        ),
-        (
-            "[{conan_option: variant, cases: {small: {}, small: {}}}]",
-            "duplicate key 'small'",
-        ),
+        ("{context.vendor: {small: [], small: []}}", "duplicate key 'small'"),
+        ("{context.vendor: {small: {blackbox: true}}}", "Extra inputs"),
     ],
 )
 def test_invalid_select_groups(tmp_path: Path, groups: str, message: str) -> None:
-    (tmp_path / "sources.yaml").write_text(f"filesets:\n  models:\n    select: {groups}\n")
+    (tmp_path / "sources.yaml").write_text(
+        f"filesets:\n  models:\n    select: {groups}\ntargets: {{sim: [models]}}\n"
+    )
     with pytest.raises(InvalidPackage, match=message):
         SourcesManifest.load(tmp_path)
 
@@ -1542,16 +1541,14 @@ def test_flow_context_selects_files_with_independent_options(tmp_path: Path) -> 
 filesets:
   models:
     select: &model_select
-      - context: eda_vendor
-        cases:
-          default: {add: [generic.sv]}
-          vendor: {add: [vendor.sv]}
-      - context: simulation_mode
-        cases:
-          default: {}
-          gate: {add: [gate_checks.sv]}
+      context.eda_vendor:
+        default: [generic.sv]
+        vendor: [vendor.sv]
+      context.simulation_mode:
+        default: {}
+        gate: [gate_checks.sv]
   wrappers:
-    add: [wrapper.sv]
+    files: [wrapper.sv]
     select: *model_select
 targets: {verif: {filesets: [models, wrappers]}}
 """,
@@ -1615,15 +1612,13 @@ def test_conan_options_select_model_binaries_and_sources(  # noqa: PLR0914 - Two
 filesets:
   models:
     select:
-      - conan_option: tracks
-        cases:
-          "7": {add: [models/7t.sv]}
-          "9": {add: [models/9t.sv]}
-      - context: eda_vendor
-        cases:
-          custom: {add: [models/custom.sv]}
-          other: {add: [models/other.sv]}
-          generic: {}
+      options.tracks:
+        "7": [models/7t.sv]
+        "9": [models/9t.sv]
+      context.eda_vendor:
+        custom: [models/custom.sv]
+        other: [models/other.sv]
+        generic: {}
 targets: {verif: {filesets: [models]}}
 """,
             "models/7t.sv": "module std_cell; endmodule",
@@ -1658,7 +1653,7 @@ targets: {verif: {filesets: [models]}}
     )
     (consumer / "top.sv").write_text("module top; endmodule")
     (consumer / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [top.sv]}}\ntargets: {verif: {filesets: [rtl]}}\n"
+        "filesets: {rtl: [top.sv]}\ntargets: {verif: {filesets: [rtl]}}\n"
     )
     project = locked_recipe(publisher, path)
     selected = rtl.source_list(
@@ -1706,9 +1701,9 @@ def test_usage_propagates_through_transitive_rtl_dependencies(
             {
                 "sources.yaml": f"""\
 filesets:
-  rtl: {{add: [{name}_synth.sv]}}
-  fpga: {{add: [{name}_fpga.sv]}}
-  verif: {{add: [{name}_verify.sv]}}
+  rtl: {{files: [{name}_synth.sv]}}
+  fpga: {{files: [{name}_fpga.sv]}}
+  verif: {{files: [{name}_verify.sv]}}
 targets:
   synth: {{filesets: [rtl]}}
   fpga: {{filesets: [fpga]}}
@@ -1737,8 +1732,8 @@ targets:
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [top.sv]}
-  testbench: {add: [tb]}
+  rtl: [top.sv]
+  testbench: [tb]
 targets:
   board:
     defines: [TEST]
@@ -1773,8 +1768,8 @@ def shared_rtl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Catalog
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [base.sv]}
-  board: {add: [board.sv]}
+  rtl: [base.sv]
+  board: [board.sv]
 targets:
   synth: {filesets: [rtl]}
   fpga: {filesets: [board]}
@@ -1946,7 +1941,7 @@ def test_library_filenames_can_overlap_without_changing_inputs(
             "sources.yaml": f"""\
 filesets:
   rtl:
-    add: [{", ".join(compiled)}]
+    files: [{", ".join(compiled)}]
     vlibs: [design, design/cell.sv]
   models:
     vlibs: [{library}]
@@ -2016,7 +2011,7 @@ def test_macro_benches_share_preprocessing_and_ordering(tmp_path: Path) -> None:
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "sources.yaml": "filesets: {rtl: [.]}\n"
             "targets: {sim: {filesets: [rtl], tops: [one, two]}}\n",
             "bench.sv": "`define TB(name) module name; endmodule\n`TB(one)\n`TB(two)\n",
             "lib.sv": "package lib; endpackage\n",

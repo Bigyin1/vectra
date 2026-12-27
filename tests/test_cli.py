@@ -67,6 +67,9 @@ def test_cli_applies_log_settings_to_child_loggers(tmp_path: Path, level: str) -
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
+        ("targets: {sim: [missing]}\n", "Unknown File Sets for sim: missing"),
+        ("filesets: {rtl: [123]}\ntargets: {sim: [rtl]}\n", r"rtl\.files\.0"),
+        ("targets: {sim: [false]}\n", r"sim\.filesets\.0"),
         ("single_unit: true\n", "single_unit"),
         ("tool_cwd: .\n", "tool_cwd"),
         ("slang: {args: []}\n", "slang"),
@@ -233,8 +236,8 @@ def test_rtl_commands_agree_on_top_selection(
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [wrapper.sv, top.sv], vlibs: [library]}
-  testbench: {add: [tb_wrong.sv]}
+  rtl: {files: [wrapper.sv, top.sv], vlibs: [library]}
+  testbench: [tb_wrong.sv]
 targets:
   synth: {filesets: [rtl]}
   sim: {filesets: [testbench]}
@@ -306,13 +309,13 @@ def test_flow_can_register_a_standalone_single_unit_check(
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = write_rtl_recipe(project, Ref("ip.top/1.0"))
     inputs = ["macros.sv", "top.sv"] if valid else ["top.sv", "macros.sv"]
-    rtl = {"add": [*inputs, "unused.sv"], "incdirs": ["headers"]}
+    rtl = {"files": [*inputs, "unused.sv"], "incdirs": ["headers"]}
     if excluded:
-        rtl["add"].append("omitted.sv")
+        rtl["files"].append("omitted.sv")
         rtl["exclude"] = ["omitted.sv"]
     manifest = yaml.safe_dump(
         {
-            "filesets": {"rtl": rtl, "models": {"add": ["omitted.sv"]}},
+            "filesets": {"rtl": rtl, "models": {"files": ["omitted.sv"]}},
             "targets": {"synth": {"filesets": ["rtl"], "tops": ["top"]}},
         }
     )
@@ -695,7 +698,9 @@ def _unit_check(tmp_path: Path, inputs: dict[str, str], *groups: list[str]) -> R
     root = tmp_path / "project"
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = write_rtl_recipe(root, Ref("ip.top/1.0"))
-    filesets = {f"group{i}": {"add": entries, "incdirs": ["."]} for i, entries in enumerate(groups)}
+    filesets = {
+        f"group{i}": {"files": entries, "incdirs": ["."]} for i, entries in enumerate(groups)
+    }
     manifest = yaml.safe_dump(
         {
             "filesets": filesets,

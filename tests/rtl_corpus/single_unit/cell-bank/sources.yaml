@@ -1,4 +1,4 @@
 filesets:
-  rtl: {add: [cells, stdlib, rtl]}
+  rtl: [cells, stdlib, rtl]
 targets:
   synth: {filesets: [rtl], tops: [top]}

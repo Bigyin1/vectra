@@ -230,7 +230,7 @@ class SourcePaths:
                 matches = self._glob(candidate, root)
                 if not matches and name is not None:
                     raise InvalidPackage(
-                        f"No paths match add glob {template!r} in File Set {name!r} "
+                        f"No paths match source glob {template!r} in File Set {name!r} "
                         f"of {self.root / SOURCES_MANIFEST}"
                     )
                 for item in matches:

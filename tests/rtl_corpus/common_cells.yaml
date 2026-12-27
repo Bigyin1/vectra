@@ -1,8 +1,8 @@
 filesets:
   rtl:
-    add: ["src/*.sv"]
+    files: ["src/*.sv"]
     incdirs: [include]
 
 targets:
-  synth: {filesets: [rtl]}
-  lint: {filesets: [rtl]}
+  synth: [rtl]
+  lint: [rtl]

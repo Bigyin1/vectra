@@ -6,13 +6,30 @@ and [editor schema](../schemas/sources.schema.json).
 
 ## Targets and File Sets
 
+A list under `filesets` contains paths. A list under `targets` names File Sets
+in compilation order.
+
+```yaml
+filesets:
+  rtl: [rtl]
+  testbench: [tb]
+
+targets:
+  synth: [rtl]
+  sim: [rtl, testbench]
+```
+
+Expand a File Set with `files` to add search paths or exclusions. Expand a
+target with `filesets` to add tops, defines or tool settings. Both forms
+can appear in the same manifest.
+
 ```yaml
 filesets:
   rtl:
-    add: [rtl]
+    files: [rtl]
     exclude: [rtl/unused]
     incdirs: [include]
-  testbench: {add: [tb]}
+  testbench: [tb]
 
 targets:
   synth: {filesets: [rtl], tops: [soc]}
@@ -106,8 +123,8 @@ and `sim-trace` from any other direct RTL dependency.
 
 ```yaml
 filesets:
-  rtl: {add: [rtl]}
-  testbench: {add: [tb]}
+  rtl: [rtl]
+  testbench: [tb]
 targets:
   sim-trace:
     filesets: [rtl, testbench]
@@ -130,14 +147,14 @@ and can override environment values for that recipe.
 
 | Field | Selection rules |
 | --- | --- |
-| `add` | Files, globs or directories. Directories contribute `.sv` and `.v` recursively. List compiled headers explicitly or use a matching glob. |
-| `exclude` | Filter selected `add` and `vlibs` paths, including explicit files. A directory match removes its descendants. Unmatched exclusions are allowed. |
+| `files` | Files, globs or directories. Directories contribute `.sv` and `.v` recursively. List compiled headers explicitly or use a matching glob. |
+| `exclude` | Filter selected `files` and `vlibs` paths, including explicit files. A directory match removes its descendants. Unmatched exclusions are allowed. |
 | `incdirs` | Include search roots. For `"bus/defs.svh"`, list the parent of `bus`. See [`auto_incdirs`](#rtl-settings). |
 | `vlibs` | Pass library files with `-v` and whole directories with `-y`. To filter individual files, select them with a glob. |
 
 Git directory and glob searches respect `.gitignore`. An explicit file path
 can include an ignored file. `rtl/*.sv` matches one level, `rtl/**/*.sv`
-any depth. A glob in `add` must match.
+any depth. A glob in `files` must match.
 
 ### Generated RTL alongside Git sources
 
@@ -162,12 +179,12 @@ Select the generated files in the same manifest as the handwritten RTL.
 ```yaml
 filesets:
   rtl:
-    add:
+    files:
       - "${PACKAGE_ROOT}/generated/*.sv"
       - rtl/core.sv
     incdirs: ["${PACKAGE_ROOT}/generated/include"]
 targets:
-  synth: {filesets: [rtl]}
+  synth: [rtl]
 ```
 
 | Path | Local recipe or workspace | Installed dependency |
@@ -175,7 +192,7 @@ targets:
 | `rtl/core.sv` | Relative to `sources.yaml` | Relative to the checked-out `sources.yaml` |
 | `${PACKAGE_ROOT}/generated/*.sv` | Under the recipe directory | Under that dependency's packaged artifacts |
 
-Vectra reserves `${PACKAGE_ROOT}` as a prefix for `add`, `exclude`, `incdirs`
+Vectra reserves `${PACKAGE_ROOT}` as a prefix for `files`, `exclude`, `incdirs`
 and `vlibs`. Neither the environment nor a recipe hook can override it.
 Prefixed directories and globs include Git-ignored files. Keep output paths
 the same locally and in the package so one manifest works in both places.
@@ -190,17 +207,16 @@ gets published. Vectra does not run the generator.
 filesets:
   memories:
     blackbox: true
-    add: ["mem/*.sv"]
+    files: ["mem/*.sv"]
     vlibs: [rom.v, banks]
-    modules: ["SRAM_*", fixed_ram]
 targets:
-  verif: {filesets: [memories]}
+  verif: [memories]
 ```
 
 Use `blackbox: true` for self-contained or encrypted models. Simulators
 receive the files. Package sorting skips their contents and [Slang](cli.md#slang)
-omits their files, libraries and include directories. Optional `modules`
-patterns document names only. Slang can still report unresolved references.
+omits their files, libraries and include directories. Slang can still
+report unresolved references.
 
 **Keep shared headers in a regular File Set.** A direct HDL include can
 still cause the preprocessor to read an encrypted file.
@@ -213,27 +229,40 @@ the package's Conan option `tracks` and the simulator's `eda_vendor`.
 ```yaml
 filesets:
   models:
-    add: [models/common]
+    files: [models/common]
     select:
-      - conan_option: tracks
-        cases:
-          "3": {add: [models/3t]}
-          "4": {add: [models/4t]}
-      - context: eda_vendor
-        cases:
-          default: {}
-          cadence: {add: [models/cadence]}
-          synopsys: {add: [models/synopsys]}
-          verilator: {}
+      options.tracks:
+        "3": [models/3t]
+        "4": [models/4t]
+      context.eda_vendor:
+        default: []
+        cadence: [models/cadence]
+        synopsys:
+          files: [models/synopsys]
+          incdirs: [models/synopsys/include]
+        verilator: []
 targets:
-  verif: {filesets: [models]}
+  verif: [models]
 ```
 
-Declare each selector once per File Set. Quote numeric keys. Use `{}` for
-a case that adds nothing. The `default` context case applies only when the
-field is absent. A supplied value must match a case.
+Start with the File Set's own paths, then apply one case per selector in
+declaration order. Each case can be a list of files or a mapping with
+`files`, `exclude`, `incdirs` and `vlibs`. Use `[]` to contribute nothing.
+Exclusions apply to the combined selection within the File Set.
+
+Declare each selector once. Quote numeric keys. Each `options.<name>` selector
+requires a matching Conan option and case. A `context.<name>` selector uses
+`default` only when the field is absent. A supplied value must match a case.
 
 The simulators set `eda_vendor` to `cadence` (Xcelium), `synopsys` (VCS)
 or `verilator` (Verilator), including for `--generate-only`. The selection applies to the
 working recipe and all its RTL dependencies without changing Conan package IDs.
 `vectra rtl sources` leaves the vendor unset and uses the `default` case above.
+
+## Migrating an existing manifest
+
+- Replace `add` with `files`, or use a bare list for a File Set with only paths.
+- Remove `modules` from blackbox File Sets. Keep `blackbox: true`.
+- Replace the `select` list with a mapping. Move each `cases` mapping under
+  `options.<name>` for `conan_option` or `context.<name>` for `context`.
+  Keep the original selector order.

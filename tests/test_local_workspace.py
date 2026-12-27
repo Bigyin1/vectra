@@ -273,7 +273,7 @@ def test_synthesis_inputs_follow_workspace_edits(
         )
         (directory / f"{name}.sv").write_text(f"module {name}; endmodule\n")
         (directory / "sources.yaml").write_text(
-            "filesets: {rtl: {add: ['*.sv']}}\ntargets: {custom: {filesets: [rtl]}}\n"
+            "filesets: {rtl: ['*.sv']}\ntargets: {custom: {filesets: [rtl]}}\n"
         )
         workspace.add(directory)
     monkeypatch.chdir(project)

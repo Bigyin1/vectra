@@ -28,7 +28,7 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
                 Ref("ip.macro/1.0"), "    pkg_types = ('rtl', 'hard-macro')\n"
             ),
             "sources.yaml": """\
-filesets: {rtl: {add: [rtl]}, testbench: {add: [tb.sv]}}
+filesets: {rtl: [rtl], testbench: [tb.sv]}
 targets:
   synth: &design
     filesets: [rtl]
@@ -61,7 +61,7 @@ targets:
     path = write_rtl_recipe(consumer, Ref("ip.soc/1.0"), '    requires = ("ip.macro/1.0",)\n')
     (consumer / "soc.sv").write_text("module soc; macro u_macro(); endmodule\n")
     (consumer / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [soc.sv]}}\ntargets: {synth: {filesets: [rtl]}}\n"
+        "filesets: {rtl: [soc.sv]}\ntargets: {synth: {filesets: [rtl]}}\n"
     )
     project = locked_recipe(catalog, path)
     assert tuple(
@@ -71,14 +71,14 @@ targets:
         "soc.sv",
     )
     (consumer / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [.]}}\ntargets: {sim: {filesets: [rtl], defines: [SIM]}}\n"
+        "filesets: {rtl: [.]}\ntargets: {sim: {filesets: [rtl], defines: [SIM]}}\n"
     )
     selected = source_list(catalog, project, "soc", target="sim")
     assert tuple(path.name for path in selected.files) == ("macro_impl.sv", "soc.sv")
     assert selected.defines == ("MACRO_RELEASE", "SIM")
 
     (consumer / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [soc.sv]}}\ntargets: {synth: {filesets: [rtl], tops: [macro]}}\n"
+        "filesets: {rtl: [soc.sv]}\ntargets: {synth: {filesets: [rtl], tops: [macro]}}\n"
     )
     assert source_list(catalog, project, target="synth").tops == ("macro",)
 
@@ -100,7 +100,7 @@ def test_macro_model_and_parameterized_soft_ip_under_consumer_mode_flags(
             "model.sv": "module cpu(output wire ready); assign ready = 1'b1; endmodule\n",
             "test_model.sv": "module cpu(output wire ready); assign ready = 1'b0; endmodule\n",
             "sources.yaml": """\
-filesets: {rtl: {add: [model.sv]}, test-model: {add: [test_model.sv]}}
+filesets: {rtl: [model.sv], test-model: [test_model.sv]}
 targets:
   verif: {filesets: [rtl]}
   synth: {filesets: [rtl], tops: [cpu]}
@@ -113,7 +113,7 @@ targets:
         {
             "conanfile.py": rtl_recipe(Ref("ip.width/1.0")),
             "sources.yaml": (
-                "filesets: {rtl: {add: [width.sv]}}\n"
+                "filesets: {rtl: [width.sv]}\n"
                 "targets: {synth: {filesets: [rtl]}, verif: {filesets: [rtl]}}\n"
             ),
             "width.sv": (
@@ -132,7 +132,7 @@ targets:
     )
     (consumer / "sources.yaml").write_text(
         """\
-filesets: {rtl: {add: [.]}}
+filesets: {rtl: [.]}
 targets:
   synth: {filesets: [rtl]}
   sim: {filesets: [rtl], defines: [SIM]}
@@ -169,7 +169,7 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
             Ref("ip.shared/1.0"),
             sources={
                 "sources.yaml": (
-                    "filesets: {rtl: {add: [shared.sv]}}\n"
+                    "filesets: {rtl: [shared.sv]}\n"
                     "targets: {synth: {filesets: [rtl]}, verif: {filesets: [rtl]}}\n"
                 ),
                 "shared.sv": "module shared; endmodule\n",
@@ -180,7 +180,7 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
         Ref("ip.macro.rtl/1.0"),
         sources={
             "sources.yaml": """\
-filesets: {rtl: {add: [macro.sv, private.sv]}}
+filesets: {rtl: [macro.sv, private.sv]}
 targets:
   verif: {filesets: [rtl]}
   synth: {filesets: [rtl], tops: [macro], defines: [MACRO_DETAIL]}
@@ -199,7 +199,7 @@ targets:
     (consumer / "only_macro.sv").write_text("module only_macro; macro m(); endmodule\n")
     (consumer / "unrelated.sv").write_text("module unrelated; endmodule\n")
     (consumer / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [.]}}\ntargets: {synth: {filesets: [rtl]}}\n"
+        "filesets: {rtl: [.]}\ntargets: {synth: {filesets: [rtl]}}\n"
     )
     return env, locked_recipe(env.catalog, path), release.ref
 
@@ -243,7 +243,7 @@ def test_root_target_does_not_restore_an_excluded_macro(
     env, project, macro = macro_project
     manifest = Path(project.recipe_folder) / "sources.yaml"
     manifest.write_text(
-        "filesets: {rtl: {add: [.]}}\n"
+        "filesets: {rtl: [.]}\n"
         "targets:\n"
         "  verif:\n"
         "    filesets: [rtl]\n"
@@ -252,7 +252,6 @@ def test_root_target_does_not_restore_an_excluded_macro(
     )
     reader = env.new_catalog()
     physical = source_list(reader, project, "soc", exclude_macros=True)
-    assert not physical.blackboxes
     assert "macro.sv" not in {file.name for file in physical.files}
     assert not physical.defines
     with pytest.raises(InvalidPackage, match=r"Conflicting RTL targets for ip\.shared"):

@@ -225,7 +225,7 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
     assert yaml.safe_load(installed.read_text()) == {"inputs": {}}
     (tmp_path / "tb_auto.sv").write_text("module bench; initial $finish; endmodule\n")
     manifest = tmp_path / "sources.yaml"
-    manifest.write_text("filesets: {rtl: {add: [tb_auto.sv]}}\ntargets: {sim: {filesets: [rtl]}}\n")
+    manifest.write_text("filesets: {rtl: [tb_auto.sv]}\ntargets: {sim: {filesets: [rtl]}}\n")
     data = yaml.safe_load(
         _cli(catalog, tmp_path, "rtl", "sources", "-t", "sim", "--format", "yaml")
     )
@@ -252,8 +252,7 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
 def test_verilator_generated_project(catalog: Catalog, tmp_path: Path) -> None:
     locked_recipe(catalog, write_rtl_recipe(tmp_path, Ref("demo.sim/1.0")))
     (tmp_path / "sources.yaml").write_text(
-        "filesets:\n  tb:\n    select:\n      - context: eda_vendor\n"
-        "        cases: {verilator: {add: [bench.sv]}}\n"
+        "filesets:\n  tb:\n    select:\n      context.eda_vendor: {verilator: [bench.sv]}\n"
         "targets:\n  smoke:\n    filesets: [tb]\n    tops: [bench]\n"
         "    defines: [WIDTH=8]\n    tools:\n      verilator:\n"
         "        args: [--assert]\n        run_args: ['+message=one $two']\n"
@@ -369,7 +368,7 @@ def test_slang_config_only_affects_explicit_check(
     path = write_rtl_recipe(tmp_path, Ref("demo.core.rtl/1.0"))
     locked_recipe(catalog, path)
     (tmp_path / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [a.sv, b.svh, c.svh]}, vendor: {blackbox: true, add: [device.sv]}}\n"
+        "filesets: {rtl: [a.sv, b.svh, c.svh], vendor: {blackbox: true, files: [device.sv]}}\n"
         "targets:\n  synth:\n    filesets: [rtl, vendor]\n"
         f"    tools:\n      slang: {{{setting}}}\n"
     )
@@ -483,7 +482,7 @@ def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.Mon
     (tmp_path / "models").mkdir()
     (tmp_path / "cells.v").touch()
     (tmp_path / "sources.yaml").write_text(
-        "filesets: {tb: {add: [bench.sv], incdirs: [inc], vlibs: [cells.v, models]}}\n"
+        "filesets: {tb: {files: [bench.sv], incdirs: [inc], vlibs: [cells.v, models]}}\n"
         "targets:\n  sim:\n    filesets: [tb]\n    tops: [first, second]\n"
         "    defines: [FAST, WIDTH=8]\n    tools:\n"
         "      slang: {single_unit: false, tool_cwd: /does/not/exist}\n"
@@ -543,9 +542,9 @@ def test_vcs_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyP
     (tmp_path / "inc").mkdir()
     (tmp_path / "models").mkdir()
     (tmp_path / "sources.yaml").write_text(
-        "filesets:\n  tb:\n    add: [before.v]\n    incdirs: [inc]\n    vlibs: [cells.v, models]\n"
-        "    select:\n      - context: eda_vendor\n        cases:\n"
-        "          synopsys: {add: [bench.sv]}\n"
+        "filesets:\n  tb:\n    files: [before.v]\n"
+        "    incdirs: [inc]\n    vlibs: [cells.v, models]\n"
+        "    select:\n      context.eda_vendor: {synopsys: [bench.sv]}\n"
         "targets:\n  smoke:\n    filesets: [tb]\n    tops: [first, second]\n"
         "    defines: [FAST, WIDTH=8]\n    tools:\n"
         "      xcelium: {single_unit: false}\n"

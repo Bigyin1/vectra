@@ -1,9 +1,8 @@
 filesets:
-  rtl:
-    add: [stdcells.sv]
+  rtl: [stdcells.sv]
 
 targets:
-  verif: {filesets: [rtl]}
-  lint: {filesets: [rtl]}
-  fpga: {filesets: [rtl]}
-  synth: {filesets: [rtl]}
+  verif: [rtl]
+  lint: [rtl]
+  fpga: [rtl]
+  synth: [rtl]

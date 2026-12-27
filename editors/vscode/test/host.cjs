@@ -194,7 +194,7 @@ exports.run = async () => {
     assert.ok(fs.existsSync(join(root, '.vectra', 'inputs.yaml')));
     fs.writeFileSync(join(root, 'lab_tb.sv'), 'module lab_tb; endmodule\n');
     fs.writeFileSync(join(root, 'sources.yaml'), [
-        'filesets: {tb: {add: [lab_tb.sv]}}',
+        'filesets: {tb: [lab_tb.sv]}',
         'targets: {smoke: {filesets: [tb], tops: [lab_tb]}}',
     ].join('\n'));
     await execute('vectra.refresh');

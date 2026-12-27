@@ -1,12 +1,12 @@
 # yaml-language-server: $schema=../../../../schemas/sources.schema.json
 filesets:
-  rtl: {add: [irq_router.sv]}
+  rtl: [irq_router.sv]
 
 targets:
-  verif: {filesets: [rtl]}
-  lint: {filesets: [rtl]}
-  fpga: {filesets: [rtl]}
-  synth: {filesets: [rtl]}
+  verif: [rtl]
+  lint: [rtl]
+  fpga: [rtl]
+  synth: [rtl]
   trace-model:
     filesets: [rtl]
     defines: [IRQ_ROUTER_TRACE]

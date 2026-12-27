@@ -90,7 +90,7 @@ def test_editable_workspace_uses_the_existing_release_lock(
     write_rtl_recipe(editable, Ref("demo.dep/1.0"))
     (editable / "editable.sv").write_text("module editable; endmodule\n")
     (editable / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [editable.sv]}}\ntargets: {synth: {filesets: [rtl]}}\n"
+        "filesets: {rtl: [editable.sv]}\ntargets: {synth: {filesets: [rtl]}}\n"
     )
     workspace.add(editable)
 

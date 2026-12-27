@@ -17,15 +17,15 @@ from vectra.testing.configuration import configured_home
 
 def _project_sources(
     tmp_path: Path,
-    add: tuple[str, ...] | dict[str, tuple[str, ...]],
+    paths: tuple[str, ...] | dict[str, tuple[str, ...]],
     files: dict[str, str],
 ) -> SourceList:
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
-    groups = {"rtl": add} if isinstance(add, tuple) else add
+    groups = {"rtl": paths} if isinstance(paths, tuple) else paths
     manifest = dumps(
         {
-            "filesets": {name: {"add": entries} for name, entries in groups.items()},
+            "filesets": groups,
             "targets": {"synth": {"filesets": list(groups), "tops": ["top"]}},
         }
     )

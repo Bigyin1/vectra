@@ -58,7 +58,6 @@ def test_blackbox_libraries_skip_both_driver_flags_and_keep_unknown_errors(
         tops=("top",),
         vlibs=libraries,
         blackbox_vlibs=libraries,
-        blackboxes=("secret", "hidden"),
     )
     ordered = sort_packages(sources)
     assert ordered.files == (package, top)
@@ -77,7 +76,7 @@ def test_blackbox_model_cannot_also_be_an_ordinary_input(tmp_path: Path) -> None
         SourceList((), "sim", blackbox_files=(model,))
     with pytest.raises(InvalidPackage, match="missing from vlibs"):
         SourceList((), "sim", blackbox_vlibs=(model,))
-    with pytest.raises(InvalidPackage, match="also selected by ordinary add"):
+    with pytest.raises(InvalidPackage, match="also selected as a regular source"):
         SourceList((model,), "sim", vlibs=(model,), blackbox_vlibs=(model,))
     with pytest.raises(InvalidPackage, match="visible via library directory"):
         SourceList((), "sim", vlibs=(model, model.parent), blackbox_vlibs=(model,))

@@ -1,20 +1,17 @@
 filesets:
-  prelude:
-    add: [rtl/config/*.svh, rtl/unit_constants.sv]
+  prelude: [rtl/config/*.svh, rtl/unit_constants.sv]
   listed:
-    add: [rtl/design/*.sv, rtl/stages, rtl/channels]
+    files: [rtl/design/*.sv, rtl/stages, rtl/channels]
     incdirs: [rtl/include]
   headers:
-    add:
+    files:
       - rtl/include/*_pkg.svh
       - rtl/design/acquisition*.sv
       - rtl/stages
       - rtl/channels
     incdirs: [rtl/include]
-  models:
-    add: [models/technology, models/stdlib]
-  calibration:
-    add: [rtl/calibration.sv]
+  models: [models/technology, models/stdlib]
+  calibration: [rtl/calibration.sv]
 targets:
   capture:
     filesets: [prelude, listed, models]

@@ -31,7 +31,7 @@ def _invoke(
 ) -> Result:
     catalog = Catalog(configured_home(root / "conan"))
     recipe = write_rtl_recipe(root / "project", Ref("demo.feedback/1.0"))
-    filesets = filesets or {"rtl": {"add": ["."]}}
+    filesets = filesets or {"rtl": {"files": ["."]}}
     write_files(
         recipe.parent,
         {
@@ -135,11 +135,11 @@ def test_blackbox_skips_files_libraries_and_search_paths(
     filesets = {
         "models": {
             "blackbox": True,
-            "add": ["vendor.v"],
+            "files": ["vendor.v"],
             "vlibs": ["lib", "ram.v"],
             "incdirs": ["private"],
         },
-        "rtl": {"add": ["top.sv"], "incdirs": ["public"]},
+        "rtl": {"files": ["top.sv"], "incdirs": ["public"]},
     }
     result = _invoke(
         tmp_path,

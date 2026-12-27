@@ -24,7 +24,7 @@ def test_slang_can_require_explicit_timescales(tmp_path: Path) -> None:
     write_files(
         recipe.parent,
         {
-            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "sources.yaml": "filesets: {rtl: [.]}\n"
             "targets:\n"
             "  synth: {filesets: [rtl], tops: [top]}\n"
             "  sim:\n"
@@ -51,7 +51,7 @@ def test_compilation_mode_survives_package_moves(tmp_path: Path) -> None:
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "sources.yaml": "filesets: {rtl: [.]}\n"
             "targets: {synth: {filesets: [rtl], tops: [top], defines: [BUILD]}}\n",
             "defs.sv": "`define LOCAL_ONLY\n",
             "top.sv": "`ifdef BUILD\nmodule top; import words::*; word_t word;\n"
@@ -79,7 +79,7 @@ def _width_check(tmp_path: Path) -> list[str]:
     write_files(
         path.parent,
         {
-            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "sources.yaml": "filesets: {rtl: [.]}\n"
             "targets: {synth: {filesets: [rtl], tops: [top]}}\n",
             "top.sv": "module top; logic [3:0] a,b; logic [7:0] c;"
             " assign a=c; assign b=c; endmodule\n",
@@ -119,7 +119,8 @@ def test_vcs_compatibility_applies_to_top_selection_and_check(
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {testbench: {add: [tb_fifo.sv, words.sv], incdirs: [inc]}}\n"
+            "sources.yaml": "filesets:\n"
+            "  testbench: {files: [tb_fifo.sv, words.sv], incdirs: [inc]}\n"
             "targets:\n  sim:\n    filesets: [testbench]\n    tops: [tb_fifo]\n"
             "    tools: {slang: {tool_cwd: null}}\n",
             "tb_fifo.sv": '`include "top.svh"\nmodule `NAME; endmodule\n',
@@ -147,7 +148,7 @@ def test_cli_source_log_and_recipe_directory(
     path = write_rtl_recipe(tmp_path / "ip", Ref("demo.log/1.0"))
     manifest = path.parent / "sources.yaml"
     manifest.write_text(
-        "filesets: {rtl: {add: [top.sv]}}\n"
+        "filesets: {rtl: [top.sv]}\n"
         "targets:\n  synth:\n    filesets: [rtl]\n    tops: [top]\n"
         "    tools: {vcs: {args: [-full64], single_unit: false}}\n"
     )

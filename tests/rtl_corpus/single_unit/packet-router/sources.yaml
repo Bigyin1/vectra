@@ -1,5 +1,5 @@
 filesets:
-  prelude: {add: [rtl/config/reset.svh]}
-  rtl: {add: [rtl]}
+  prelude: [rtl/config/reset.svh]
+  rtl: [rtl]
 targets:
   synth: {filesets: [prelude, rtl], tops: [packet_router]}
