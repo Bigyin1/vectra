@@ -181,7 +181,7 @@ Prefixed directories and globs include Git-ignored files. Keep output paths
 the same locally and in the package so one manifest works in both places.
 List generated include directories explicitly.
 
-The prefix only selects files. [Outputs](recipes.md#outputs) control what
+The prefix only selects files. [Outputs](recipes.md#outputsyaml) control what
 gets published. Vectra does not run the generator.
 
 ### Leaf models

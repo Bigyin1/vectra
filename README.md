@@ -49,7 +49,7 @@ With multiple targets, select one explicitly, for example
    dependencies before their consumers. For an RTL dependency, you can also
    [generate a file list](docs/recipes.md#synthesis-inputs) for a specific target.
 3. **Publish the result.** Run your tools and declare the files or directories
-   to share in [`outputs.yaml`](docs/recipes.md#outputs). Run
+   to share in [`outputs.yaml`](docs/recipes.md#outputsyaml). Run
    `vectra --remote NAME publish` to package the prepared files. For RTL
    stored in Git, Vectra can [record the source revision](docs/recipes.md#rtl-checkout).
 
