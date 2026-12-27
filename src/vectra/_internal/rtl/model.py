@@ -63,7 +63,6 @@ class SourceList:
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
     ``blackbox_files`` and ``blackbox_vlibs`` skip analysis for leaf models.
-    ``blackboxes`` contains optional model names for downstream tools.
     """
 
     files: tuple[Path, ...]
@@ -76,7 +75,6 @@ class SourceList:
     package_files: tuple[Path, ...] = ()
     vlibs: tuple[Path, ...] = ()
     excluded_files: tuple[Path, ...] = ()
-    blackboxes: tuple[str, ...] = ()
     blackbox_files: tuple[Path, ...] = field(default=(), kw_only=True)
     blackbox_incdirs: tuple[Path, ...] = field(default=(), kw_only=True)
     blackbox_vlibs: tuple[Path, ...] = field(default=(), kw_only=True)
@@ -95,7 +93,7 @@ class SourceList:
         if extra := set(self.blackbox_vlibs).difference(self.vlibs):
             raise InvalidPackage(f"Skipped library is missing from vlibs: {min(extra)}")
         if conflict := next(filter(self._is_blackbox, self._ordinary_files), None):
-            raise InvalidPackage(f"Skipped library also selected by ordinary add: {conflict}")
+            raise InvalidPackage(f"Skipped library also selected as a regular source: {conflict}")
         self._check_library_overlap()
 
     def _check_library_overlap(self) -> None:

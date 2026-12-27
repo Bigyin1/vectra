@@ -20,7 +20,7 @@ from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import LogLevelOption, add_slang_command
 
-_FILES = "filesets: {rtl: {add: ['*.sv']}}\ntargets: {synth: {filesets: [rtl]}}\n"
+_FILES = "filesets: {rtl: ['*.sv']}\ntargets: {synth: {filesets: [rtl]}}\n"
 _LIB = '    requires = ("ip.library/1.0",)\n'
 _LEAF = "module leaf; import widths::*; width_t data; endmodule\n"
 _WIDTHS = "package widths; typedef logic [3:0] width_t; endpackage\n"
@@ -215,7 +215,7 @@ def test_check_prints_local_and_inherited_errors(
     write_files(
         library,
         {
-            "sources.yaml": "filesets: {rtl: {add: [leaf.sv], incdirs: [.]}}\n"
+            "sources.yaml": "filesets: {rtl: {files: [leaf.sv], incdirs: [.]}}\n"
             "targets: {synth: {filesets: [rtl]}}\n",
             "leaf.sv": 'module leaf;\n`include "parts.svh"\nendmodule\n',
             "parts.svh": "absent a();\nabsent b();\n",

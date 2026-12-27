@@ -41,7 +41,7 @@ def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
     rtl.mkdir()
     (rtl / "sources.yaml").write_text(f"""filesets:
   rtl:
-    add: [support.sv, '{shared / "stdcells.sv"}']
+    files: [support.sv, '{shared / "stdcells.sv"}']
     incdirs: ['{shared / "include"}']
 targets: {{synth: {{filesets: [rtl]}}}}
 """)
@@ -74,7 +74,7 @@ def test_external_library_models_participate_in_the_source_list(
     )
     (root / "top.sv").write_text("module top; stdcells cells(); endmodule\n")
     (root / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [top.sv]}}\ntargets: {synth: {filesets: [rtl]}}\n"
+        "filesets: {rtl: [top.sv]}\ntargets: {synth: {filesets: [rtl]}}\n"
     )
     project = locked_recipe(reader, path)
     package = reader.get(techlib)
@@ -111,7 +111,7 @@ def test_rtl_batches_git_sources_and_packaged_models(
     conan_server: LocalServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, editable: bool
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "inputs")
-    fileset = "filesets: {rtl: {add: [%s]}}\ntargets: {synth: {filesets: [rtl]}}\n"
+    fileset = "filesets: {rtl: [%s]}\ntargets: {synth: {filesets: [rtl]}}\n"
     soft = env.publish(
         env.package(
             Ref("demo.shared/1.0"),
@@ -181,7 +181,7 @@ def test_packaged_manifest_takes_priority_over_git_for_rtl_input(
         {
             "sources.yaml": "targets: {git_only: {}}\n",
             "rtl/sources.yaml": (
-                "filesets: {rtl: {add: [model.sv]}}\ntargets: {sim: {filesets: [rtl]}}\n"
+                "filesets: {rtl: [model.sv]}\ntargets: {sim: {filesets: [rtl]}}\n"
             ),
             "rtl/model.sv": "module model; endmodule\n",
         },
@@ -229,7 +229,7 @@ def test_technology_library_models_can_come_from_git(
         directory,
         {
             "sources.yaml": (
-                "filesets: {rtl: {add: [rtl/cells.sv]}}\ntargets: {synth: {filesets: [rtl]}}\n"
+                "filesets: {rtl: [rtl/cells.sv]}\ntargets: {synth: {filesets: [rtl]}}\n"
             ),
             "rtl/cells.sv": model,
             "timing.lib": "timing",
@@ -324,7 +324,7 @@ def test_external_memory_model_with_a_manifest(
     )
     (path.parent / "rtl").mkdir()
     (path.parent / "rtl/sources.yaml").write_text(f"""filesets:
-  rtl: {{add: ['{model}'], incdirs: ['{compiled}']}}
+  rtl: {{files: ['{model}'], incdirs: ['{compiled}']}}
 targets:
   synth:
     filesets: [rtl]
@@ -420,7 +420,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
         root,
         {
             "sources.yaml": (
-                "filesets:\n  rtl:\n    add: [top.sv]\n"
+                "filesets:\n  rtl:\n    files: [top.sv]\n"
                 "    vlibs: ['${VECTRA_TEST_EDA_HOME}/models']\n"
                 "targets: {synth: {filesets: [rtl]}}\n"
             ),
@@ -467,7 +467,7 @@ def _publish_generated_rtl(catalog: Catalog, producer: Path) -> None:
             "core.sv": "module core; registers r(); endmodule\n",
             "sources.yaml": """filesets:
   rtl:
-    add: ['${PACKAGE_ROOT}/generated/*.sv', core.sv]
+    files: ['${PACKAGE_ROOT}/generated/*.sv', core.sv]
     incdirs: ['${PACKAGE_ROOT}/generated/include']
 targets: {synth: {filesets: [rtl]}}
 """,
@@ -475,7 +475,7 @@ targets: {synth: {filesets: [rtl]}}
     )
     recipe = locked_recipe(catalog, path)
     git_upstream(git_repository(producer), producer.parent / "controller.git")
-    with pytest.raises(InvalidPackage, match="No paths match add glob"):
+    with pytest.raises(InvalidPackage, match="No paths match source glob"):
         source_list(catalog, recipe)
     rtl = "module registers; endmodule\n"
     generated = write_files(
@@ -507,9 +507,7 @@ def test_git_rtl_uses_generated_package_outputs(
     write_files(
         consumer,
         {
-            "sources.yaml": (
-                "filesets: {rtl: {add: [top.sv]}}\ntargets: {synth: {filesets: [rtl]}}\n"
-            ),
+            "sources.yaml": ("filesets: {rtl: [top.sv]}\ntargets: {synth: {filesets: [rtl]}}\n"),
             "top.sv": "module top; core dut(); endmodule\n",
         },
     )

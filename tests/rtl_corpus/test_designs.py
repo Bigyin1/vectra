@@ -154,9 +154,9 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
     spare.write_text("module spare_model; endmodule\n", encoding="utf-8")
     manifest = {
         "filesets": {
-            "prelude": {"add": ["config/common_defines.vh"]},
+            "prelude": {"files": ["config/common_defines.vh"]},
             "rtl": {
-                "add": [*filesets["rtl"]["files"], *bench, spare.name],
+                "files": [*filesets["rtl"]["files"], *bench, spare.name],
                 "incdirs": ["config", "design/include", "design/lib", "testbench"],
             },
         },
@@ -209,7 +209,7 @@ class BenchmarkInputs:
                 for path in paths
                 if path.is_relative_to(directory)
             ]
-            for key, paths in (("add", self.files), ("incdirs", self.incdirs))
+            for key, paths in (("files", self.files), ("incdirs", self.incdirs))
         }
 
 
@@ -231,7 +231,7 @@ def _publish_benchmark_dependencies(
         )
         filesets = {"rtl": inputs.fileset(directory)}
         if name == "cva6":
-            filesets["tracing"] = {"add": ["common/local/util/instr_tracer.sv"]}
+            filesets["tracing"] = {"files": ["common/local/util/instr_tracer.sv"]}
         manifest = {
             "filesets": filesets,
             "targets": {"synth": {"filesets": ["rtl"]}},
@@ -250,7 +250,7 @@ def _write_benchmark_manifest(project: Path, inputs: BenchmarkInputs, top: str) 
     filesets = {"rtl": fileset}
     if top == "cva6":
         # Keep upstream order for scoped type references such as config_pkg::cva6_cfg_t.
-        filesets["tracing"] = {"add": ["main/common/local/util/instr_tracer.sv"]}
+        filesets["tracing"] = {"files": ["main/common/local/util/instr_tracer.sv"]}
     manifest = {
         "filesets": filesets,
         "targets": {"synth": {"filesets": ["rtl"], "tops": [top], "defines": list(inputs.defines)}},

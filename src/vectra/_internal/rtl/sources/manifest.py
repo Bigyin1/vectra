@@ -6,14 +6,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 from typing_extensions import Self
 
 from ... import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from ...config import _read_yaml
 from ...errors import InvalidPackage
 from ...log_sections import source_location
-from .fileset import FileSet, Name, TopName
+from .fileset import FileSet, Name, TopName, expand_files
 from .tool_options import SimulationOptions, SlangOptions
 
 TargetName = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$")]
@@ -66,6 +73,19 @@ class RtlOptions(BaseModel):
     sort_packages: bool = True
 
 
+def _expand_target(value: object) -> object:
+    """A list in a target names its ordered File Sets."""
+    return {"filesets": value} if isinstance(value, list) else value
+
+
+FileSetEntry = Annotated[
+    FileSet, BeforeValidator(expand_files, json_schema_input_type=FileSet | list[Name])
+]
+TargetEntry = Annotated[
+    Target, BeforeValidator(_expand_target, json_schema_input_type=Target | list[Name])
+]
+
+
 class SourcesManifest(RtlOptions):
     """Common compile inputs and the targets available in a repository."""
 
@@ -76,8 +96,8 @@ class SourcesManifest(RtlOptions):
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
-    filesets: dict[Name, FileSet] = Field(default_factory=dict)
-    targets: dict[TargetName, Target] = Field(min_length=1)
+    filesets: dict[Name, FileSetEntry] = Field(default_factory=dict)
+    targets: dict[TargetName, TargetEntry] = Field(min_length=1)
 
     @model_validator(mode="after")
     def _check_targets(self) -> Self:

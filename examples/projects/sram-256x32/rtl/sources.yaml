@@ -1,10 +1,10 @@
 filesets:
-  rtl: {add: [sram_256x32.sv]}
+  rtl: [sram_256x32.sv]
 
 targets:
-  verif: {filesets: [rtl]}
-  lint: {filesets: [rtl]}
-  fpga: {filesets: [rtl]}
+  verif: [rtl]
+  lint: [rtl]
+  fpga: [rtl]
   synth:
     filesets: [rtl]
     tops: [sram_256x32]

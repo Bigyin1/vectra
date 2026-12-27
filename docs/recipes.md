@@ -1,275 +1,258 @@
-# Recipes and project files
+# Recipes, outputs and inputs
 
-Give each package its own directory, `conanfile.py` and `conan.lock`.
-Related packages can share a repository and have independent versions.
-Use any valid Conan name. Dots in a package name have no special meaning.
+A project can consume packages and publish a package of its own. Its recipe
+connects both operations. Run `vectra install` to locate your dependencies,
+run your tools, then use `vectra publish` to share the results.
 
-## Package types
-
-Declare one or more types in `pkg_types` on each `PackageRecipe`. Types are distinct,
-nonempty strings without surrounding spaces. Each type names one group
-in [`inputs.yaml`](#dependency-installation). Dots are optional and have no
-special meaning.
-
-```python
-from vectra.api import PackageRecipe
-
-
-class Layout(PackageRecipe):
-    name = "cpu-layout"
-    version = "2.0"
-    pkg_types = ("pnr", "physical")
-    outputs = "outputs.yaml"
-```
-
-This package appears in both `inputs.pnr` and `inputs.physical`.
-Include `rtl` explicitly to enable RTL commands and source list collection.
-You can combine it with `soft-ip`, `hard-macro`, `compiled-memory` or `techlib`.
-
-When migrating, inherit from `PackageRecipe`, replace `types` or
-`component_kind` with `pkg_types` and add `rtl` explicitly to RTL packages.
-Republish packages that lack `vectra.pkg_types` in `conandata.yml` and
-refresh consumer lockfiles. Scripts can read `name` and `pkg_types` directly
-from each entry in `inputs.yaml`.
-
-## Dependency scopes
-
-| Scope | Recipe declaration | Who needs it |
+| File | Who writes it | What it describes |
 | --- | --- | --- |
-| `runtime` | `requires = "demo.cpu/1.0"` | This package and its consumers |
-| `build` | `self.build_input("demo.cpu/1.0")` in `requirements()` | Only the stage preparing the result |
-| `dev` | `test_requires = "demo.vip/1.0"` | Local simulation and [`--dev` runs](cli.md#development-dependencies) |
-| `tool` | `tool_requires = "generator/1.0"` | Conan's build environment, outside file lists and `inputs.yaml` |
+| [`conanfile.py`](#conanfilepy) | The project author | The package name, version, types, dependencies and where to find its output declarations. |
+| [`outputs.yaml`](#outputsyaml) | The producer, if needed | The files and directories to publish and the names scripts use to find them. |
+| [`.vectra/inputs.yaml`](#inputsyaml) | `vectra install` in the consumer project | Which dependencies Conan selected and where their sources and artifacts are available locally. |
 
-Use an exact `name/version` or `name/version#revision` for runtime, build and dev
-inputs, whether declared as attributes or in `requirements()`. Conan handles
-version ranges for `tool_requires`.
+For example, the CPU team publishes a package of type `pnr`. Its
+`outputs.yaml` gives the file `cpu.lef` the name `lef`. The SoC team
+declares a dependency on that package. After installation, its scripts find
+the file under `inputs.pnr` in the CPU entry's `artifacts.lef` list.
 
-**Choose the scope for each use.** The same CPU layout is optional for
-[SoC RTL checks](../examples/projects/soc/rtl/conanfile.py) and required for
-[synthesis](../examples/projects/soc/backend/synth/conanfile.py).
+## `conanfile.py`
 
-`PackageRecipe` provides `self.build_input(ref)` as shorthand
-for the private host requirement `self.requires(ref, visible=False)`. Use the full call
-for extra arguments such as `options`. Conan may still fetch private recipes
-when installing a published result, but normally skips their archives and
-Git checkouts.
+Give each package a directory with its own recipe and `conan.lock`. Related
+packages can share a repository or live in separate repositories. Each has
+its own version. Vectra assigns no special meaning to dots in package names.
 
-## RTL checkout
+Here is a shortened [CPU layout recipe](../examples/projects/cpu/backend/route/conanfile.py).
 
 ```python
 from vectra.api import PackageRecipe
 
 
-class Controller(PackageRecipe):
-    name = "demo.controller.rtl"
-    version = "1.1"
-    pkg_types = ("rtl", "hard-macro")
-    requires = ("demo.stdlib/1.0", "demo.cpu/1.0")
-```
-
-- `track_sources` defaults to `True` for packages declaring `rtl` and `False` for others.
-  You can set it explicitly in either case. Publish Git sources from a
-  clean checkout with the commit available at the configured origin.
-- `vectra rtl sources --exclude-macros` skips `hard-macro` and `compiled-memory`
-  branches after installation. Shared inputs reached elsewhere remain.
-- For a mix of Git sources and generated RTL, keep Git tracking enabled.
-  Declare generated files in `outputs` and reference them with
-  [`${PACKAGE_ROOT}` in sources.yaml](sources-yaml.md#generated-rtl-alongside-git-sources).
-- Set `track_sources = False` to package models and `rtl/sources.yaml`
-  alongside physical files. See [memory](../examples/projects/sram-256x32)
-  and [technology library](../examples/projects/techlib) recipes.
-
-For physical checks, run `vectra install --dev` in the
-[SoC RTL project](../examples/projects/soc/rtl/conanfile.py). The manifest
-lists RTL checkouts, the CPU layout and all artifacts of the SRAMs and
-technology library, including their models. Run `vectra rtl sources` separately
-for the ordered HDL list.
-
-## Prepared results
-
-This [DFT stage](../examples/projects/soc/dft/dft-rtl) takes the SoC RTL as a
-private input and publishes a directory of generated RTL.
-
-```python
-from vectra.api import PackageRecipe
-
-
-class Dft(PackageRecipe):
-    name = "demo.soc.dft.output"
-    version = "1.3"
-    pkg_types = ("dft-rtl",)
+class Recipe(PackageRecipe):
+    name = "demo.cpu.be.result"
+    version = "3.0"
+    pkg_types = ("pnr",)
     outputs = "outputs.yaml"
 
     def requirements(self):
-        self.build_input("demo.soc/1.0")
+        self.build_input("demo.cpu.be.netlist/2.0")
+        # Other private inputs omitted.
 ```
 
-The project defines the name `dft_rtl` in [`outputs.yaml`](../examples/projects/soc/dft/dft-rtl/outputs.yaml).
+| Field | Rule |
+| --- | --- |
+| `name`, `version` | Required. Together they identify the package, here `demo.cpu.be.result/3.0`. |
+| `pkg_types` | Required. A list or tuple of distinct, nonempty strings without surrounding spaces. |
+| `outputs` | Optional. A path to an output declaration or an inline mapping. Set it explicitly to select artifacts. |
+| `track_sources` | Defaults to `True` for packages with type `rtl` and `False` otherwise. Set it explicitly to override the default. |
+| `payload` | Optional JSON metadata, including nested objects and arrays. It stays in the published recipe metadata. |
 
-```yaml
-artifacts:
-  dft_rtl: {directory: rtl}
-```
+### Package types
 
-## Outputs
+Each type creates a group in the consumer's `inputs.yaml`. For example,
+`pkg_types = ("rtl", "techlib")` puts the same package and all its artifacts
+in **both** groups. Choose names that make sense to your scripts.
 
-`PackageRecipe` accepts `outputs = "outputs.yaml"` or an inline mapping such
-as `outputs = {"dft_rtl": {"directory": "rtl"}}`. A file path is relative to
-the recipe directory. Only the YAML form uses the top-level `artifacts` key.
+Include `rtl` explicitly to enable RTL commands and source list collection.
+The `--exclude-macros` option on `vectra rtl sources` skips `hard-macro` and
+`compiled-memory` branches after installation. Shared inputs reached through
+other branches remain in the file list.
 
-`artifacts` is a nonempty mapping. Each key is a name chosen by the producer
-and used by consumer scripts in `inputs.yaml`. Names cannot be blank, contain
-`/` or equal `.` or `..`. Each value selects files or one directory.
+<details>
+<summary>Migrating an older recipe</summary>
 
-```yaml
-artifacts:
-  dft_rtl: {directory: rtl}
-  netlist: {path: build/top.v, destination: generated/top.v}
-  liberty: "build/*.lib"
-  report: {path: reports/timing.txt, required: false}
-  gds: {path: /nfs/cpu.gds, external: true}
-```
+Inherit from `PackageRecipe`, replace `types` or `component_kind` with
+`pkg_types` and add `rtl` explicitly where needed. Republish packages that
+lack `vectra.pkg_types` in `conandata.yml` and refresh consumer lockfiles.
 
-| Field | Default | Meaning |
+</details>
+
+### Dependency scopes
+
+The **consumer** chooses the scope. The same CPU layout is optional for
+[SoC RTL checks](../examples/projects/soc/rtl/conanfile.py) and required for
+[SoC synthesis](../examples/projects/soc/backend/synth/conanfile.py).
+
+| Scope | Declaration in the consumer | When it is available |
 | --- | --- | --- |
-| `path` | Required for files | A file or glob. A plain string is shorthand for `{path: …}`. Matches are sorted. |
-| `required` | `true` | If `false`, a missing file or unmatched glob produces an empty list. |
-| `destination` | Original relative path for packaged files | Set the stored name of a single file. Globs cannot use this field. |
-| `external` | `false` | Use an absolute path on shared storage such as NFS. Both producer and consumer need access. Only the path is published. |
-| `directory` | Required for a directory | Use this field alone. Give a literal, relative subdirectory containing at least one regular file. |
+| `runtime` | `requires = "demo.cpu/1.0"` | In this project and downstream consumers. |
+| `build` | `self.build_input("demo.cpu.be.result/3.0")` in `requirements()` | A private input for preparing this project's result. |
+| `dev` | `test_requires = "demo.cpu.be.result/3.0"` | In the working project with [development inputs enabled](cli.md#development-dependencies). |
+| `tool` | `tool_requires = "generator/1.0"` | In Conan's build environment, outside RTL file lists and `inputs.yaml`. |
 
-Unknown fields are rejected. Local paths and destinations must stay inside
-their respective project and package directories. Directory outputs include
-nested files and reject symlinks. Keep logs and temporary files elsewhere.
+Use exact `name/version` or `name/version#revision` references for runtime,
+build and dev inputs. Conan handles version ranges for `tool_requires`.
+`self.build_input(ref)` is shorthand for `self.requires(ref, visible=False)`.
+Use the full call to pass extra arguments such as `options`.
 
-## Publishing artifacts
+Run `vectra lock` after changing dependencies and commit `conan.lock`
+alongside the recipe. The lock pins revisions. Installation translates
+the selected packages into paths for the current machine.
 
-1. After changing requirements, run `vectra lock` and commit `conan.lock`.
-   For DFT, run `vectra install` and [generate the input file list](#synthesis-inputs)
-   when needed.
-2. Run the DFT script. In this example it writes `rtl/lib/scan_pkg.sv`,
-   `rtl/dft.sv` and `rtl/sources.f`. The DFT and synthesis scripts agree that
-   `sources.f` lists paths relative to `rtl/` in compilation order.
-3. Run `vectra --remote NAME publish`. Vectra resolves the declared outputs,
-   checks the lock for pinned recipe revisions and resolves the Conan graph
-   without dev inputs. Editable dependencies in that graph block publication.
-4. Vectra uses Conan `export-pkg` to package the prepared files. It checks for
-   conflicting paths and changes to files during copying. Every regular file
-   under `rtl/` goes into the binary, even if omitted from `sources.f`.
-   Publication skips DFT execution and neither requires nor parses `sources.f`.
-5. Vectra uploads the result to the configured remote. Repeating an identical
-   publication reuses the release. For this DFT package, change the version
-   if the recipe revision changes or a binary for the same package ID changes.
+### RTL checkout
+
+For Git-backed RTL, keep [`sources.yaml`](sources-yaml.md) alongside the
+recipe. A package that shares only its Git sources can omit `outputs`.
+Publish from a clean checkout with the commit available at the configured origin.
+
+- **Git and generated files.** Keep `track_sources = True`, declare generated
+  files in `outputs` and refer to them using
+  [`${PACKAGE_ROOT}`](sources-yaml.md#generated-rtl-alongside-git-sources).
+- **Packaged RTL.** Set `track_sources = False` and declare the files to
+  package. Vectra automatically includes `rtl/sources.yaml` if present.
+  See the [memory](../examples/projects/sram-256x32) and
+  [technology library](../examples/projects/techlib) recipes.
+
+## `outputs.yaml`
+
+The producer sets `outputs = "outputs.yaml"` in the recipe. Vectra resolves
+the manifest and local file paths relative to the **recipe directory**.
+The [CPU layout manifest](../examples/projects/cpu/backend/route/outputs.yaml)
+declares five artifacts.
+
+```yaml
+artifacts:
+  gds: {path: cpu.gds}
+  lef: {path: cpu.lef}
+  liberty: {path: cpu.lib}
+  netlist: {path: routed.v}
+  atpg: {path: atpg.txt}
+```
+
+Each key under `artifacts` is a **role**. Consumers use this name even if
+the producer changes the file's location. Choose a nonblank name without
+`/` and avoid `.` and `..`. The mapping must contain at least one role.
+
+For a small package, the recipe can instead declare
+`outputs = {"lef": "cpu.lef"}` directly. Only the YAML form uses the
+top-level `artifacts` key.
+
+### Selecting files and directories
+
+| Selection | Example value for a role | What the consumer receives |
+| --- | --- | --- |
+| Single file | `"cpu.lef"` or `{path: cpu.lef}` | A list containing one file path. |
+| Glob | `{path: "timing/*.lib"}` | A sorted list of matching files. |
+| Optional file or glob | `{path: reports/timing.txt, required: false}` | An empty list if nothing matched. By default, missing files fail publication. |
+| Renamed file | `{path: build/top.v, destination: netlist/top.v}` | A path ending in `netlist/top.v`. Only a single literal file can set `destination`. |
+| Shared storage | `{path: /nfs/cpu.gds, external: true}` | The absolute path. Both teams need access to the file. Vectra stores only the path. |
+| Directory | `{directory: rtl}` | A list containing one directory path. The complete file tree is packaged. |
+
+Unknown fields are rejected. Paths are relative to the recipe directory unless
+`external: true` selects shared storage. A packaged file keeps its relative
+path by default. Local paths and destinations cannot escape their roots.
+Use `directory` alone with a literal relative subdirectory. At publication
+it must contain at least one regular file and no symlinks. Keep logs and
+temporary files outside that directory.
+
+### Publishing artifacts
+
+1. Run `vectra install` if your tools need dependency paths. Run your own
+   tools to produce the files declared in `outputs.yaml`.
+2. Run `vectra --remote NAME publish`. Vectra checks the selected outputs
+   and lock, resolves dependencies without dev inputs and rejects active
+   workspace replacements in the publication graph.
+3. Conan packages the prepared files under `artifacts/`, preserving relative
+   paths unless a destination is specified. Vectra checks for path conflicts
+   and changes during copying. The CPU's `cpu.lef` becomes `artifacts/cpu.lef`.
+4. Vectra uploads the package or reuses an identical release. For the CPU
+   layout, publish a new version if the recipe revision changes or the files
+   change for the same Conan package ID.
 
 The exported recipe contains `conanfile.py` and `conandata.yml`. The latter
-records package types, direct host dependencies with recipe revisions, relative file names,
-artifact roles, external paths and optional `payload` metadata. The `dft_rtl`
-role records only `directory: rtl`. The binary preserves the directory tree
-under `artifacts/rtl/`. For example, `rtl/lib/scan_pkg.sv` becomes
-`artifacts/rtl/lib/scan_pkg.sv`. The project's `outputs.yaml`, `conan.lock` and DFT scripts
-stay in the project unless explicitly selected as outputs.
+records package types, direct host dependencies with revisions, artifact
+roles, file locations, optional Git coordinates and `payload`. The consumer
+can install the result without the producer's `outputs.yaml`, lockfile or
+build scripts.
 
-## Dependency installation
+## `inputs.yaml`
 
-Run `vectra install` in the consuming project. Vectra resolves paths from the
-installed package or the local workspace. The generated DFT output needs no
-`sources.yaml`. Vectra exposes the whole directory as one path.
+Run `vectra install` in the **consumer** project. It writes
+`.vectra/inputs.yaml` by default. Use `--output-dir DIR` to write
+`DIR/inputs.yaml` instead. Each successful install replaces the file, even
+when there are no inputs (`inputs: {}`). Keep this file local. Edit the recipe
+and refresh the lock before reinstalling to change dependencies.
 
-A synthesis recipe that calls `self.build_input("demo.soc.dft.output/1.3")`
-gets this entry in its own `inputs.yaml` (abbreviated).
+### Dependency installation
+
+The [SoC RTL recipe](../examples/projects/soc/rtl/conanfile.py) declares
+`test_requires = "demo.cpu.be.result/3.0"`. Run `vectra install --dev` to
+include that package. Here is an excerpt with shortened paths and revision.
 
 ```yaml
 inputs:
-  dft-rtl:
-    - ref: "demo.soc.dft.output/1.3#abc123"
-      name: demo.soc.dft.output
-      pkg_types: [dft-rtl]
-      version: "1.3"
-      direct: true
+  pnr:
+    - ref: "demo.cpu.be.result/3.0#abc123"
+      name: demo.cpu.be.result
+      version: "3.0"
       revision: abc123
-      scope: build
+      pkg_types: [pnr]
+      scope: dev
+      direct: true
       artifacts:
-        dft_rtl: [/cache/artifacts/rtl]
+        gds: [/cache/artifacts/cpu.gds]
+        lef: [/cache/artifacts/cpu.lef]
+        liberty: [/cache/artifacts/cpu.lib]
+        netlist: [/cache/artifacts/routed.v]
+        atpg: [/cache/artifacts/atpg.txt]
 ```
 
-Run the consuming tool with the `dft_rtl` directory as its working directory
-and pass `-f sources.f`. The list works across Conan caches and local workspaces.
+For a physical check, select the entry in `inputs.pnr` whose `name` is
+`demo.cpu.be.result` and read `artifacts.lef[0]`. Other packages may share
+the same type, so the first entry in the group need not be the CPU.
 
-Each group lists dependencies before consumers, with each package appearing
-once per type. Shared dependencies retain their order even when intermediate
-packages have different types. The root recipe itself is excluded.
+| Entry field | Meaning |
+| --- | --- |
+| `ref`, `name`, `version`, `revision` | The selected recipe reference and its parts. `revision` appears when available. |
+| `binary_ref` | The exact Conan binary reference, when available. |
+| `pkg_types` | All types declared by the producer. |
+| `scope`, `direct` | The effective scope in this project and whether the project depends on the package directly. |
+| `artifacts` | A mapping from role to a list of local paths. A package with no declared artifacts has `{}`. |
+| `source` | The source directory, when available. For RTL, a packaged `rtl/sources.yaml` takes precedence over the Git checkout. |
 
-Direct inputs include runtime and private build requirements, plus development
-requirements with `--dev`. Below each direct input Vectra follows only runtime
-edges. If CPU uses SRAM privately during its build, a consumer of CPU gets no
-SRAM entry through that edge. If CPU requires SRAM at runtime, the consumer
-gets SRAM in every group declared by SRAM.
+Run `vectra install` again without `--dev` in the SoC RTL project. The CPU
+layout disappears from the manifest because it is a dev input. The CPU RTL
+remains as a runtime dependency. In the synthesis project, the recipe uses
+`self.build_input("demo.cpu.be.result/3.0")`, so a regular install includes
+the same layout with `scope: build`.
 
-Use `direct` to select the project's own inputs. `scope` reflects Conan's
-effective requirement for the current project. Entries may include
-`revision`, `source` and `binary_ref`.
+### Which packages appear?
 
-For manifest-based RTL inputs, `source` points to the directory containing
-`sources.yaml`. Vectra uses the published `rtl/sources.yaml` when present,
-otherwise the manifest alongside the recipe in Git. An editable dependency uses the
-corresponding paths in its workspace. Other artifacts such as Liberty
-files do not change this choice. The `artifacts` mapping keeps the
-producer’s declared outputs.
+- Vectra includes direct runtime and private build inputs, plus the working
+  recipe's dev inputs with `--dev`. It excludes the working recipe itself.
+- Below each direct input, Vectra follows runtime dependencies. A private
+  build dependency stays private even if Conan needs its recipe to resolve the graph.
+- Each group lists dependencies before consumers, once per package per type.
+  The ordering holds across intermediate packages of other types.
+- Paths can point into the Conan cache, a [workspace checkout](cli.md#workspace)
+  or shared storage. A directory role always yields one path.
 
-Paths are local to the installation. Each successful `vectra install`
-rewrites the manifest, even when the selection is empty (`inputs: {}`).
+### Synthesis inputs
 
-## Synthesis inputs
-
-Installation does not read RTL manifests or require a `synth` target. From
-the [DFT project](../examples/projects/soc/dft/dft-rtl/conanfile.py), select
-the RTL package by its Conan name and choose the target explicitly.
+`vectra install` does not generate RTL file lists or require a `synth` target.
+For an RTL input with a source manifest, select it by package name and target.
 
 ```sh
-vectra install
 vectra rtl sources --input demo.soc -t synth -o soc.f
 ```
 
-Use the name of an RTL input that provides `sources.yaml`, including a
-transitive runtime dependency such as `demo.cpu`. Add `--dev` for development inputs.
-The command resolves the consumer's locked graph and options directly,
-so it can also run before `vectra install`. The selected package is the
-root of the source list. Its [dependency targets](sources-yaml.md#dependency-targets)
-control which RTL files are included. Other inputs of the consumer stay
-out of the list. Use `--format yaml` to get structured data instead.
-
-Regenerate the list after moving the project or changing file selection.
-The paths refer to this installation. A DFT result can still ship its
-own relative `sources.f` in the published `dft_rtl` directory.
+This command can run before installation. It uses the consumer's locked
+graph and options, with the selected input as the root of the
+[RTL target selection](sources-yaml.md#dependency-targets). You can select
+a transitive RTL input, add `--dev` for development packages or use
+`--format yaml` for structured output. Regenerate the list after moving a project.
 
 ### Self-contained RTL package
 
-A macro producer can include the complete synthesis RTL in the Conan
-package. Declare inputs that the producer incorporates into that RTL as
-private build dependencies.
+A producer can bundle its HDL and a relative `sources.f` under `rtl/` with
+`outputs = {"rtl": {"directory": "rtl"}}` and `track_sources = False`.
+Declare any dependencies incorporated into the bundle with `self.build_input`
+if consumers no longer need them separately.
 
-```python
-from vectra.api import PackageRecipe
-
-
-class Cpu(PackageRecipe):
-    name = "demo.cpu"
-    version = "1.0"
-    pkg_types = ("rtl", "hard-macro")
-    track_sources = False
-    outputs = {"rtl": {"directory": "rtl"}}
-
-    def requirements(self):
-        self.build_input("demo.core/1.0")
-```
-
-Before publishing, the producer puts all required HDL files and a
-relative `sources.f` for synthesis under `rtl/`. This package needs no
-`sources.yaml`. The DFT or backend project runs `vectra install` and
-uses `artifacts.rtl[0]` as the working directory for its tool with
-`-f sources.f`. It skips `vectra rtl sources` because the list is ready.
-Conan can still fetch private dependency recipes for graph resolution.
+The consumer runs its tool from the directory in `artifacts.rtl[0]`
+with `-f sources.f`.
+This arrangement needs no `sources.yaml`. The producer writes the file list
+and controls its order. Vectra packages all files in the directory without
+parsing the list.
 
 See the [example projects](../examples/projects) and their
 [publication order](../tests/test_install.py).

@@ -1,9 +1,7 @@
 # yaml-language-server: $schema=../../../../schemas/sources.schema.json
 filesets:
-  rtl:
-    add: [soc.sv]
-  testbench:
-    add: [soc_tb.sv, soc_trace_tb.sv]
+  rtl: [soc.sv]
+  testbench: [soc_tb.sv, soc_trace_tb.sv]
 
 targets:
   lint:

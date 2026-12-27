@@ -130,6 +130,5 @@ def assemble(
         blackbox_files=hidden,
         blackbox_vlibs=hidden_libs,
         blackbox_incdirs=_paths(p for block in leaves for p in block.incdirs),
-        blackboxes=tuple(dict.fromkeys(name for block in leaves for name in block.modules)),
         excluded_files=_excluded(blocks, files, libraries),
     )

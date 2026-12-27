@@ -22,11 +22,11 @@ def test_exclusions_run_before_hdl_symlink_validation(tmp_path: Path) -> None:
     (root / "non-hdl").symlink_to(outside)
     paths = SourcePaths(root, {})
 
-    sources = resolve_fileset(paths, FileSet(add=["."], exclude=[".venv"]), ())
+    sources = resolve_fileset(paths, FileSet(files=["."], exclude=[".venv"]), ())
     assert sources.files == (root / "top.sv",)
 
     with pytest.raises(InvalidPackage, match="Source path escapes the source tree"):
-        resolve_fileset(paths, FileSet(add=["."]), ())
+        resolve_fileset(paths, FileSet(files=["."]), ())
 
 
 def test_implicit_search_applies_gitignore_but_preserves_tracked_files(tmp_path: Path) -> None:
@@ -46,8 +46,8 @@ def test_implicit_search_applies_gitignore_but_preserves_tracked_files(tmp_path:
     directory = root / "rtl"
     paths = SourcePaths(directory, {})
     expected = (directory / "build/tracked.sv", directory / "keep.sv", directory / "top.sv")
-    for add in [["."], ["**/*.sv"]]:
-        sources = resolve_fileset(paths, FileSet(add=add), ())
+    for entries in [["."], ["**/*.sv"]]:
+        sources = resolve_fileset(paths, FileSet(files=entries), ())
         assert sources.files == expected
         assert sources.incdirs == ()
 
@@ -57,14 +57,14 @@ def test_explicit_ignored_file_only_yields_to_manifest_exclusions(tmp_path: Path
     path = write_files(root, {"generated/top.sv": ""})["generated/top.sv"]
     paths = SourcePaths(root, {})
     with patch("vectra._internal.rtl.sources.gitignore.run") as git:
-        sources = resolve_fileset(paths, FileSet(add=["generated/top.sv"]), ())
+        sources = resolve_fileset(paths, FileSet(files=["generated/top.sv"]), ())
         assert sources.files == (path,)
         excluded = resolve_fileset(
-            paths, FileSet(add=["generated/top.sv"], exclude=["generated"]), ()
+            paths, FileSet(files=["generated/top.sv"], exclude=["generated"]), ()
         )
         assert excluded.files == ()
         git.assert_not_called()
-    ignored = resolve_fileset(paths, FileSet(add=["generated/*.sv"]), ())
+    ignored = resolve_fileset(paths, FileSet(files=["generated/*.sv"]), ())
     assert ignored.files == ()
 
 
@@ -72,14 +72,14 @@ def test_ignored_ancestor_does_not_prevent_scanning_a_component(tmp_path: Path) 
     checkout = git_repository(tmp_path / "checkout", {".gitignore": "local-cache/\n"})
     root = checkout / "local-cache/project/rtl"
     write_files(root, {"top.sv": ""})
-    sources = resolve_fileset(SourcePaths(root, {}), FileSet(add=["."]), ())
+    sources = resolve_fileset(SourcePaths(root, {}), FileSet(files=["."]), ())
     assert sources.files == (root / "top.sv",)
 
 
-def test_unmatched_add_glob_names_the_manifest_and_fileset(tmp_path: Path) -> None:
+def test_unmatched_source_glob_names_the_manifest_and_fileset(tmp_path: Path) -> None:
     paths = SourcePaths(tmp_path, {})
     with pytest.raises(InvalidPackage) as error:
-        resolve_fileset(paths, FileSet(add=["wrong/*.sv"]), (), name="board")
+        resolve_fileset(paths, FileSet(files=["wrong/*.sv"]), (), name="board")
     assert "'wrong/*.sv'" in str(error.value)
     assert "File Set 'board'" in str(error.value)
     assert str(tmp_path / "sources.yaml") in str(error.value)
@@ -92,7 +92,7 @@ def test_overlapping_globs_resolve_each_candidate_once(tmp_path: Path) -> None:
     files = ("a.sv", "rtl/deep/b.sv", "rtl/deep/defs.svh")
     write_files(tmp_path, dict.fromkeys(files, ""))
     paths = SourcePaths(tmp_path, {})
-    fileset = FileSet(add=["a.sv", "rtl/**/*", "rtl", "**/*.sv"])
+    fileset = FileSet(files=["a.sv", "rtl/**/*", "rtl", "**/*.sv"])
     with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve:
         selected = resolve_fileset(paths, fileset, ())
     assert selected.files == tuple(tmp_path / name for name in files)
@@ -102,7 +102,7 @@ def test_overlapping_globs_resolve_each_candidate_once(tmp_path: Path) -> None:
 def test_blackbox_reuses_selected_glob(tmp_path: Path) -> None:
 
     write_files(tmp_path, {"models/a.v": "", "models/b.v": ""})
-    models = FileSet(blackbox=True, add=["models/*.v"], exclude=["models/b.v"])
+    models = FileSet(blackbox=True, files=["models/*.v"], exclude=["models/b.v"])
     paths = SourcePaths(tmp_path, {})
     with patch.object(Path, "glob", autospec=True, side_effect=Path.glob) as glob:
         selected = resolve_fileset(paths, models, ())
@@ -118,7 +118,7 @@ def test_exclude_never_expands_a_glob_on_disk(tmp_path: Path) -> None:
     write_files(shared, {"fast/ram.v": "", "slow/ram.v": ""})
     paths = SourcePaths(root, {"MODELS": str(shared)})
     fileset = FileSet(
-        add=["rtl/top.sv", "rtl/debug.sv"],
+        files=["rtl/top.sv", "rtl/debug.sv"],
         vlibs=["${MODELS}/slow/ram.v", "${MODELS}/fast/ram.v"],
         exclude=["**/debug.sv", "${MODELS}/**/slow/*.v", "/unrelated/**/*.sv"],
     )
@@ -133,7 +133,7 @@ def test_exclude_patterns_are_anchored_and_match_directory_components(tmp_path: 
     files = ("a.sv", "rtl/a.sv", "rtl/b.sv", "rtl/nested/a.sv", "rtl/nested/tmp1/x.v", "tmp2/y.v")
     write_files(tmp_path, dict.fromkeys(files, ""))
     paths = SourcePaths(tmp_path, {})
-    fileset = FileSet(add=["."], exclude=["*.sv", "rtl/?.sv", "**/tmp[12]"])
+    fileset = FileSet(files=["."], exclude=["*.sv", "rtl/?.sv", "**/tmp[12]"])
     selected = resolve_fileset(paths, fileset, ())
     assert selected.files == (tmp_path / "rtl/nested/a.sv",)
     assert set(selected.excluded_files) == {tmp_path / f for f in files} - set(selected.files)
@@ -142,7 +142,7 @@ def test_exclude_patterns_are_anchored_and_match_directory_components(tmp_path: 
 def test_selected_exclude_rejects_an_unavailable_installation(tmp_path: Path) -> None:
     write_files(tmp_path, {"a.sv": "", "b.sv": ""})
     paths = SourcePaths(tmp_path, {})
-    fileset = FileSet(add=["."], exclude=["${VECTRA_TEST_UNSET}/**/*.sv", "**/a.sv"])
+    fileset = FileSet(files=["."], exclude=["${VECTRA_TEST_UNSET}/**/*.sv", "**/a.sv"])
     with pytest.raises(InvalidPackage, match="VECTRA_TEST_UNSET"):
         resolve_fileset(paths, fileset, ())
 
@@ -167,7 +167,7 @@ def test_package_paths_are_scoped_to_the_current_artifacts(tmp_path: Path) -> No
     sources = resolve_fileset(
         paths,
         FileSet(
-            add=["${PACKAGE_ROOT}/gen"],
+            files=["${PACKAGE_ROOT}/gen"],
             exclude=["${PACKAGE_ROOT}/gen/debug.sv"],
             vlibs=["${PACKAGE_ROOT}/lib/*.v"],
         ),
@@ -176,7 +176,7 @@ def test_package_paths_are_scoped_to_the_current_artifacts(tmp_path: Path) -> No
     assert sources.files == (outputs / "gen/core.sv",)
     assert sources.vlibs == (outputs / "lib/cell.v",)
     with pytest.raises(InvalidPackage, match="package-relative"):
-        resolve_fileset(paths, FileSet(add=["${PACKAGE_ROOT}/../checkout"]), ())
+        resolve_fileset(paths, FileSet(files=["${PACKAGE_ROOT}/../checkout"]), ())
     (outputs / "escape").symlink_to(root, target_is_directory=True)
     with pytest.raises(InvalidPackage, match="escapes"):
         resolve_fileset(paths, FileSet(incdirs=["${PACKAGE_ROOT}/escape"]), ())

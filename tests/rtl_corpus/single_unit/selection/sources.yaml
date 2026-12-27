@@ -1,7 +1,7 @@
 filesets:
-  rtl: {add: [rtl]}
-  testbench: {add: [tb/*.svh]}
-  restricted: {add: [rtl], exclude: [tb]}
+  rtl: [rtl]
+  testbench: [tb/*.svh]
+  restricted: {files: [rtl], exclude: [tb]}
 targets:
   synth: {filesets: [rtl], tops: [top]}
   sim: {filesets: [testbench, rtl], tops: [top]}

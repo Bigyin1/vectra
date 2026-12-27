@@ -1,79 +1,23 @@
 {
   "$defs": {
-    "ConanOptionSelector": {
-      "additionalProperties": false,
-      "description": "Select a case using the current package's Conan option.",
-      "properties": {
-        "cases": {
-          "additionalProperties": {
-            "$ref": "#/$defs/FileSelection"
-          },
-          "minProperties": 1,
-          "propertyNames": {
-            "minLength": 1
-          },
-          "title": "Cases",
-          "type": "object"
-        },
-        "conan_option": {
-          "minLength": 1,
-          "title": "Conan Option",
-          "type": "string"
-        }
-      },
-      "required": [
-        "cases",
-        "conan_option"
-      ],
-      "title": "ConanOptionSelector",
-      "type": "object"
-    },
-    "ContextSelector": {
-      "additionalProperties": false,
-      "description": "Select a case using the flow's build context.\n\nThe default case applies when the flow omits this option.",
-      "properties": {
-        "cases": {
-          "additionalProperties": {
-            "$ref": "#/$defs/FileSelection"
-          },
-          "minProperties": 1,
-          "propertyNames": {
-            "minLength": 1
-          },
-          "title": "Cases",
-          "type": "object"
-        },
-        "context": {
-          "minLength": 1,
-          "title": "Context",
-          "type": "string"
-        }
-      },
-      "required": [
-        "cases",
-        "context"
-      ],
-      "title": "ContextSelector",
-      "type": "object"
-    },
     "FileSelection": {
       "additionalProperties": false,
       "description": "Files and search paths contributed by a File Set or a matched selector.",
       "properties": {
-        "add": {
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "title": "Add",
-          "type": "array"
-        },
         "exclude": {
           "items": {
             "minLength": 1,
             "type": "string"
           },
           "title": "Exclude",
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Files",
           "type": "array"
         },
         "incdirs": {
@@ -108,14 +52,6 @@
       "additionalProperties": false,
       "description": "A named group of source files with optional configuration alternatives.",
       "properties": {
-        "add": {
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "title": "Add",
-          "type": "array"
-        },
         "blackbox": {
           "default": false,
           "description": "Keep these files for the EDA tool and skip their contents during analysis.",
@@ -128,6 +64,14 @@
             "type": "string"
           },
           "title": "Exclude",
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Files",
           "type": "array"
         },
         "incdirs": {
@@ -146,28 +90,34 @@
           "default": null,
           "title": "Incdirs"
         },
-        "modules": {
-          "description": "Case-sensitive module names or globs for blackbox models.",
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "title": "Modules",
-          "type": "array"
-        },
         "select": {
-          "items": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/ConanOptionSelector"
+          "additionalProperties": false,
+          "description": "Select cases by options.<name> or context.<name>, in declaration order.",
+          "patternProperties": {
+            "^(options|context)\\.\\S+$": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/FileSelection"
+                  },
+                  {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
               },
-              {
-                "$ref": "#/$defs/ContextSelector"
-              }
-            ]
+              "minProperties": 1,
+              "propertyNames": {
+                "minLength": 1
+              },
+              "type": "object"
+            }
           },
           "title": "Select",
-          "type": "array"
+          "type": "object"
         },
         "vlibs": {
           "items": {
@@ -378,7 +328,18 @@
     },
     "filesets": {
       "additionalProperties": {
-        "$ref": "#/$defs/FileSet"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/FileSet"
+          },
+          {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          }
+        ]
       },
       "propertyNames": {
         "minLength": 1
@@ -395,7 +356,18 @@
       "minProperties": 1,
       "patternProperties": {
         "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$": {
-          "$ref": "#/$defs/Target"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ]
         }
       },
       "title": "Targets",

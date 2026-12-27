@@ -1,11 +1,10 @@
 filesets:
   rtl:
-    add: [rtl/width.sv, rtl]
+    files: [rtl/width.sv, rtl]
     vlibs: [unused, cells]
-  models:
-    add: [models]
+  models: [models]
   filtered:
-    add: [rtl/width.sv, rtl, models]
+    files: [rtl/width.sv, rtl, models]
     exclude: [models]
     vlibs: [unused, cells]
 targets:

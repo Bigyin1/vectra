@@ -30,7 +30,7 @@ def test_mixed_rtl_selection_survives_relocation(
     kept = [name for name in names if not name.startswith("reg" + omit)]
     prefix = f"${{PACKAGE_ROOT}}/{folder}"
     selection = FileSet(
-        add=["core.sv", prefix + pattern, f"{prefix}/{names[0]}", prefix + pattern],
+        files=["core.sv", prefix + pattern, f"{prefix}/{names[0]}", prefix + pattern],
         exclude=[f"{prefix}/reg{omit}*.sv"],
         incdirs=[prefix],
     )
@@ -47,7 +47,7 @@ def test_mixed_rtl_selection_survives_relocation(
             assert set(selected.excluded_files) == {generated / n for n in set(names) - set(kept)}
 
 
-@given(folder=_folders, field=st.sampled_from(["add", "incdirs", "vlibs", "exclude"]))
+@given(folder=_folders, field=st.sampled_from(["files", "incdirs", "vlibs", "exclude"]))
 def test_package_paths_reject_parent_traversal(folder: str, field: str) -> None:
     paths = SourcePaths(Path("/project"), {"SUBDIR": f"../{folder}"})
     selection = FileSet.model_validate({field: ["${PACKAGE_ROOT}/${SUBDIR}"]})

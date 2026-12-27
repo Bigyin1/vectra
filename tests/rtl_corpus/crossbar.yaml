@@ -1,6 +1,5 @@
 filesets:
-  bench:
-    add: [axi_synth_bench.sv]
+  bench: [axi_synth_bench.sv]
 
 targets:
   synth: {}

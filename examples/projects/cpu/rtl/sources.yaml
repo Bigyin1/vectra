@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=../../../../schemas/sources.schema.json
 filesets:
-  rtl: {add: [cpu.sv]}
+  rtl: [cpu.sv]
 
 targets:
-  verif: {filesets: [rtl]}
-  lint: {filesets: [rtl]}
-  fpga: {filesets: [rtl]}
+  verif: [rtl]
+  lint: [rtl]
+  fpga: [rtl]
   synth:
     filesets: [rtl]
     tops: [cpu]

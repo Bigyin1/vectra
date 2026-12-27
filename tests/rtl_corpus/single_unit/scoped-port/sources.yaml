@@ -1,7 +1,7 @@
 filesets:
-  rtl: {add: [rtl]}
-  hand_ordered: {add: [rtl/types_pkg.sv, rtl/top.sv]}
-  included: {add: ["**/*.sv"], exclude: [rtl/top.sv], incdirs: [include]}
+  rtl: [rtl]
+  hand_ordered: [rtl/types_pkg.sv, rtl/top.sv]
+  included: {files: ["**/*.sv"], exclude: [rtl/top.sv], incdirs: [include]}
 targets:
   synth: {filesets: [rtl], tops: [top]}
   explicit: {filesets: [hand_ordered], tops: [top]}

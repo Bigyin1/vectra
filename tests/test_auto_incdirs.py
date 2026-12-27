@@ -19,7 +19,7 @@ from vectra.testing.configuration import configured_home
 _AUTO = RtlOptions(auto_incdirs=True)
 _MANIFEST = """\
 filesets:
-  rtl: {add: ["rtl/*.sv"], incdirs: [manual]}
+  rtl: {files: ["rtl/*.sv"], incdirs: [manual]}
 targets:
   synth:
     filesets: [rtl]
@@ -35,8 +35,8 @@ def test_header_discovery_shares_tree_scans_but_refreshes_each_call(tmp_path: Pa
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [.], exclude: [skipped]}
-  other: {add: [rtl, skipped]}
+  rtl: {files: [.], exclude: [skipped]}
+  other: [rtl, skipped]
 targets: {synth: {filesets: [rtl], tops: [top]}}
 """,
             "rtl/top.sv": "module top; endmodule\n",
@@ -62,7 +62,7 @@ def test_guarded_includes_keep_all_discovered_directories(tmp_path: Path) -> Non
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {rtl: {add: [top.sv]}}\n"
+            "sources.yaml": "filesets: {rtl: [top.sv]}\n"
             "targets: {synth: {filesets: [rtl], tops: [top]}}\n",
             "top.sv": '`include "width.svh"\n`include "width.svh"\nmodule top; endmodule\n',
             "a/width.svh": "`ifndef W\n`define W 1\n`endif\n",
@@ -204,8 +204,7 @@ def test_discovery_in_workspace_keeps_all_explicit_paths_first(
     write_files(
         dep,
         {
-            "sources.yaml": "filesets: {rtl: {add: [lib.sv]}}\n"
-            "targets: {synth: {filesets: [rtl]}}\n",
+            "sources.yaml": "filesets: {rtl: [lib.sv]}\ntargets: {synth: {filesets: [rtl]}}\n",
             "lib.sv": '`include "dep.vh"\nmodule lib; endmodule\n',
             "bits/dep.vh": "`define ENABLED\n",
             "bits/type.h": "`define TYPE wrong_type\n",
@@ -245,7 +244,7 @@ def test_dependency_can_override_discovery_without_affecting_children(
         write_files(
             package,
             {
-                "sources.yaml": "filesets: {rtl: {add: [unit.sv], incdirs: [manual]}}\n"
+                "sources.yaml": "filesets: {rtl: {files: [unit.sv], incdirs: [manual]}}\n"
                 "targets: {synth: {filesets: [rtl]}}\n",
                 "unit.sv": f"module {package.name}; endmodule\n",
                 "manual/type.h": "",

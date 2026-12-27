@@ -27,7 +27,7 @@ def test_missing_module_preserves_all_selected_inputs(
         root,
         {
             "sources.yaml": """\
-filesets: {rtl: {add: [.]}}
+filesets: {rtl: [.]}
 targets: {synth: {filesets: [rtl], tops: [top]}}
 """,
             "top.sv": "module top; import words::*; missing_cell inst(); endmodule\n",
@@ -72,7 +72,7 @@ def test_generated_package_inventory_with_manual_and_automatic_order(tmp_path: P
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {prelude: {add: [defs.svh]}, rtl: {add: [lib, top.sv]}}\n"
+            "sources.yaml": "filesets: {prelude: [defs.svh], rtl: [lib, top.sv]}\n"
             "targets: {synth: {filesets: [prelude, rtl], tops: [top]}}\n",
             "defs.svh": "`define WIDTH 4\n",
             "lib/words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",

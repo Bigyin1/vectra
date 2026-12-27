@@ -1,6 +1,6 @@
 filesets:
   rtl:
-    add: ["src/*.sv"]
+    files: ["src/*.sv"]
     exclude:
       - src/axi_chan_compare.sv
       - src/axi_dumper.sv
@@ -10,5 +10,5 @@ filesets:
     incdirs: [include]
 
 targets:
-  synth: {filesets: [rtl]}
-  lint: {filesets: [rtl]}
+  synth: [rtl]
+  lint: [rtl]

@@ -23,7 +23,7 @@ from vectra.tools.main import app
 
 pytestmark = pytest.mark.conan_remote
 _MANIFEST = """\
-filesets: {rtl: {add: ['*.sv']}}
+filesets: {rtl: ['*.sv']}
 targets:
   verif: {filesets: [rtl]}
 """
@@ -436,10 +436,9 @@ def test_simulator_vendor_selects_transitive_models(
 filesets:
   models:
     select:
-      - context: eda_vendor
-        cases:
-          cadence: {add: [cadence.sv]}
-          synopsys: {add: [synopsys.sv]}
+      context.eda_vendor:
+        cadence: [cadence.sv]
+        synopsys: [synopsys.sv]
 targets: {verif: {filesets: [models]}}
 """,
             "cadence.sv": "module cell_model; endmodule",
@@ -450,7 +449,7 @@ targets: {verif: {filesets: [models]}}
     _rtl(env, "core", "models")
     top = write_rtl_recipe(tmp_path, Ref("demo.top/1.0"), "    requires = 'demo.core/1.0'\n")
     (tmp_path / "sources.yaml").write_text(
-        "filesets: {tb: {add: [tb.sv]}}\ntargets: {sim: {filesets: [tb], tops: [tb]}}\n"
+        "filesets: {tb: [tb.sv]}\ntargets: {sim: {filesets: [tb], tops: [tb]}}\n"
     )
     (tmp_path / "tb.sv").write_text("module tb; endmodule\n")
     env.catalog.lock(top)
@@ -476,7 +475,7 @@ def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
         "        self.test_requires('demo.vip/1.0')\n",
     )
     (tmp_path / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [top.sv]}}\ntargets: {sim: {filesets: [rtl], tops: [top]}}\n"
+        "filesets: {rtl: [top.sv]}\ntargets: {sim: {filesets: [rtl], tops: [top]}}\n"
     )
     (tmp_path / "top.sv").write_text("module top; vip dut(); endmodule\n")
     env.catalog.lock(top)
