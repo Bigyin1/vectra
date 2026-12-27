@@ -1,23 +1,21 @@
 # Vectra
 
-Vectra uses Conan to manage dependencies and share results between hardware
-design teams. Use it to assemble an RTL file list, run a simulation, or give
-a synthesis script the RTL, memory models and libraries it needs.
+Vectra helps hardware teams share RTL, libraries and tool outputs as versioned
+Conan packages. You can use it for a single RTL project or connect several
+projects across repositories. Each team chooses its own tools and scripts.
 
-Each project has a `conanfile.py` that declares its inputs and a `conan.lock`
-that pins their revisions. Vectra resolves paths to Git checkouts, files in the
-Conan cache and shared storage such as NFS. Your team chooses the tools and
-scripts that produce each result.
+A package's recipe (`conanfile.py`) declares what it needs. Conan resolves
+those dependencies, and `conan.lock` pins the selected revisions. Vectra
+gives your tools local paths to the files, whether they live in a Git
+checkout, the Conan cache or shared storage such as NFS.
 
-![Example SoC data flow from RTL through DFT insertion and synthesis to place and route, with a simulation branch and shared backend inputs](docs/images/soc.svg)
+![Simplified SoC data flow. RTL feeds simulation and synthesis. Place and route consumes the synthesized netlist. Both backend stages share physical inputs.](docs/images/soc.svg)
 
-In the [example SoC](examples/projects/soc), the CPU supplies RTL for
-[simulation](examples/projects/soc/rtl/sources.yaml) and a separate layout
-for [synthesis](examples/projects/soc/backend/synth/conanfile.py).
-[Place and route](examples/projects/soc/backend/route/conanfile.py) consumes
-both the synthesized netlist and a [scan script](examples/projects/soc/dft/scan-tcl/conanfile.py)
-derived from it. Each of these packages can have its own version and live in
-the same repository as its consumers or in a separate one.
+Different tools can use different packages for the same block. In the
+[example SoC](examples/projects/soc), simulation uses the CPU's
+[RTL](examples/projects/soc/rtl/conanfile.py), while
+[place and route](examples/projects/soc/backend/route/conanfile.py)
+uses its physical layout. The two packages can evolve independently.
 
 ## Try RTL locally
 
@@ -39,29 +37,25 @@ to group files, name top modules and define targets for simulation or synthesis.
 With multiple targets, select one explicitly, for example
 `vectra rtl sources -t synth -o sources.f`.
 
-## Pass a result from DFT to synthesis
+## Share results between projects
 
-The [DFT recipe](examples/projects/soc/dft/dft-rtl/conanfile.py) uses
-`self.build_input("demo.soc/1.0")` to make the SoC RTL a private build input.
-Once that package is available, run these commands from the DFT project directory.
+1. **Declare dependencies.** Add the packages you need to the recipe. Use
+   [dependency scopes](docs/recipes.md#dependency-scopes) to distinguish inputs
+   your consumers also need from private build inputs and development tools.
+   Run `vectra lock` and commit `conan.lock` with the recipe.
+2. **Prepare the inputs.** Run `vectra install` to write
+   [`.vectra/inputs.yaml`](docs/recipes.md#dependency-installation).
+   It groups paths by [package type](docs/recipes.md#package-types) and lists
+   dependencies before their consumers. For an RTL dependency, you can also
+   [generate a file list](docs/recipes.md#synthesis-inputs) for a specific target.
+3. **Publish the result.** Run your tools and declare the files or directories
+   to share in [`outputs.yaml`](docs/recipes.md#outputs). Run
+   `vectra --remote NAME publish` to package the prepared files. For RTL
+   stored in Git, Vectra can [record the source revision](docs/recipes.md#rtl-checkout).
 
-```sh
-vectra lock
-vectra install
-vectra rtl sources --input demo.soc -t synth -o soc.f
-```
-
-1. **Prepare the inputs.** Commit `conan.lock` with the recipe.
-   `vectra install` writes local paths to `.vectra/inputs.yaml`,
-   grouped by `pkg_types` with dependencies before consumers. The last command
-   generates `soc.f` for the selected RTL package and its RTL dependencies.
-2. **Run DFT.** Your script reads `soc.f` and writes the transformed RTL and a
-   relative `sources.f` into `rtl/`. The project declares this directory as
-   one artifact in [`outputs.yaml`](examples/projects/soc/dft/dft-rtl/outputs.yaml).
-3. **Publish and reuse.** `vectra --remote NAME publish` packages the prepared
-   directory. In the synthesis project, `vectra install` lists the directory
-   under [`inputs.dft-rtl`](docs/recipes.md#dependency-installation). The synthesis
-   script can run there with `-f sources.f` without checking out the original RTL.
+For example, the [synthesis project](examples/projects/soc/backend/synth/outputs.yaml)
+publishes `synth.v` as its netlist. A project that depends on this package
+can find the netlist in its own `inputs.yaml` and use it without rerunning synthesis.
 
 ## Guides
 
