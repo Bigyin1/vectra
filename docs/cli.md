@@ -100,9 +100,62 @@ Only the `sim` command is available for this simulator.
 vectra verilator sim soc_tb
 ```
 
+### Where simulation files go
+
+Vectra creates `.vectra/` beside the selected recipe. Each simulation project
+lives in `.vectra/<tool>/<target>/<top>/`. The middle directory is the RTL
+target from `sources.yaml`. For example, `vectra xcelium elab soc_tb` uses
+`xcelium/sim/soc_tb/` because the default target is `sim`. Use `-t regression`
+to select another target. Declare each target you use in `sources.yaml`.
+
+On a fresh checkout, these commands build an Xcelium snapshot and generate
+a VCS project for the same top.
+
+```sh
+vectra install
+vectra xcelium elab soc_tb
+vectra vcs sim soc_tb -t regression --generate-only
+```
+
+The main files are grouped as follows.
+
+```text
+.vectra/
+├── inputs.yaml
+├── xcelium/
+│   └── sim/
+│       ├── tops.txt
+│       └── soc_tb/
+│           ├── edam.json
+│           ├── Makefile
+│           ├── xrun.f
+│           └── .vectra-elab
+└── vcs/
+    └── regression/
+        ├── tops.txt
+        └── soc_tb/
+            ├── edam.json
+            ├── Makefile
+            ├── vcs.f
+            └── parameters.txt
+```
+
+- `vectra install` writes [`inputs.yaml`](recipes.md#dependency-installation)
+  by default. Simulators resolve their own inputs, so you can skip this step.
+  `vectra slang` and `vectra rtl sources` create no project directories.
+- Vectra saves the selected tops in `tops.txt` before processing them in
+  order. It writes one `edam.json` per top. Edalize generates the Makefile
+  and tool files such as `xrun.f`, `vcs.f` or Verilator's `vectra_<top>.vc`.
+- Make creates `.vectra-elab` after a successful build. The VCS example
+  stops at generation, so it has no build marker or `simv` executable yet.
+
+Make runs in the top directory. The simulator can leave build products,
+logs and waveforms there. `elab`, `sim` and `gui` share that directory.
+Generating a project again replaces its generated files and leaves other
+top directories in place. Save any results you need before rerunning a test.
+
 ### Build once and rerun
 
-Each combination of simulator, RTL target and top has its own project.
 The following commands elaborate once, then run in batch and GUI modes.
 
 ```sh
@@ -119,7 +172,6 @@ already in the Makefile. Changes to `--dev` or `--no-dev` have no effect.
 Pass a top to run just that project. Without a top, Vectra replays the
 selection saved in `.vectra/<tool>/<target>/tops.txt` during the last
 preparation, in order. A preparation for a single top saves just that top.
-Use `-t NAME` to select a target other than `sim`.
 
 Vectra checks the Makefile and build marker for every selected top before
 starting the first simulation. An interrupted or failed build invalidates
