@@ -5,7 +5,7 @@ from io import StringIO
 from pathlib import Path
 from typing import Any
 
-from .edam import Simulation, SimulationMode
+from .edam import Simulation
 
 
 def configure(sim: Simulation, folder: Path) -> Any:
@@ -18,8 +18,7 @@ def configure(sim: Simulation, folder: Path) -> Any:
             if argv[:2] == ["xrun", "-elaborate"] and flag in argv:
                 argv.remove(flag)
 
-    if sim.mode is not SimulationMode.ELAB:
-        sim.add_run_target(project, "xcelium")
+    sim.add_targets(project, "xcelium")
     # Edalize 0.6.8 prints the raw xrun.f options during configuration.
     with redirect_stdout(StringIO()):
         project.configure()

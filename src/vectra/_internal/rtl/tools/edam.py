@@ -15,6 +15,7 @@ from ..model import SourceList
 from ..sources.tool_options import SimulationOptions
 
 Edam = dict[str, Any]
+BUILD_STAMP = ".vectra-elab"
 
 
 class SimulationMode(str, Enum):
@@ -90,11 +91,7 @@ class Simulation:
 
     def run_options(self) -> list[str]:
         """Quote arguments for the Make recipe and its shell."""
-        if self.mode is SimulationMode.ELAB:
-            return []
-        args = ["-gui"] if self.mode is SimulationMode.GUI else []
-        args.extend(shlex.quote(arg).replace("$", "$$") for arg in self.settings.run_args)
-        return args
+        return [shlex.quote(arg).replace("$", "$$") for arg in self.settings.run_args]
 
     def create_project(self, folder: Path, tool: str, **options: object) -> Any:
         try:
@@ -107,12 +104,29 @@ class Simulation:
         (folder / "edam.json").write_text(json.dumps(edam, indent=2), encoding="utf-8")
         return Sim(edam, folder)
 
-    def add_run_target(self, project: Any, tool: str) -> None:
-        """Make the default target reproduce a complete simulation outside Vectra."""
-        cmd, defaults, _ = project.flow.get_node(tool).inst.run()
-        project.commands.add(
-            [cmd, *defaults, *self.run_options()],
-            [self.mode.value],
-            [project.commands.default_target],
-        )
-        project.commands.set_default_target(self.mode.value)
+    def add_targets(self, project: Any, tool: str) -> None:
+        """Expose the same build and run steps to the CLI and standalone Make."""
+        commands = project.commands
+        commands.add(["rm", "-f", BUILD_STAMP], ["pre_build"], [])
+        commands.add(["touch", BUILD_STAMP], ["elab"], [commands.default_target])
+        if tool == "vcs":
+            # The VCS adapter's run() invokes make recursively. Reuse its simv rule.
+            run = next(
+                rule for rule in commands.commands if rule.targets == ["run"] and rule.commands[0]
+            )
+            argv = run.commands[0]
+        else:
+            cmd, defaults, _ = project.flow.get_node(tool).inst.run()
+            argv = [cmd, *defaults]
+
+        modes = ["sim"] if tool == "verilator" else ["sim", "gui"]
+        phony = ["elab", "pre_build"]
+        for mode in modes:
+            flags = ["-gui"] if mode == "gui" else []
+            targets = [mode, f"{mode}-only"]
+            phony.extend(targets)
+            commands.add([*argv, *flags, *self.run_options()], targets, [])
+            commands.add([], [mode], ["elab"])
+            commands.add([], [f"{mode}-only"], [BUILD_STAMP])
+        commands.add([], [".PHONY"], phony)
+        commands.set_default_target(self.mode.value)

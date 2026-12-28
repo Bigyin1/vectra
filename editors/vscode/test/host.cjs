@@ -202,10 +202,13 @@ exports.run = async () => {
     for (const [label, tool] of [['Xcelium', 'xcelium'], ['VCS', 'vcs']]) {
         await checkTask(execute, ['RTL', label, 'Sim'],
             [tool, 'sim', '--target', 'smoke', '--generate-only', '--dev']);
-        const file = join(root, '.vectra', tool, 'lab_tb', 'sim', 'edam.json');
+        const file = join(root, '.vectra', tool, 'smoke', 'lab_tb', 'edam.json');
         const edam = JSON.parse(fs.readFileSync(file, 'utf8'));
         assert.equal(edam.toplevel, 'lab_tb');
         assert.equal(edam.flow_options.tool, tool);
+    }
+    if (process.platform !== 'win32') {
+        await checkStop(folder, root, vectra, env);
     }
     const consumer = join(root, 'lock-navigation');
     fs.mkdirSync(consumer);
@@ -245,4 +248,37 @@ async function checkTask(execute, action, args) {
     });
     await execute('vectra.run', ...action);
     assert.deepEqual(await done, {code: 0, args});
+}
+
+async function checkStop(folder, root, vectra, env) {
+    const ready = join(root, 'xrun-started');
+    const tool = join(root, 'xrun');
+    fs.writeFileSync(tool, '#!/bin/sh\ntrap "exit 130" INT\ntouch "$READY"\nsleep 15\n', {mode: 0o700});
+    const args = ['xcelium', 'elab', '--target', 'smoke'];
+    const run = new vscode.ProcessExecution(vectra, args, {
+        cwd: root, env: {CONAN_HOME: env.CONAN_HOME, READY: ready, PATH: root + ':' + env.PATH},
+    });
+    const task = new vscode.Task({type: 'vectra', cwd: root, args}, folder, 'test stop', 'Vectra', run);
+    const execution = await vscode.tasks.executeTask(task);
+    const stopped = new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('Stop timeout')), 12000);
+        const listener = vscode.tasks.onDidEndTaskProcess(event => {
+            if (event.execution !== execution) { return; }
+            clearTimeout(timeout);
+            listener.dispose();
+            resolve(event.exitCode);
+        });
+    });
+    const timer = setInterval(() => {
+        if (fs.existsSync(ready)) {
+            clearInterval(timer);
+            vscode.commands.executeCommand('vectra.stopSimulation');
+        }
+    }, 100);
+    try {
+        assert.equal(await stopped, 130);
+        assert.ok(fs.existsSync(ready));
+    } finally {
+        clearInterval(timer);
+    }
 }

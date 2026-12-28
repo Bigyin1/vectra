@@ -66,6 +66,11 @@ for each recipe. Saving the recipe, lockfile or source manifest refreshes the pa
 - **Simulators · Generate only** prepares an Xcelium or VCS project without
   launching the simulator.
 
+While a simulation is running, press Ctrl+C in its task terminal or click
+**Stop Simulation** in the Recipe toolbar. With multiple running simulations
+you can choose which one to stop. On macOS and Linux, a second stop request
+forces the selected simulation group to exit.
+
 ## Check for dependency updates
 
 In **Dependencies**, run **Check Dependency Updates** and choose the local

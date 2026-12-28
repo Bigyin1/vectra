@@ -180,7 +180,7 @@ def _check_verilator(catalog: Catalog, project: Path, expected: tuple[str, ...])
         args.append("--generate-only")
     paths = _cli(catalog, project, *args).splitlines()
     for top, path in zip(expected, paths, strict=True):
-        folder = project / ".vectra/verilator" / top / "sim"
+        folder = project / ".vectra/verilator/sim" / top
         assert Path(path) == folder
         edam = json.loads((folder / "edam.json").read_text())
         assert edam["toplevel"] == top
@@ -276,6 +276,10 @@ def test_verilator_generated_project(catalog: Catalog, tmp_path: Path) -> None:
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert "bench passed" in result.stdout
+        binary = folder / "Vbench"
+        built = binary.stat().st_mtime_ns
+        _cli(catalog, tmp_path, "verilator", "sim", "-t", "smoke", "--no-build")
+        assert binary.stat().st_mtime_ns == built
 
 
 @pytest.mark.parametrize("mode", ["elab", "gui"])
@@ -474,6 +478,49 @@ def test_directory_must_supply_packaged_files(tmp_path: Path) -> None:
 
 
 @pytest.mark.conan_remote
+def test_replay_prepared_tops_without_recipe_or_generation(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recipe = write_rtl_recipe(tmp_path, Ref("demo.replay/1.0"))
+    locked_recipe(catalog, recipe)
+    (tmp_path / "bench.sv").touch()
+    manifest = tmp_path / "sources.yaml"
+    manifest.write_text(
+        "filesets: {tb: [bench.sv]}\n"
+        "targets:\n  smoke:\n    filesets: [tb]\n    tops: [second, first]\n"
+        "    tools: {xcelium: {run_args: ['+seed=7']}}\n"
+    )
+    tool = tmp_path / "xrun"
+    tool.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> args\n')
+    tool.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    _cli(catalog, tmp_path, "xcelium", "elab", "stale", "-t", "smoke")
+    paths = _cli(catalog, tmp_path, "xcelium", "elab", "-t", "smoke").splitlines()
+    second, first = map(Path, paths)
+    assert [second.name, first.name] == ["second", "first"]
+    for folder in (second, first):
+        (folder / "args").unlink()
+        (folder / "edam.json").unlink()
+
+    recipe.unlink()
+    manifest.unlink()
+    (tmp_path / "conan.lock").unlink()
+    (tmp_path / "bench.sv").unlink()
+    args = ("xcelium", "gui", "-t", "smoke", "--no-build")
+    with patch("vectra.tools.main.catalog_for_context", side_effect=AssertionError):
+        assert _cli(catalog, tmp_path, *args).splitlines() == paths
+        (first / ".vectra-elab").unlink()
+        result = CliRunner().invoke(app, [*args, "--recipe", str(recipe)])
+        assert result.exit_code == 1
+        assert f"No successful build in {first}" in result.stderr
+        (first.parent / "tops.txt").unlink()
+        assert _cli(catalog, tmp_path, *args, "second") == str(second)
+    for folder, count in ((second, 2), (first, 1)):
+        assert (folder / "args").read_text().splitlines() == ["-R", "-gui", "+seed=7"] * count
+        assert not (folder / "edam.json").exists()
+
+
+@pytest.mark.conan_remote
 def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     recipe = write_rtl_recipe(tmp_path, Ref("demo.sim/1.0"))
     locked_recipe(catalog, recipe)
@@ -498,7 +545,7 @@ def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.Mon
         args = ("xcelium", mode)
         folders = _cli(catalog, tmp_path, *args, "--generate-only").splitlines()
         for top, path in zip(("first", "second"), folders, strict=True):
-            folder = tmp_path / ".vectra/xcelium" / top / mode
+            folder = tmp_path / ".vectra/xcelium/sim" / top
             assert Path(path) == folder
             _check_xcelium_project(folder, tmp_path, top)
             assert not (folder / "actual-args").exists()
@@ -507,6 +554,11 @@ def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.Mon
         actual = (first / "actual-args").read_text().splitlines()
         assert actual == ["-elaborate", "-f", "xrun.f", str(tmp_path / "bench.sv"), *runs]
         assert not (Path(folders[1]) / "actual-args").exists()
+        (first / "actual-args").unlink()
+        if runs:
+            _cli(catalog, tmp_path, *args, "first", "--no-build")
+            assert (first / "actual-args").read_text().splitlines() == runs
+            (first / "actual-args").unlink()
 
 
 def _check_xcelium_project(folder: Path, root: Path, top: str) -> None:
@@ -563,7 +615,7 @@ def test_vcs_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyP
         args = ("vcs", mode, "-t", "smoke")
         paths = _cli(catalog, tmp_path, *args, "--generate-only").splitlines()
         for top, path in zip(("first", "second"), paths, strict=True):
-            folder = tmp_path / ".vectra/vcs" / top / mode
+            folder = tmp_path / ".vectra/vcs/smoke" / top
             assert Path(path) == folder
             _check_vcs_project(folder, tmp_path, top, mode)
             assert not (folder / "build-args").exists()
@@ -591,6 +643,11 @@ def test_vcs_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyP
                 "+label=one $two",
             ]
         assert not (Path(paths[1]) / "build-args").exists()
+        (first / "build-args").unlink()
+        if mode == "elab":
+            _cli(catalog, tmp_path, "vcs", "gui", "first", "-t", "smoke", "--no-build")
+            assert (first / "run-args").read_text().splitlines()[0] == "-gui"
+            assert not (first / "build-args").exists()
 
 
 def _check_vcs_project(folder: Path, root: Path, top: str, mode: str) -> None:
@@ -609,7 +666,7 @@ def _check_vcs_project(folder: Path, root: Path, top: str, mode: str) -> None:
         str(root / "cells.v"),
         "-y",
         str(root / "models"),
-        *(["-debug_access+all"] if mode == "gui" else []),
+        *(["-debug_access+all"] if mode != "sim" else []),
         "-timescale=1ns/1ps",
     ]
 
@@ -642,8 +699,17 @@ def test_elaboration_failure_stops_simulation(
     executable.write_text('#!/bin/sh\necho "$1" >> calls\nexit 1\n')
     executable.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    stamp = tmp_path / ".vectra-elab"
+    stamp.touch()  # A failed rebuild must invalidate the previous snapshot.
     with pytest.raises(InvalidPackage, match=f"{tool.label} sim failed for bench"):
         run_simulation(SourceList((rtl,), "sim"), "bench", tmp_path, tool=tool, generate_only=False)
+    assert not stamp.exists()
+    make = shutil.which("make")
+    assert make
+    reuse = subprocess.run(  # noqa: S603 - Execute the generated fixture project.
+        [make, "sim-only"], cwd=tmp_path, check=False, capture_output=True
+    )
+    assert reuse.returncode != 0 and b".vectra-elab" in reuse.stderr
     if tool is Simulator.VCS:
         assert (tmp_path / "calls").read_text().splitlines() == ["-full64"]
         assert "-sverilog" in (tmp_path / "vcs.f").read_text().split()

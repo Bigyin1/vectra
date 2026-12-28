@@ -23,7 +23,8 @@ from ...log_sections import source_location
 from .fileset import FileSet, Name, TopName, expand_files
 from .tool_options import SimulationOptions, SlangOptions
 
-TargetName = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$")]
+TARGET_PATTERN = r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$"
+TargetName = Annotated[str, StringConstraints(pattern=TARGET_PATTERN)]
 
 
 class Target(BaseModel):
