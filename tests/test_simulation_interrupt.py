@@ -9,6 +9,7 @@ from contextlib import suppress
 from pathlib import Path
 
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from tests.helpers import locked_recipe, write_rtl_recipe
@@ -147,7 +148,7 @@ def test_invalid_reuse(tmp_path: Path, args: list[str]) -> None:
         ["--conan-home", str(home), "xcelium", *args, "--recipe", str(tmp_path / "conanfile.py")],
     )
     assert result.exit_code != 0
-    assert "--no-build" in result.stderr
+    assert "--no-build" in Text.from_ansi(result.stderr).plain
     assert not (tmp_path / ".vectra/xcelium/sim/first/Makefile").exists()
 
 
