@@ -3,43 +3,42 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
+from typing import Literal
 
 from frozendict import frozendict
-from typing_extensions import Self
 
 from ..errors import InvalidPackage
 from ..packages.records import Ref
 
+HDL_FILE_TYPES = {
+    ".sv": "systemVerilogSource",
+    ".svh": "systemVerilogSource",
+    ".v": "verilogSource",
+    ".vh": "verilogSource",
+}
+HDL_TYPES = frozenset(HDL_FILE_TYPES.values())
 
-class BuildContext(frozendict[str, str]):
-    """Flow-defined options shared by all components of one RTL source list.
-
-    Pass option names and string values as a mapping or keyword arguments.
-    Keyword arguments override entries from the mapping. The options select
-    ``context`` cases in source manifests and leave Conan package IDs unchanged.
-    """
-
-    def __new__(cls, values: Mapping[str, str] | None = None, /, **options: str) -> Self:
-        resolved = {**(values or {}), **options}
-        for name, value in resolved.items():
-            if (
-                not isinstance(name, str)
-                or not name.strip()
-                or not isinstance(value, str)
-                or not value.strip()
-            ):
-                raise InvalidPackage(
-                    f"Build context option {name!r} needs a non-empty name and value"
-                )
-        # String enums keep their underlying value in reports and selector lookups.
-        plain = {str.__str__(name): str.__str__(value) for name, value in resolved.items()}
-        return super().__new__(cls, plain)
+HookPhase = Literal["pre_build", "post_build", "pre_run", "post_run"]
 
 
-_DEFAULT_CONTEXT = BuildContext()
+def resolved_file_type(path: Path, overrides: Mapping[Path, str]) -> str:
+    """Prefer the explicit EDAM type over the HDL suffix."""
+    kind = overrides.get(path) or HDL_FILE_TYPES.get(path.suffix.lower())
+    if not kind:
+        raise InvalidPackage(f"Unsupported EDAM source file: {path}. Specify file_type.")
+    return kind
+
+
+@dataclass(frozen=True)
+class Hook:
+    """One invocation in the root project's simulation directory."""
+
+    name: str
+    cmd: tuple[str, ...]
+    env: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -52,12 +51,14 @@ class SourceOrderBlock:
 
 @dataclass(frozen=True)
 class SourceList:
-    """HDL paths and compiler options prepared for an EDA tool.
+    """Typed source paths and compiler options prepared for an EDA tool.
 
     ``files`` lists each dependency's sources before its consumers' sources.
     By default Vectra puts package files first within each File Set
     and orders them by their package dependencies.
-    ``incdirs`` contains declared paths followed by optional discovered paths.
+    ``flags`` contains the resolved root, tool and user flags shared by all packages.
+    ``file_types`` records the resolved EDAM type of each selected file.
+    ``incdirs`` contains explicit and header-derived search paths in lookup order.
     ``tools`` holds the selected root target's tool settings.
     The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
@@ -67,7 +68,11 @@ class SourceList:
 
     files: tuple[Path, ...]
     target: str
-    context: BuildContext = _DEFAULT_CONTEXT
+    hooks: Mapping[HookPhase, tuple[Hook, ...]] = field(
+        default_factory=frozendict, kw_only=True, hash=False
+    )
+    file_types: Mapping[Path, str] = field(default_factory=frozendict, kw_only=True, hash=False)
+    flags: Mapping[str, str] = field(default_factory=frozendict, kw_only=True)
     incdirs: tuple[Path, ...] = ()
     defines: tuple[str, ...] = ()
     macros: tuple[Ref, ...] = ()
@@ -104,6 +109,35 @@ class SourceList:
                     f"Skipped file {path} is visible via library directory {path.parent}. "
                     "Separate the library directories or list the other files individually."
                 )
+
+    def file_type(self, path: Path) -> str:
+        return resolved_file_type(path, self.file_types)
+
+    def select_types(self, *types: str) -> SourceList:
+        """Keep matching paths in resolved order, without unrelated HDL inputs."""
+        selected = frozenset(types)
+        files = tuple(path for path in self.files if self.file_type(path) in selected)
+        keep = set(files)
+        groups = []
+        for block in self.groups:
+            paths = tuple(p for p in block.files if p in keep)
+            if paths:
+                groups.append(SourceOrderBlock(paths, block.fileset))
+        hdl = not HDL_TYPES.isdisjoint(selected)
+        return replace(
+            self,
+            files=files,
+            file_types={p: self.file_type(p) for p in files},
+            groups=tuple(groups),
+            package_files=tuple(p for p in self.package_files if p in keep),
+            blackbox_files=tuple(p for p in self.blackbox_files if p in keep),
+            incdirs=self.incdirs if hdl else (),
+            vlibs=self.vlibs if hdl else (),
+            blackbox_incdirs=self.blackbox_incdirs if hdl else (),
+            blackbox_vlibs=self.blackbox_vlibs if hdl else (),
+            defines=self.defines if hdl else (),
+            tops=self.tops if hdl else (),
+        )
 
     @property
     def _has_blackbox_inputs(self) -> bool:

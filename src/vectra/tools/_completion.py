@@ -9,7 +9,6 @@ from typing import Annotated, cast
 import typer
 
 from .._internal.errors import InvalidPackage
-from .._internal.rtl.model import BuildContext
 from .._internal.rtl.sources.manifest import SourcesManifest
 
 
@@ -40,10 +39,6 @@ def _matching_names(names: Iterable[str], incomplete: str) -> list[str]:
 def _complete_target(ctx: typer.Context, incomplete: str) -> list[str]:
     manifest = _manifest_for_completion(ctx)
     return _matching_names(manifest.targets, incomplete) if manifest else []
-
-
-def _empty_build_context(_ctx: typer.Context) -> BuildContext:
-    return BuildContext()
 
 
 def _complete_top(ctx: typer.Context, incomplete: str) -> list[str]:

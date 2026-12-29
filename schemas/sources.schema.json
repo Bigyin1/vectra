@@ -1,5 +1,52 @@
 {
   "$defs": {
+    "FileAttributes": {
+      "additionalProperties": false,
+      "properties": {
+        "file_type": {
+          "anyOf": [
+            {
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "EDAM file type. Accepted values depend on the tool.",
+          "examples": [
+            "verilogSource",
+            "systemVerilogSource",
+            "vhdlSource",
+            "tclSource",
+            "SDC",
+            "xdc"
+          ],
+          "title": "File Type"
+        },
+        "include_path": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Include Path"
+        },
+        "is_include_file": {
+          "default": false,
+          "title": "Is Include File",
+          "type": "boolean"
+        }
+      },
+      "title": "FileAttributes",
+      "type": "object"
+    },
     "FileSelection": {
       "additionalProperties": false,
       "description": "Files and search paths contributed by a File Set or a matched selector.",
@@ -14,8 +61,23 @@
         },
         "files": {
           "items": {
-            "minLength": 1,
-            "type": "string"
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "additionalProperties": {
+                  "$ref": "#/$defs/FileAttributes"
+                },
+                "maxProperties": 1,
+                "minProperties": 1,
+                "propertyNames": {
+                  "minLength": 1
+                },
+                "type": "object"
+              }
+            ]
           },
           "title": "Files",
           "type": "array"
@@ -66,10 +128,47 @@
           "title": "Exclude",
           "type": "array"
         },
+        "file_type": {
+          "anyOf": [
+            {
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "EDAM file type. Accepted values depend on the tool.",
+          "examples": [
+            "verilogSource",
+            "systemVerilogSource",
+            "vhdlSource",
+            "tclSource",
+            "SDC",
+            "xdc"
+          ],
+          "title": "File Type"
+        },
         "files": {
           "items": {
-            "minLength": 1,
-            "type": "string"
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "additionalProperties": {
+                  "$ref": "#/$defs/FileAttributes"
+                },
+                "maxProperties": 1,
+                "minProperties": 1,
+                "propertyNames": {
+                  "minLength": 1
+                },
+                "type": "object"
+              }
+            ]
           },
           "title": "Files",
           "type": "array"
@@ -90,11 +189,29 @@
           "default": null,
           "title": "Incdirs"
         },
+        "include_path": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Include Path"
+        },
+        "is_include_file": {
+          "default": false,
+          "title": "Is Include File",
+          "type": "boolean"
+        },
         "select": {
           "additionalProperties": false,
-          "description": "Select cases by options.<name> or context.<name>, in declaration order.",
+          "description": "Select cases by Conan options or global flags in declaration order.",
           "patternProperties": {
-            "^(options|context)\\.\\S+$": {
+            "^(options\\.\\S+|flags\\.[A-Za-z_][A-Za-z0-9_-]*)$": {
               "additionalProperties": {
                 "anyOf": [
                   {
@@ -102,8 +219,23 @@
                   },
                   {
                     "items": {
-                      "minLength": 1,
-                      "type": "string"
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "additionalProperties": {
+                            "$ref": "#/$defs/FileAttributes"
+                          },
+                          "maxProperties": 1,
+                          "minProperties": 1,
+                          "propertyNames": {
+                            "minLength": 1
+                          },
+                          "type": "object"
+                        }
+                      ]
                     },
                     "type": "array"
                   }
@@ -131,9 +263,40 @@
       "title": "FileSet",
       "type": "object"
     },
+    "Script": {
+      "additionalProperties": false,
+      "description": "An argument vector and environment scoped to one hook invocation.",
+      "properties": {
+        "cmd": {
+          "items": {
+            "pattern": "^[^\\x00\\r\\n]+$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Cmd",
+          "type": "array"
+        },
+        "env": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z_][A-Za-z0-9_]*$": {
+              "pattern": "^[^\\x00\\r\\n]*$",
+              "type": "string"
+            }
+          },
+          "title": "Env",
+          "type": "object"
+        }
+      },
+      "required": [
+        "cmd"
+      ],
+      "title": "Script",
+      "type": "object"
+    },
     "Target": {
       "additionalProperties": false,
-      "description": "File Sets, tool arguments, and RTL dependency target requests.",
+      "description": "File Sets, tool arguments and build flags for a local command.",
       "properties": {
         "defines": {
           "items": {
@@ -143,16 +306,12 @@
           "title": "Defines",
           "type": "array"
         },
-        "dependency_targets": {
-          "additionalProperties": {
-            "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$",
+        "defines_append": {
+          "items": {
+            "minLength": 1,
             "type": "string"
           },
-          "propertyNames": {
-            "minLength": 1
-          },
-          "title": "Dependency Targets",
-          "type": "object"
+          "type": "array"
         },
         "filesets": {
           "items": {
@@ -161,6 +320,79 @@
           },
           "title": "Filesets",
           "type": "array"
+        },
+        "filesets_append": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "flags": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z_][A-Za-z0-9_-]*$": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          "propertyNames": {
+            "not": {
+              "enum": [
+                "target",
+                "tool",
+                "eda_vendor"
+              ]
+            }
+          },
+          "title": "Flags",
+          "type": "object"
+        },
+        "hooks": {
+          "additionalProperties": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "propertyNames": {
+            "enum": [
+              "pre_build",
+              "post_build",
+              "pre_run",
+              "post_run"
+            ]
+          },
+          "title": "Hooks",
+          "type": "object"
+        },
+        "select": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^(options\\.\\S+|flags\\.[A-Za-z_][A-Za-z0-9_-]*)$": {
+              "additionalProperties": {
+                "$ref": "#/$defs/TargetInputs"
+              },
+              "minProperties": 1,
+              "propertyNames": {
+                "minLength": 1
+              },
+              "type": "object"
+            }
+          },
+          "title": "Select",
+          "type": "object"
         },
         "tools": {
           "additionalProperties": {
@@ -171,19 +403,19 @@
             "slang": {
               "additionalProperties": false,
               "properties": {
-                "args": {
+                "single_unit": {
+                  "default": true,
+                  "title": "Single Unit",
+                  "type": "boolean"
+                },
+                "slang_options": {
                   "default": [],
                   "items": {
                     "pattern": "^[^\\x00\\r\\n]+$",
                     "type": "string"
                   },
-                  "title": "Args",
+                  "title": "Slang Options",
                   "type": "array"
-                },
-                "single_unit": {
-                  "default": true,
-                  "title": "Single Unit",
-                  "type": "boolean"
                 },
                 "tool_cwd": {
                   "anyOf": [
@@ -205,91 +437,91 @@
             "vcs": {
               "additionalProperties": false,
               "properties": {
-                "args": {
+                "run_options": {
                   "default": [],
                   "items": {
                     "pattern": "^[^\\x00\\r\\n]+$",
                     "type": "string"
                   },
-                  "title": "Args",
-                  "type": "array"
-                },
-                "run_args": {
-                  "default": [],
-                  "items": {
-                    "pattern": "^[^\\x00\\r\\n]+$",
-                    "type": "string"
-                  },
-                  "title": "Run Args",
+                  "title": "Run Options",
                   "type": "array"
                 },
                 "single_unit": {
                   "default": true,
                   "title": "Single Unit",
                   "type": "boolean"
+                },
+                "vcs_options": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[^\\x00\\r\\n]+$",
+                    "type": "string"
+                  },
+                  "title": "Vcs Options",
+                  "type": "array"
                 }
               },
-              "title": "SimulationOptions",
+              "title": "VcsOptions",
               "type": "object"
             },
             "verilator": {
               "additionalProperties": false,
               "properties": {
-                "args": {
+                "run_options": {
                   "default": [],
                   "items": {
                     "pattern": "^[^\\x00\\r\\n]+$",
                     "type": "string"
                   },
-                  "title": "Args",
-                  "type": "array"
-                },
-                "run_args": {
-                  "default": [],
-                  "items": {
-                    "pattern": "^[^\\x00\\r\\n]+$",
-                    "type": "string"
-                  },
-                  "title": "Run Args",
+                  "title": "Run Options",
                   "type": "array"
                 },
                 "single_unit": {
                   "default": true,
                   "title": "Single Unit",
                   "type": "boolean"
+                },
+                "verilator_options": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[^\\x00\\r\\n]+$",
+                    "type": "string"
+                  },
+                  "title": "Verilator Options",
+                  "type": "array"
                 }
               },
-              "title": "SimulationOptions",
+              "title": "VerilatorOptions",
               "type": "object"
             },
             "xcelium": {
               "additionalProperties": false,
               "properties": {
-                "args": {
+                "run_options": {
                   "default": [],
                   "items": {
                     "pattern": "^[^\\x00\\r\\n]+$",
                     "type": "string"
                   },
-                  "title": "Args",
-                  "type": "array"
-                },
-                "run_args": {
-                  "default": [],
-                  "items": {
-                    "pattern": "^[^\\x00\\r\\n]+$",
-                    "type": "string"
-                  },
-                  "title": "Run Args",
+                  "title": "Run Options",
                   "type": "array"
                 },
                 "single_unit": {
                   "default": true,
                   "title": "Single Unit",
                   "type": "boolean"
+                },
+                "xrun_options": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[^\\x00\\r\\n]+$",
+                    "type": "string"
+                  },
+                  "title": "Xrun Options",
+                  "type": "array"
                 }
               },
-              "title": "SimulationOptions",
+              "title": "XceliumOptions",
               "type": "object"
             }
           },
@@ -311,9 +543,40 @@
           ],
           "default": null,
           "title": "Tops"
+        },
+        "tops_append": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "title": "Target",
+      "type": "object"
+    },
+    "TargetInputs": {
+      "additionalProperties": false,
+      "description": "Inputs that can be added conditionally to a target.",
+      "properties": {
+        "defines": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Defines",
+          "type": "array"
+        },
+        "filesets": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Filesets",
+          "type": "array"
+        }
+      },
+      "title": "TargetInputs",
       "type": "object"
     }
   },
@@ -321,11 +584,6 @@
   "additionalProperties": false,
   "description": "Common compile inputs and the targets available in a repository.",
   "properties": {
-    "auto_incdirs": {
-      "default": false,
-      "title": "Auto Incdirs",
-      "type": "boolean"
-    },
     "filesets": {
       "additionalProperties": {
         "anyOf": [
@@ -334,8 +592,23 @@
           },
           {
             "items": {
-              "minLength": 1,
-              "type": "string"
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/FileAttributes"
+                  },
+                  "maxProperties": 1,
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "minLength": 1
+                  },
+                  "type": "object"
+                }
+              ]
             },
             "type": "array"
           }
@@ -345,6 +618,16 @@
         "minLength": 1
       },
       "title": "Filesets",
+      "type": "object"
+    },
+    "scripts": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Script"
+      },
+      "propertyNames": {
+        "minLength": 1
+      },
+      "title": "Scripts",
       "type": "object"
     },
     "sort_packages": {

@@ -32,7 +32,9 @@ vectra lock
 vectra rtl sources
 ```
 
-The last command prints the path to `counter.sv`. Edit [`sources.yaml`](docs/sources-yaml.md)
+The last command prints the path to `counter.sv`. The starter project declares
+one [`export` target](docs/sources-yaml.md#dependency-targets) for consumers.
+Edit [`sources.yaml`](docs/sources-yaml.md)
 to group files, name top modules and define targets for simulation or synthesis.
 With multiple targets, select one explicitly, for example
 `vectra rtl sources -t synth -o sources.f`.
@@ -46,7 +48,7 @@ With multiple targets, select one explicitly, for example
 2. **Prepare the inputs.** Run `vectra install` to write
    [`.vectra/inputs.yaml`](docs/recipes.md#dependency-installation).
    It groups paths by [package type](docs/recipes.md#package-types) and lists
-   dependencies before their consumers. For an RTL dependency, you can also
+   dependencies before their consumers. For a dependency with `sources.yaml`, you can also
    [generate a file list](docs/recipes.md#synthesis-inputs) for a specific target.
 3. **Publish the result.** Run your tools and declare the files or directories
    to share in [`outputs.yaml`](docs/recipes.md#outputsyaml). Run
@@ -64,7 +66,7 @@ can find the netlist in its own `inputs.yaml` and use it without rerunning synth
 - [RTL source lists](docs/sources-yaml.md) — configure targets, file sets,
   include directories and SystemVerilog package order.
 - [Simulation](docs/cli.md#simulation) — install `vectra[edalize]` for Xcelium,
-  VCS or Verilator. Use `--generate-only` to inspect the generated project.
+  VCS or Verilator. Use `--setup-only` to inspect the generated project.
 - [Slang](docs/cli.md#slang) — install `vectra[slang]` for optional RTL checks.
 - [CLI and workspaces](docs/cli.md) — inspect the dependency tree and try
   changes in a local checkout before publishing.

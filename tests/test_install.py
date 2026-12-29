@@ -167,7 +167,7 @@ def _check_dft_inputs(client: Catalog, dft: Path) -> None:
     assert [cmd[0] for cmd in trace.commands] == ["install"]
     cpu = _cli(client, dft, "rtl", "sources", "--input", "demo.cpu", "-t", "synth")
     assert "cpu.sv" in cpu and "soc.sv" not in cpu
-    with pytest.raises(InvalidPackage, match=r"RTL input named missing"):
+    with pytest.raises(InvalidPackage, match=r"input named missing"):
         source_list(client, client.read_recipe(dft / "conanfile.py"), input_name="missing")
     assert result["tops"] == ["soc"]
     assert "cpu.sv" in {Path(p).name for p in result["files"]}
@@ -177,7 +177,7 @@ def _check_dft_inputs(client: Catalog, dft: Path) -> None:
 def _check_verilator(catalog: Catalog, project: Path, expected: tuple[str, ...]) -> None:
     args = ["verilator", "sim"]
     if not shutil.which("verilator"):
-        args.append("--generate-only")
+        args.append("--setup-only")
     paths = _cli(catalog, project, *args).splitlines()
     for top, path in zip(expected, paths, strict=True):
         folder = project / ".vectra/verilator/sim" / top
@@ -185,7 +185,7 @@ def _check_verilator(catalog: Catalog, project: Path, expected: tuple[str, ...])
         edam = json.loads((folder / "edam.json").read_text())
         assert edam["toplevel"] == top
         assert edam["flow_options"]["mode"] == "binary"
-        if "--generate-only" not in args:
+        if "--setup-only" not in args:
             assert (folder / f"V{top}").is_file()
 
 
@@ -196,6 +196,12 @@ def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> 
     client = env.new_catalog()
     with patch("pyslang.driver.Driver", side_effect=AssertionError("unexpected analysis")):
         _check_rtl_manifest(client, soc / "rtl")
+        trace = _cli(client, soc / "rtl", "rtl", "sources", "-t", "sim-trace")
+        assert "+define+IRQ_ROUTER_TRACE" in trace
+        quiet = _cli(
+            client, soc / "rtl", "rtl", "sources", "-t", "sim-trace", "--flag", "irq_trace=false"
+        )
+        assert "+define+IRQ_ROUTER_TRACE" not in quiet
         assert "demo.cpu.be.result" not in _cli(client, soc / "rtl", "tree")
         assert "demo.cpu.be.result/3.0 [dev]" in _cli(client, soc / "rtl", "tree", "--dev")
         manifest = Path(_cli(client, soc / "backend/synth", "install"))
@@ -231,7 +237,7 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
     )
     assert not data["tops"]
     assert _cli(catalog, tmp_path, "rtl", "sources") == data["files"][0]
-    args = ("sim", "bench", "--generate-only")
+    args = ("sim", "bench", "--setup-only")
     folder = Path(_cli(catalog, tmp_path, "xcelium", *args))
     assert "-top\nbench\n" in (folder / "xrun.f").read_text()
     assert data["files"][0] in (folder / "Makefile").read_text()
@@ -252,10 +258,12 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
 def test_verilator_generated_project(catalog: Catalog, tmp_path: Path) -> None:
     locked_recipe(catalog, write_rtl_recipe(tmp_path, Ref("demo.sim/1.0")))
     (tmp_path / "sources.yaml").write_text(
-        "filesets:\n  tb:\n    select:\n      context.eda_vendor: {verilator: [bench.sv]}\n"
+        "filesets:\n  tb:\n    select:\n      flags.eda_vendor: {verilator: [bench.sv]}\n"
         "targets:\n  smoke:\n    filesets: [tb]\n    tops: [bench]\n"
+        "    hooks: {pre_run: [prepare], post_run: [check]}\n"
         "    defines: [WIDTH=8]\n    tools:\n      verilator:\n"
-        "        args: [--assert]\n        run_args: ['+message=one $two']\n"
+        "        verilator_options: [--assert]\n        run_options: ['+message=one $two']\n"
+        "scripts:\n  prepare: {cmd: [touch, input.hex]}\n  check: {cmd: [mv, input.hex, done]}\n"
     )
     (tmp_path / "bench.sv").write_text(
         "module bench; initial begin\n"
@@ -263,7 +271,7 @@ def test_verilator_generated_project(catalog: Catalog, tmp_path: Path) -> None:
         '  if (`WIDTH != 8) $fatal(1, "unexpected width");\n'
         '  $display("bench passed"); $finish; end endmodule\n'
     )
-    folder = Path(_cli(catalog, tmp_path, "verilator", "sim", "-t", "smoke", "--generate-only"))
+    folder = Path(_cli(catalog, tmp_path, "verilator", "sim", "-t", "smoke", "--setup-only"))
     assert not (folder / "Vbench").exists()
     listing = (folder / "vectra_bench.vc").read_text().splitlines()
     assert {"--binary", "--assert", "+define+WIDTH=8", str(tmp_path / "bench.sv")} <= set(listing)
@@ -276,10 +284,13 @@ def test_verilator_generated_project(catalog: Catalog, tmp_path: Path) -> None:
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert "bench passed" in result.stdout
+        assert (folder / "done").exists()
+        (folder / "done").unlink()
         binary = folder / "Vbench"
         built = binary.stat().st_mtime_ns
-        _cli(catalog, tmp_path, "verilator", "sim", "-t", "smoke", "--no-build")
+        _cli(catalog, tmp_path, "verilator", "sim", "-t", "smoke", "--run-only")
         assert binary.stat().st_mtime_ns == built
+        assert (folder / "done").exists()
 
 
 @pytest.mark.parametrize("mode", ["elab", "gui"])
@@ -296,7 +307,7 @@ def test_verilator_only_supports_sim(tmp_path: Path, mode: str) -> None:
             tmp_path,
             tool=Simulator.VERILATOR,
             mode=SimulationMode(mode),
-            generate_only=True,
+            setup_only=True,
         )
 
 
@@ -400,7 +411,7 @@ def test_edam_and_native_arguments_include_libraries(tmp_path: Path) -> None:
         incdirs=(tmp_path,),
         defines=("WORD=8", "FAST"),
     )
-    run_simulation(inputs, "top", tmp_path, tool=Simulator.VERILATOR, generate_only=True)
+    run_simulation(inputs, "top", tmp_path, tool=Simulator.VERILATOR, setup_only=True)
     edam = json.loads((tmp_path / "edam.json").read_text())
     assert edam["flow_options"]["verilator_options"] == [
         f"+incdir+{tmp_path}",
@@ -488,7 +499,7 @@ def test_replay_prepared_tops_without_recipe_or_generation(
     manifest.write_text(
         "filesets: {tb: [bench.sv]}\n"
         "targets:\n  smoke:\n    filesets: [tb]\n    tops: [second, first]\n"
-        "    tools: {xcelium: {run_args: ['+seed=7']}}\n"
+        "    tools: {xcelium: {run_options: ['+seed=7']}}\n"
     )
     tool = tmp_path / "xrun"
     tool.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> args\n')
@@ -506,8 +517,8 @@ def test_replay_prepared_tops_without_recipe_or_generation(
     manifest.unlink()
     (tmp_path / "conan.lock").unlink()
     (tmp_path / "bench.sv").unlink()
-    args = ("xcelium", "gui", "-t", "smoke", "--no-build")
-    with patch("vectra.tools.main.catalog_for_context", side_effect=AssertionError):
+    args = ("xcelium", "gui", "-t", "smoke", "--run-only")
+    with patch("vectra.tools._simulation.catalog_for_context", side_effect=AssertionError):
         assert _cli(catalog, tmp_path, *args).splitlines() == paths
         (first / ".vectra-elab").unlink()
         result = CliRunner().invoke(app, [*args, "--recipe", str(recipe)])
@@ -533,31 +544,33 @@ def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.Mon
         "targets:\n  sim:\n    filesets: [tb]\n    tops: [first, second]\n"
         "    defines: [FAST, WIDTH=8]\n    tools:\n"
         "      slang: {single_unit: false, tool_cwd: /does/not/exist}\n"
-        "      xcelium:\n        args: [-access, +rwc]\n"
-        "        run_args: [+seed=42, '+label=one $two']\n"
+        "      xcelium:\n        xrun_options: [-access, +rwc]\n"
+        "        run_options: [+seed=42, '+label=one $two']\n"
     )
     executable = tmp_path / "xrun"
     executable.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> actual-args\n')
     executable.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
-    flags = ["+seed=42", "+label=one $two"]
+    flags = ["+seed=42", "+label=one $two", "+trace", "+label=three $four"]
     for mode, runs in (("sim", ["-R", *flags]), ("elab", []), ("gui", ["-R", "-gui", *flags])):
-        args = ("xcelium", mode)
-        folders = _cli(catalog, tmp_path, *args, "--generate-only").splitlines()
+        args = ("xcelium", mode, "--xrun_options=-timescale 1ns/1ps", "--xrun_options=-quiet")
+        folders = _cli(catalog, tmp_path, *args, "--setup-only").splitlines()
         for top, path in zip(("first", "second"), folders, strict=True):
             folder = tmp_path / ".vectra/xcelium/sim" / top
             assert Path(path) == folder
             _check_xcelium_project(folder, tmp_path, top)
             assert not (folder / "actual-args").exists()
-        first = Path(_cli(catalog, tmp_path, *args, "first"))
+        first = Path(
+            _cli(catalog, tmp_path, *args, "first", "--run_options=+trace '+label=three $four'")
+        )
         assert first == Path(folders[0])
         actual = (first / "actual-args").read_text().splitlines()
         assert actual == ["-elaborate", "-f", "xrun.f", str(tmp_path / "bench.sv"), *runs]
         assert not (Path(folders[1]) / "actual-args").exists()
         (first / "actual-args").unlink()
         if runs:
-            _cli(catalog, tmp_path, *args, "first", "--no-build")
-            assert (first / "actual-args").read_text().splitlines() == runs
+            _cli(catalog, tmp_path, "xcelium", mode, "first", "--run-only", "--run_options=+replay")
+            assert (first / "actual-args").read_text().splitlines() == [*runs[:-2], "+replay"]
             (first / "actual-args").unlink()
 
 
@@ -565,7 +578,13 @@ def _check_xcelium_project(folder: Path, root: Path, top: str) -> None:
     edam = json.loads((folder / "edam.json").read_text())
     assert edam["toplevel"] == top
     assert edam["flow_options"]["tool"] == "xcelium"
-    assert edam["flow_options"]["xrun_options"][-2:] == ["-access", "+rwc"]
+    assert edam["flow_options"]["xrun_options"][-5:] == [
+        "-access",
+        "+rwc",
+        "-timescale",
+        "1ns/1ps",
+        "-quiet",
+    ]
     assert "-enable_cmdline_define_redefinition" not in (folder / "Makefile").read_text()
     assert not (folder / "run.sh").exists()
     assert not (folder / "sources.f").exists()
@@ -583,6 +602,9 @@ def _check_xcelium_project(folder: Path, root: Path, top: str) -> None:
         str(root / "models"),
         "-access",
         "+rwc",
+        "-timescale",
+        "1ns/1ps",
+        "-quiet",
     ]
 
 
@@ -596,12 +618,12 @@ def test_vcs_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyP
     (tmp_path / "sources.yaml").write_text(
         "filesets:\n  tb:\n    files: [before.v]\n"
         "    incdirs: [inc]\n    vlibs: [cells.v, models]\n"
-        "    select:\n      context.eda_vendor: {synopsys: [bench.sv]}\n"
+        "    select:\n      flags.eda_vendor: {synopsys: [bench.sv]}\n"
         "targets:\n  smoke:\n    filesets: [tb]\n    tops: [first, second]\n"
         "    defines: [FAST, WIDTH=8]\n    tools:\n"
         "      xcelium: {single_unit: false}\n"
-        "      vcs:\n        args: [-timescale=1ns/1ps]\n"
-        "        run_args: [+seed=42, '+label=one $two']\n"
+        "      vcs:\n        vcs_options: [-timescale=1ns/1ps]\n"
+        "        run_options: [+seed=42, '+label=one $two']\n"
     )
     executable = tmp_path / "vcs"
     executable.write_text(
@@ -613,7 +635,7 @@ def test_vcs_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     for mode in ("elab", "sim", "gui"):
         args = ("vcs", mode, "-t", "smoke")
-        paths = _cli(catalog, tmp_path, *args, "--generate-only").splitlines()
+        paths = _cli(catalog, tmp_path, *args, "--setup-only").splitlines()
         for top, path in zip(("first", "second"), paths, strict=True):
             folder = tmp_path / ".vectra/vcs/smoke" / top
             assert Path(path) == folder
@@ -645,7 +667,7 @@ def test_vcs_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyP
         assert not (Path(paths[1]) / "build-args").exists()
         (first / "build-args").unlink()
         if mode == "elab":
-            _cli(catalog, tmp_path, "vcs", "gui", "first", "-t", "smoke", "--no-build")
+            _cli(catalog, tmp_path, "vcs", "gui", "first", "-t", "smoke", "--run-only")
             assert (first / "run-args").read_text().splitlines()[0] == "-gui"
             assert not (first / "build-args").exists()
 
@@ -673,7 +695,12 @@ def _check_vcs_project(folder: Path, root: Path, top: str, mode: str) -> None:
 
 @pytest.mark.parametrize(
     "options",
-    [{"args": "-access +rwc"}, {"run_args": ["+first\n+second"]}, {"single_unit": "true"}],
+    [
+        {"args": ["-access", "+rwc"]},
+        {"run_options": "text"},
+        {"run_options": ["+first\n+second"]},
+        {"single_unit": "true"},
+    ],
 )
 @pytest.mark.parametrize("tool", list(Simulator))
 def test_invalid_simulator_options_report_target(
@@ -683,7 +710,7 @@ def test_invalid_simulator_options_report_target(
 
     sources = SourceList((tmp_path / "bench.sv",), "smoke", tools={tool.key: options})
     with pytest.raises(InvalidPackage, match=rf"targets\.smoke\.tools\.{tool.key}"):
-        run_simulation(sources, "bench", tmp_path, tool=tool, generate_only=True)
+        run_simulation(sources, "bench", tmp_path, tool=tool, setup_only=True)
     assert not (tmp_path / "Makefile").exists()
 
 
@@ -702,7 +729,7 @@ def test_elaboration_failure_stops_simulation(
     stamp = tmp_path / ".vectra-elab"
     stamp.touch()  # A failed rebuild must invalidate the previous snapshot.
     with pytest.raises(InvalidPackage, match=f"{tool.label} sim failed for bench"):
-        run_simulation(SourceList((rtl,), "sim"), "bench", tmp_path, tool=tool, generate_only=False)
+        run_simulation(SourceList((rtl,), "sim"), "bench", tmp_path, tool=tool, setup_only=False)
     assert not stamp.exists()
     make = shutil.which("make")
     assert make
@@ -722,5 +749,5 @@ def test_elaboration_failure_stops_simulation(
             "bench",
             tmp_path,
             tool=tool,
-            generate_only=True,
+            setup_only=True,
         )

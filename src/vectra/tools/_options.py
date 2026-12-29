@@ -1,6 +1,8 @@
 """Shared Typer options, invocation context and error reporting."""
 
 import logging
+import re
+import shlex
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, redirect_stderr
@@ -17,7 +19,39 @@ from .._internal.log_sections import (
     strip_ansi_colors,
 )
 from .._internal.packages.catalog import Catalog
+from .._internal.rtl.sources.fileset import FLAG_PATTERN, RESERVED_FLAGS
 from .._internal.rtl.tools.runner import ToolInterrupted
+
+RtlFlags = Annotated[
+    list[str] | None,
+    typer.Option("--flag", help="Set a global RTL flag NAME or NAME=VALUE. Repeatable."),
+]
+
+
+def parse_tool_options(values: list[str] | None) -> tuple[str, ...]:
+    """Accept repeated arguments or a quoted group of arguments like FuseSoC."""
+    result = []
+    for value in values or ():
+        try:
+            args = shlex.split(value)
+        except ValueError as error:
+            raise typer.BadParameter(f"Invalid tool options: {error}") from error
+        if not args or any(not arg or re.search(r"[\x00\r\n]", arg) for arg in args):
+            raise typer.BadParameter("Expected nonempty, single-line tool arguments")
+        result.extend(args)
+    return tuple(result)
+
+
+def parse_flags(values: list[str] | None) -> dict[str, str]:
+    result = {}
+    for item in values or ():
+        key, sep, value = item.partition("=")
+        if not re.fullmatch(FLAG_PATTERN, key) or (sep and not value.strip()):
+            raise typer.BadParameter(f"Expected NAME or NAME=VALUE for --flag, got {item!r}")
+        if key in RESERVED_FLAGS:
+            raise typer.BadParameter(f"Reserved RTL flag {key!r} cannot be set with --flag")
+        result[key] = value if sep else "true"
+    return result
 
 
 class _CliLogHandler(logging.Handler):

@@ -10,14 +10,13 @@ from pathlib import Path
 from subprocess import SubprocessError
 
 from ....api import PackageRecipe
-from ... import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from ...errors import InvalidPackage
 from ...log_sections import error_detail, section, source_location
 from ...packages.catalog import Catalog
 from ...packages.graph import Dependency, Graph
 from ...packages.records import Ref
-from ..model import BuildContext
-from ..sources.fileset import FileInputs, resolve_fileset
+from ..discovery import SOURCES_MANIFEST, local_manifest, packaged_manifest
+from ..sources.fileset import FileInputs, resolve_fileset, selected_cases
 from ..sources.manifest import SelectedTarget, SourcesManifest
 from ..sources.paths import SourcePaths
 
@@ -26,42 +25,32 @@ log = logging.getLogger(__name__)
 
 def working_sources(recipe: PackageRecipe, target: str | None) -> PackageSources:
     package_root = Path(recipe.recipe_folder).resolve()
-    if recipe.track_sources:
-        root = package_root
-        manifest = SourcesManifest.load(root)
-    else:
-        local = recipe._publication_input()
-        path = local.files.get(PACKAGED_SOURCES_MANIFEST)
-        if path is None:
-            raise InvalidPackage(f"RTL component {local.ref} requires {PACKAGED_SOURCES_MANIFEST}")
-        root = path.parent.resolve()
-        manifest = SourcesManifest.load(root, manifest_path=path)
-    return PackageSources(root, manifest, target, recipe, package_root=package_root)
+    path = local_manifest(package_root)
+    if not path.is_file():
+        raise InvalidPackage(f"Missing {path}. Use --input NAME to select a dependency.")
+    manifest = SourcesManifest.load(path.parent, manifest_path=path)
+    return PackageSources(path.parent, manifest, target, recipe, package_root=package_root)
+
+
+def dependency_manifest(dependency: Dependency) -> Path | None:
+    packaged = packaged_manifest(dependency.record.files)
+    if packaged is not None:
+        return packaged
+    root = dependency.source_directory()
+    if root is None:
+        return None
+    path = local_manifest(root)
+    return path if path.is_file() else None
 
 
 def declared_sources(
-    dependency: Dependency, target: str | None, *, is_root: bool = False
+    dependency: Dependency, path: Path, target: str | None, *, is_root: bool = False
 ) -> PackageSources:
-    record = dependency.record
     native_recipe = dependency.package
     recipe = native_recipe if isinstance(native_recipe, PackageRecipe) else None
-    root = dependency.source_directory()
-    if root is None:
-        raise InvalidPackage(f"RTL component {record.ref} requires {PACKAGED_SOURCES_MANIFEST}")
-    manifest = SourcesManifest.load(
-        root, manifest_path=record.files.get(PACKAGED_SOURCES_MANIFEST), dependency=not is_root
-    )
+    manifest = SourcesManifest.load(path.parent, manifest_path=path, dependency=not is_root)
     return PackageSources(
-        root,
-        manifest,
-        target,
-        recipe,
-        package_root=dependency.artifact_root,
-        auto_incdirs=(
-            manifest.auto_incdirs
-            if not is_root and "auto_incdirs" in manifest.model_fields_set
-            else None
-        ),
+        path.parent, manifest, target, recipe, package_root=dependency.artifact_root
     )
 
 
@@ -73,7 +62,6 @@ class PackageSources:
     recipe: PackageRecipe | None
     package_root: Path
     fixed_top: str | None = None
-    auto_incdirs: bool | None = None
 
     @cached_property
     def configuration(self) -> SelectedTarget:
@@ -108,15 +96,26 @@ class PackageSources:
         self,
         ref: Ref,
         options: Mapping[str, str],
-        context: BuildContext,
-    ) -> list[FileInputs]:
+        flags: Mapping[str, str],
+    ) -> tuple[list[FileInputs], list[str]]:
         log.debug("Source manifest: %s", source_location(self.root / SOURCES_MANIFEST))
+        try:
+            target = self.configuration.definition
+        except InvalidPackage as error:
+            raise InvalidPackage(f"{ref}: {error}") from error
         paths = self.paths
         result = []
-        for name in dict.fromkeys(self.configuration.filesets):
+        cases = selected_cases(
+            target.select, options, flags, f"{ref}, target {self.configuration.name!r}"
+        )
+        inputs = (target, *cases)
+        defines = [value for part in inputs for value in part.defines]
+        for name in dict.fromkeys(name for part in inputs for name in part.filesets):
             with section(log, "Resolving File Set %r in %s", name, ref):
                 definition = self.manifest.filesets[name]
-                selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
+                selectors = selected_cases(
+                    definition.select, options, flags, f"{ref}, File Set {name!r}"
+                )
                 item = resolve_fileset(paths, definition, selectors, name=name)
                 result.append(item)
                 log.debug(
@@ -126,7 +125,7 @@ class PackageSources:
                     len(item.incdirs),
                     len(item.vlibs),
                 )
-        return result
+        return result, defines
 
 
 def resolve_source_root(  # noqa: PLR0913 - Graph and target selection options.
@@ -138,19 +137,19 @@ def resolve_source_root(  # noqa: PLR0913 - Graph and target selection options.
     target: str | None = None,
     lockfile: Path | None = None,
 ) -> tuple[Graph, Ref, PackageSources]:
-    """Load the selected RTL manifest before choosing a target or expanding file sets."""
+    """Load the selected sources.yaml before choosing a target or expanding file sets."""
     graph = catalog.installed_graph(project, dev=dev, lockfile=lockfile)
     if input_name is not None:
-        matches = [
-            dep
-            for dep in graph.inputs
-            if dep.record.ref.package_name == input_name and "rtl" in dep.record.pkg_types
-        ]
+        matches = [dep for dep in graph.inputs if dep.record.ref.package_name == input_name]
         if len(matches) != 1:
-            raise InvalidPackage(f"Expected one RTL input named {input_name}, found {len(matches)}")
+            raise InvalidPackage(f"Expected one input named {input_name}, found {len(matches)}")
         dependency = matches[0]
     elif isinstance(project, Ref):
         dependency = graph.dependency(graph.root_ref)
     else:
         return graph, graph.root_ref, working_sources(project, target)
-    return graph, dependency.record.ref, declared_sources(dependency, target, is_root=True)
+    path = dependency_manifest(dependency)
+    if path is None:
+        raise InvalidPackage(f"{dependency.record.ref} has no {SOURCES_MANIFEST}")
+    selected = declared_sources(dependency, path, target, is_root=True)
+    return graph, dependency.record.ref, selected

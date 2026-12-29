@@ -2,7 +2,7 @@ filesets:
   rtl: [stdcells.sv]
 
 targets:
-  verif: [rtl]
+  export: [rtl]
   lint: [rtl]
   fpga: [rtl]
   synth: [rtl]

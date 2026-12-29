@@ -28,6 +28,7 @@ from vectra.api.recipes import PackageRecipe
 class Design(PackageRecipe):
     name = "demo.design"
     version = "1.2"
+    track_sources = True
     pkg_types = ('rtl', 'hard-macro')
 """
 
@@ -279,15 +280,16 @@ def test_package_must_declare_types(tmp_path: Path, declaration: str, message: s
         catalog.read_recipe(path)
 
 
-@pytest.mark.parametrize(
-    ("pkg_types", "track_sources"),
-    [(("hard-macro", "rtl"), True), (("hard-macro",), False), (("dft.rtl",), False)],
-)
-def test_rtl_is_explicit(
-    tmp_path: Path, pkg_types: tuple[str, ...], *, track_sources: bool
-) -> None:
-    path = write_rtl_recipe(tmp_path, Ref("cpu/1.0"), f"    pkg_types = {list(pkg_types)!r}\n")
+@pytest.mark.parametrize("kind", ["rtl", "scripts"])
+def test_source_tracking_is_an_explicit_publication_choice(tmp_path: Path, kind: str) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text(
+        "from vectra.api import PackageRecipe\nclass Recipe(PackageRecipe):\n"
+        f"    name = 'cpu'\n    version = '1.0'\n    pkg_types = ('{kind}',)\n"
+    )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = catalog.read_recipe(path)
-    assert recipe._package_types == pkg_types
-    assert recipe.track_sources is track_sources
+    assert recipe._publication_input().source is None
+    (tmp_path / "sources.yaml").write_text("targets: {export: {}}\n")
+    with pytest.raises(InvalidPackage, match="track_sources"):
+        recipe._publication_input()

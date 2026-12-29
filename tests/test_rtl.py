@@ -8,7 +8,6 @@ import pytest
 from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.sandbox import Sandbox
-from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
 from vectra._internal.rtl.inputs import source_list
@@ -34,7 +33,7 @@ targets:
     filesets: [rtl]
     defines: [MACRO_RELEASE]
     tops: [macro]
-  verif: *design
+  export: *design
   sim:
     filesets: [testbench]
     tops: [macro_tb]
@@ -102,7 +101,7 @@ def test_macro_model_and_parameterized_soft_ip_under_consumer_mode_flags(
             "sources.yaml": """\
 filesets: {rtl: [model.sv], test-model: [test_model.sv]}
 targets:
-  verif: {filesets: [rtl]}
+  export: {filesets: [rtl]}
   synth: {filesets: [rtl], tops: [cpu]}
   sim: {filesets: [test-model]}
 """,
@@ -114,7 +113,7 @@ targets:
             "conanfile.py": rtl_recipe(Ref("ip.width/1.0")),
             "sources.yaml": (
                 "filesets: {rtl: [width.sv]}\n"
-                "targets: {synth: {filesets: [rtl]}, verif: {filesets: [rtl]}}\n"
+                "targets: {synth: {filesets: [rtl]}, export: {filesets: [rtl]}}\n"
             ),
             "width.sv": (
                 "module width #(parameter WIDTH = 8)(output wire [7:0] bits);"
@@ -158,7 +157,7 @@ endmodule
         assert sources.defines == defines
         folder = tmp_path / target
         folder.mkdir()
-        run_simulation(sources, "tb", folder, tool=Simulator.VERILATOR, generate_only=False)
+        run_simulation(sources, "tb", folder, tool=Simulator.VERILATOR, setup_only=False)
 
 
 @pytest.fixture
@@ -170,7 +169,7 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
             sources={
                 "sources.yaml": (
                     "filesets: {rtl: [shared.sv]}\n"
-                    "targets: {synth: {filesets: [rtl]}, verif: {filesets: [rtl]}}\n"
+                    "targets: {synth: {filesets: [rtl]}, export: {filesets: [rtl]}}\n"
                 ),
                 "shared.sv": "module shared; endmodule\n",
             },
@@ -182,7 +181,13 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
             "sources.yaml": """\
 filesets: {rtl: [macro.sv, private.sv]}
 targets:
-  verif: {filesets: [rtl]}
+  export:
+    filesets: [rtl]
+    defines: [MACRO_DETAIL]
+    select:
+      flags.detail:
+        "true": {defines: [EXTRA]}
+        default: {}
   synth: {filesets: [rtl], tops: [macro], defines: [MACRO_DETAIL]}
 """,
             "macro.sv": "module macro; private priv(); shared common(); endmodule\n",
@@ -237,28 +242,18 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
 
 
 @pytest.mark.conan_remote
-def test_root_target_does_not_restore_an_excluded_macro(
-    macro_project: tuple[Sandbox, PackageRecipe, Ref], caplog: pytest.LogCaptureFixture
+def test_root_flags_do_not_restore_an_excluded_macro(
+    macro_project: tuple[Sandbox, PackageRecipe, Ref],
 ) -> None:
-    env, project, macro = macro_project
+    env, project, _ = macro_project
     manifest = Path(project.recipe_folder) / "sources.yaml"
     manifest.write_text(
-        "filesets: {rtl: [.]}\n"
-        "targets:\n"
-        "  verif:\n"
-        "    filesets: [rtl]\n"
-        "    dependency_targets:\n"
-        f"      {macro.package_name}: synth\n"
+        "filesets: {rtl: [.]}\ntargets: {verif: {filesets: [rtl], flags: {detail: true}}}\n"
     )
     reader = env.new_catalog()
     physical = source_list(reader, project, "soc", exclude_macros=True)
     assert "macro.sv" not in {file.name for file in physical.files}
     assert not physical.defines
-    with pytest.raises(InvalidPackage, match=r"Conflicting RTL targets for ip\.shared"):
-        source_list(reader, project, "soc")
-
-    manifest.write_text(manifest.read_text() + "      ip.shared: verif\n")
     full = source_list(reader, project, "soc")
-    assert full.defines == ("MACRO_DETAIL",)
-    assert "selects RTL target 'verif' for ip.shared" in caplog.text
-    assert "requested 'synth'" in caplog.text
+    assert full.defines == ("MACRO_DETAIL", "EXTRA")
+    assert sum(file.name == "shared.sv" for file in full.files) == 1

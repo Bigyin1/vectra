@@ -49,11 +49,13 @@ class _UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
         return mapping
 
 
-def _read_yaml(path: Path) -> dict[str, object]:
+def _read_yaml(
+    path: Path, *, loader: type[_UniqueKeyLoader] = _UniqueKeyLoader
+) -> dict[str, object]:
     """Read a project YAML mapping and reject duplicate keys before validation."""
     try:
         with path.open(encoding="utf-8") as stream:
-            data = yaml.load(stream, Loader=_UniqueKeyLoader)  # noqa: S506 - safe loader subclass
+            data = yaml.load(stream, Loader=loader)  # noqa: S506 - safe loader subclass
     except yaml.YAMLError as error:
         raise ValueError(str(error)) from error
     if data is None:

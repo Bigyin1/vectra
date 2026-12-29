@@ -8,8 +8,8 @@ from string import Template
 
 import typer
 
-from .._internal import SOURCES_MANIFEST
 from .._internal.packages.records import Ref
+from .._internal.rtl.discovery import SOURCES_MANIFEST
 
 _TEMPLATES = Path(__file__).with_name("rtl_project")
 _IGNORED = (

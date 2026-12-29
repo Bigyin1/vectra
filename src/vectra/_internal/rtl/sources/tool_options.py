@@ -7,6 +7,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     DirectoryPath,
+    Field,
     StrictBool,
     StringConstraints,
     ValidationError,
@@ -35,10 +36,29 @@ class CompilationOptions(BaseModel):
 
 
 class SlangOptions(CompilationOptions):
-    args: tuple[Argument, ...] = ()
+    slang_options: tuple[Argument, ...] = ()
     tool_cwd: DirectoryPath | None = Path(".")
 
 
 class SimulationOptions(CompilationOptions):
-    args: tuple[Argument, ...] = ()
-    run_args: tuple[Argument, ...] = ()
+    build_options: tuple[Argument, ...] = ()
+    run_options: tuple[Argument, ...] = ()
+
+
+class XceliumOptions(SimulationOptions):
+    build_options: tuple[Argument, ...] = Field((), alias="xrun_options")
+
+
+class VcsOptions(SimulationOptions):
+    build_options: tuple[Argument, ...] = Field((), alias="vcs_options")
+
+
+class VerilatorOptions(SimulationOptions):
+    build_options: tuple[Argument, ...] = Field((), alias="verilator_options")
+
+
+SIMULATOR_OPTIONS: dict[str, type[SimulationOptions]] = {
+    "xcelium": XceliumOptions,
+    "vcs": VcsOptions,
+    "verilator": VerilatorOptions,
+}

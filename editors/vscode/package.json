@@ -124,8 +124,8 @@
         "icon": "$(debug-stop)"
       },
       {
-        "command": "vectra.generateOnly",
-        "title": "Toggle Simulator Generate Only",
+        "command": "vectra.setupOnly",
+        "title": "Toggle Simulator Setup Only",
         "category": "Vectra"
       },
       {

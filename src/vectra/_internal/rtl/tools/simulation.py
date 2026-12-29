@@ -10,9 +10,9 @@ from typing import Any
 
 from ...errors import InvalidPackage
 from ..model import SourceList
-from ..sources.tool_options import SimulationOptions
+from ..sources.tool_options import SIMULATOR_OPTIONS
 from . import vcs, verilator, xcelium
-from .edam import BUILD_STAMP, Simulation, SimulationMode
+from .edam import BUILD_STAMP, Simulation, SimulationMode, make_run_options
 from .runner import run_command
 
 log = logging.getLogger(__name__)
@@ -34,6 +34,8 @@ class Simulator(Enum):
     ) -> None:
         self.label = label
         self.key = label.lower()
+        self.options = SIMULATOR_OPTIONS[self.key]
+        self.option_name = self.options.model_fields["build_options"].alias or "build_options"
         self.vendor = vendor
         self.configure = configure
         self.modes = modes
@@ -52,12 +54,19 @@ def run_simulation(  # noqa: PLR0913 - explicit simulator and execution settings
     *,
     tool: Simulator,
     mode: SimulationMode = SimulationMode.SIM,
-    generate_only: bool,
+    setup_only: bool,
+    build_options: tuple[str, ...] = (),
+    run_options: tuple[str, ...] = (),
 ) -> None:
     if mode not in tool.modes:
         raise InvalidPackage(f"{tool.label} does not support {mode.value}")
     _validate_make_inputs(sources, folder)
-    settings = SimulationOptions.for_target(sources, tool.key)
+    settings = tool.options.for_target(sources, tool.key)
+    settings.build_options += build_options
+    # Preparation saves defaults for standalone Make. A live run only gets temporary extras.
+    if setup_only or mode is SimulationMode.ELAB:
+        settings.run_options += run_options
+        run_options = ()
     if not settings.single_unit:
         raise InvalidPackage(f"The {tool.label} adapter requires single_unit: true")
     try:
@@ -69,18 +78,22 @@ def run_simulation(  # noqa: PLR0913 - explicit simulator and execution settings
         raise InvalidPackage(
             f"Cannot prepare {tool.label} for {top} in {folder}: {error}"
         ) from error
-    if not generate_only:
+    if not setup_only:
         command, options = project.build_runner.get_build_command()
-        _execute([command, *options, mode.value], folder, f"{tool.label} {mode.value}", top)
+        argv = [command, *options, mode.value, *make_run_options(run_options)]
+        _execute(argv, folder, f"{tool.label} {mode.value}", top)
 
 
-def run_prepared(folders: list[Path], tool: Simulator, mode: SimulationMode) -> Iterator[Path]:
+def run_prepared(
+    folders: list[Path], tool: Simulator, mode: SimulationMode, run_options: tuple[str, ...] = ()
+) -> Iterator[Path]:
     """Check all requested builds before starting the first simulation."""
     for folder in folders:
         if not (folder / "Makefile").is_file() or not (folder / BUILD_STAMP).is_file():
-            raise InvalidPackage(f"No successful build in {folder}. Run without --no-build first.")
+            raise InvalidPackage(f"No successful build in {folder}. Run without --run-only first.")
+    argv = ["make", f"{mode.value}-only", *make_run_options(run_options)]
     for folder in folders:
-        _execute(["make", f"{mode.value}-only"], folder, f"{tool.label} {mode.value}", folder.name)
+        _execute(argv, folder, f"{tool.label} {mode.value}", folder.name)
         yield folder
 
 

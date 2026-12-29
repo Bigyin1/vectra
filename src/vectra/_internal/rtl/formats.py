@@ -13,21 +13,21 @@ def _paths(paths: tuple[Path, ...]) -> list[str]:
 
 
 def as_yaml(sources: SourceList) -> str:
-    return str(
-        yaml.safe_dump(
-            {
-                "target": sources.target,
-                "tops": list(sources.tops),
-                "tools": dict(sources.tools),
-                "files": _paths(sources.files),
-                "incdirs": _paths(sources.incdirs),
-                "vlibs": _paths(sources.vlibs),
-                "defines": list(sources.defines),
-                "macros": list(map(str, sources.macros)),
-            },
-            sort_keys=False,
-        )
-    )
+    data: dict[str, object] = {
+        "target": sources.target,
+        "tops": list(sources.tops),
+        "tools": dict(sources.tools),
+        "files": _paths(sources.files),
+        "incdirs": _paths(sources.incdirs),
+        "vlibs": _paths(sources.vlibs),
+        "defines": list(sources.defines),
+        "macros": list(map(str, sources.macros)),
+    }
+    if sources.file_types:
+        data["file_types"] = {
+            str(path.absolute()): kind for path, kind in sources.file_types.items()
+        }
+    return str(yaml.safe_dump(data, sort_keys=False))
 
 
 def file_list(sources: SourceList) -> str:

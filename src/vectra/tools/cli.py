@@ -9,20 +9,20 @@ from typing import Annotated
 import typer
 from rich.console import Console
 
-from .._internal.errors import InvalidPackage
 from .._internal.packages.catalog import Catalog
 from .._internal.rtl.inputs import source_list
-from .._internal.rtl.model import BuildContext
-from ..api import PackageRecipe
-from ._completion import RtlTarget, RtlTop, _empty_build_context
+from ._completion import RtlTarget, RtlTop
 from ._init import RtlInitContext, initialize_project
 from ._options import (
     DevOption,
     LogFileOption,
     LogLevelOption,
     RecipeOption,
+    RtlFlags,
     catalog_for_context,
     command_errors,
+    parse_flags,
+    parse_tool_options,
 )
 from ._tree import dependency_tree
 from ._workspace import create_workspace_app
@@ -85,18 +85,10 @@ def add_lock_command(
             typer.echo(catalog.lock(path, update=update))
 
 
-def _rtl_recipe(catalog: Catalog, path: Path) -> PackageRecipe:
-    recipe = catalog.read_recipe(path)
-    if "rtl" not in recipe.pkg_types:
-        raise InvalidPackage(f"{path} must declare 'rtl' in pkg_types")
-    return recipe
-
-
 def add_slang_command(
     app: typer.Typer,
     *,
     catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context,
-    context_factory: Callable[[typer.Context], BuildContext] = _empty_build_context,
 ) -> None:
     """Register the optional Slang check."""
 
@@ -107,6 +99,11 @@ def add_slang_command(
         *,
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
+        flags: RtlFlags = None,
+        slang_options: Annotated[
+            list[str] | None,
+            typer.Option("--slang_options", help="Append Slang arguments. Repeatable."),
+        ] = None,
         exclude_macros: _ExcludeMacros = False,
         dev: DevOption = False,
     ) -> None:
@@ -114,17 +111,18 @@ def add_slang_command(
         with command_errors():
             from .._internal.rtl.tools.slang import run_slang
 
+            extra = parse_tool_options(slang_options)
             catalog = catalog_factory(ctx)
             inputs = source_list(
                 catalog,
-                _rtl_recipe(catalog, path),
+                catalog.read_recipe(path),
                 top,
                 target=target,
-                context=context_factory(ctx),
+                flags={**parse_flags(flags), "tool": "slang"},
                 exclude_macros=exclude_macros,
                 dev=dev,
             )
-            if not run_slang(inputs):
+            if not run_slang(inputs, args=extra):
                 raise typer.Exit(1)
             typer.echo("Slang check passed")
 

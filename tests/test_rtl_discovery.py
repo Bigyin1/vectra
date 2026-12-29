@@ -9,6 +9,7 @@ import pytest
 
 from tests.fixture_git import git_repository, write_files
 from vectra._internal.errors import InvalidPackage
+from vectra._internal.rtl.discovery import local_manifest
 from vectra._internal.rtl.sources.fileset import FileSet, resolve_fileset
 from vectra._internal.rtl.sources.paths import SourcePaths
 
@@ -47,7 +48,7 @@ def test_implicit_search_applies_gitignore_but_preserves_tracked_files(tmp_path:
     paths = SourcePaths(directory, {})
     expected = (directory / "build/tracked.sv", directory / "keep.sv", directory / "top.sv")
     for entries in [["."], ["**/*.sv"]]:
-        sources = resolve_fileset(paths, FileSet(files=entries), ())
+        sources = resolve_fileset(paths, FileSet(files=[*entries]), ())
         assert sources.files == expected
         assert sources.incdirs == ()
 
@@ -180,3 +181,9 @@ def test_package_paths_are_scoped_to_the_current_artifacts(tmp_path: Path) -> No
     (outputs / "escape").symlink_to(root, target_is_directory=True)
     with pytest.raises(InvalidPackage, match="escapes"):
         resolve_fileset(paths, FileSet(incdirs=["${PACKAGE_ROOT}/escape"]), ())
+
+
+def test_nested_recipe_owns_its_sources_yaml(tmp_path: Path) -> None:
+    write_files(tmp_path, {"rtl/sources.yaml": "targets: {export: {}}", "rtl/conanfile.py": ""})
+    assert not local_manifest(tmp_path).exists()
+    assert local_manifest(tmp_path / "rtl") == tmp_path / "rtl/sources.yaml"

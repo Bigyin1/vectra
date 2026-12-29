@@ -234,7 +234,7 @@ def _publish_benchmark_dependencies(
             filesets["tracing"] = {"files": ["common/local/util/instr_tracer.sv"]}
         manifest = {
             "filesets": filesets,
-            "targets": {"synth": {"filesets": ["rtl"]}},
+            "targets": {"export": {"filesets": ["rtl"]}},
         }
         (directory / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
         git_repository(directory)
@@ -338,7 +338,7 @@ def test_cheshire_rtl_corpus(
     assert not run_slang(inputs, args=["--error-limit", "0"])
     diagnostics = capfd.readouterr().err
     assert "dtmcs_q" in diagnostics
-    # The tracing File Set is absent from synth. Its declarations cannot hide a diagnostic.
+    # The tracing File Set is absent from export. Its declarations cannot hide a diagnostic.
     assert "instr_tracer.sv" not in {path.name for path in inputs.files}
     assert "unknown module 'instr_tracer'" in diagnostics
     files = tuple(path.name for path in inputs.files)

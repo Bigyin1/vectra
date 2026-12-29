@@ -5,13 +5,11 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from itertools import chain
 from pathlib import Path
-from time import perf_counter
 
 from ...packages.graph import Graph
 from ...packages.records import Ref
-from ..model import BuildContext, SourceList, SourceOrderBlock
+from ..model import SourceList, SourceOrderBlock, resolved_file_type
 from ..sources.fileset import FileInputs
 from .ordering import order_files
 from .packages import PackageSources
@@ -19,31 +17,7 @@ from .packages import PackageSources
 log = logging.getLogger(__name__)
 
 
-def _discover_incdirs(selections: Mapping[Ref, PackageSources], *, default: bool) -> list[Path]:
-    directories: list[Path] = []
-    for ref, selection in selections.items():
-        enabled = default if selection.auto_incdirs is None else selection.auto_incdirs
-        if not enabled:
-            log.debug("Skipping header discovery for %s (auto_incdirs=false)", ref)
-            continue
-        start = perf_counter()
-        local = selection.paths.header_directories()
-        log.debug(
-            "Discovered %d header directories under %s in %.1f ms",
-            len(local),
-            selection.root,
-            (perf_counter() - start) * 1000,
-        )
-        directories.extend(local)
-    return directories
-
-
-def _merge_defines(selections: Mapping[Ref, PackageSources]) -> tuple[str, ...]:
-    origins: dict[str, Ref] = {}
-    for ref, selection in selections.items():
-        for definition in selection.configuration.definition.defines:
-            origins.setdefault(definition, ref)
-
+def _merge_defines(origins: Mapping[str, Ref]) -> tuple[str, ...]:
     variants: dict[str, list[str]] = defaultdict(list)
     for definition in origins:
         variants[definition.partition("=")[0]].append(definition)
@@ -54,16 +28,18 @@ def _merge_defines(selections: Mapping[Ref, PackageSources]) -> tuple[str, ...]:
     return tuple(origins)
 
 
-def _groups(blocks: Iterable[FileInputs]) -> tuple[SourceOrderBlock, ...]:
+def _groups(blocks: Iterable[FileInputs]) -> tuple[tuple[SourceOrderBlock, ...], dict[Path, str]]:
     """Assign each file to the first File Set that selected it."""
-    seen: set[Path] = set()
     groups = []
+    types: dict[Path, str] = {}
     for block in blocks:
-        files = tuple(path for path in block.files if path not in seen)
-        if files:
-            groups.append(SourceOrderBlock(files, block.name))
-            seen.update(files)
-    return tuple(groups)
+        files = tuple(path for path in block.files if path not in types)
+        if not files:
+            continue
+        groups.append(SourceOrderBlock(files, block.name))
+        for path in files:
+            types[path] = resolved_file_type(path, block.file_types)
+    return tuple(groups), types
 
 
 def _paths(entries: Iterable[Path]) -> tuple[Path, ...]:
@@ -71,19 +47,16 @@ def _paths(entries: Iterable[Path]) -> tuple[Path, ...]:
 
 
 def _expand(
-    graph: Graph, selections: Mapping[Ref, PackageSources], context: BuildContext
-) -> list[FileInputs]:
+    graph: Graph, selections: Mapping[Ref, PackageSources], flags: Mapping[str, str]
+) -> tuple[list[FileInputs], tuple[str, ...]]:
     blocks = []
+    origins: dict[str, Ref] = {}
     for ref, package in selections.items():
-        blocks.extend(package.expand(ref, graph.options(ref), context))
-    return blocks
-
-
-def _include_dirs(
-    blocks: list[FileInputs], selections: Mapping[Ref, PackageSources], *, default: bool
-) -> tuple[Path, ...]:
-    explicit = (p for block in blocks for p in block.incdirs)
-    return _paths(chain(explicit, _discover_incdirs(selections, default=default)))
+        expanded, defines = package.expand(ref, graph.options(ref), flags)
+        blocks.extend(expanded)
+        for definition in defines:
+            origins.setdefault(definition, ref)
+    return blocks, _merge_defines(origins)
 
 
 def _excluded(
@@ -99,36 +72,44 @@ def assemble(
     selections: Mapping[Ref, PackageSources],
     macros: tuple[Ref, ...],
     *,
-    context: BuildContext,
+    flags: Mapping[str, str],
 ) -> SourceList:
     """Expand selected inputs in graph order, then assemble one tool-ready list."""
-    blocks = _expand(graph, selections, context)
-    selected = selections[root]
+    blocks, defines = _expand(graph, selections, flags)
     leaves = [block for block in blocks if block.blackbox]
     hidden = _paths(p for block in leaves for p in block.files)
-    hidden_libs = _paths(p for block in leaves for p in block.vlibs)
-    groups = _groups(blocks)
+    groups, file_types = _groups(blocks)
     files, packages = order_files(
-        groups, set(hidden).union(hidden_libs), sort_packages=selected.manifest.sort_packages
+        groups,
+        set(hidden).union(p for block in leaves for p in block.vlibs),
+        file_types=file_types,
+        sort_packages=selections[root].manifest.sort_packages,
     )
     libraries = _paths(p for block in blocks for p in block.vlibs)
-    target = selected.configuration
+    selected = selections[root]
     return SourceList(
         files=files,
+        file_types=file_types,
+        hooks={
+            phase: tuple(
+                selected.manifest.scripts[name].resolve(name, selected.root) for name in names
+            )
+            for phase, names in selected.configuration.definition.hooks.items()
+        },
         groups=groups,
         package_files=packages,
-        target=target.name,
+        target=selected.configuration.name,
         tops=(selected.fixed_top,)
         if selected.fixed_top is not None
-        else tuple(target.definition.tops or ()),
-        context=context,
-        tools=target.definition.tools,
-        defines=_merge_defines(selections),
+        else tuple(selected.configuration.definition.tops or ()),
+        flags=flags,
+        tools=selected.configuration.definition.tools,
+        defines=defines,
         macros=macros,
-        incdirs=_include_dirs(blocks, selections, default=selected.manifest.auto_incdirs),
+        incdirs=_paths(p for block in blocks for p in block.incdirs),
         vlibs=libraries,
         blackbox_files=hidden,
-        blackbox_vlibs=hidden_libs,
+        blackbox_vlibs=_paths(p for block in leaves for p in block.vlibs),
         blackbox_incdirs=_paths(p for block in leaves for p in block.incdirs),
         excluded_files=_excluded(blocks, files, libraries),
     )

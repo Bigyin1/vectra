@@ -15,7 +15,6 @@ from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
 from vectra._internal.rtl import inputs as rtl
-from vectra._internal.rtl.model import BuildContext
 from vectra._internal.rtl.sources.manifest import RtlOptions, SourcesManifest
 from vectra._internal.rtl.tools.slang import run_slang
 from vectra.api.recipes import PackageRecipe
@@ -303,7 +302,7 @@ filesets:
   rtl:
     files: ["headers/*.svh", headers/b.svh, rtl, headers/skip.svh]
     select:
-      context.model:
+      flags.model:
         gate:
           files: [headers/a.svh, rtl/top.sv, words.sv]
           exclude: [headers/skip.svh]
@@ -321,12 +320,12 @@ targets:
         },
     )
     recipe = locked_recipe(catalog, path)
-    context = BuildContext(model="gate")
-    inputs = rtl.source_list(catalog, recipe, context=context, config=MANUAL_ORDER)
+    flags = {"model": "gate"}
+    inputs = rtl.source_list(catalog, recipe, flags=flags, config=MANUAL_ORDER)
     assert [tuple(p.name for p in block.files) for block in inputs.groups] == [
         ("a.svh", "b.svh", "extra.sv", "top.sv", "words.sv"),
     ]
-    ordered = rtl.source_list(catalog, recipe, context=context)
+    ordered = rtl.source_list(catalog, recipe, flags=flags)
     assert ordered.groups == inputs.groups
     assert ordered.files == (root / "words.sv", *inputs.files[:-1])
 
@@ -346,7 +345,7 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
         {
             "sources.yaml": (
                 f"filesets: {{rtl: {{files: [{str(shared.parent)!r}, library.sv]}}}}\n"
-                "targets: {synth: {filesets: [rtl]}}\n"
+                "targets: {export: {filesets: [rtl]}}\n"
             ),
             "library.sv": "module library_module; endmodule\n",
         },
@@ -381,7 +380,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     root = tmp_path / "project"
     write_rtl_recipe(library, Ref("ip.library/1.0"))
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.library/1.0",)\n')
-    manifest = "filesets: {rtl: ['*.sv']}\ntargets: {synth: {filesets: [rtl]}}\n"
+    manifest = "filesets: {rtl: ['*.sv']}\ntargets: {export: {filesets: [rtl]}}\n"
     write_files(
         library,
         {
@@ -420,7 +419,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
         ("rtl", "files: [vendor/*.v]"),
         (
             "rtl, cells",
-            "select: {context.vendor: {default: {vlibs: [vendor/*.v], "
+            "select: {flags.vendor: {default: {vlibs: [vendor/*.v], "
             "exclude: [vendor/secret.v]}, other: ['${UNUSED_MODEL_ROOT}/other.v']}}",
         ),
     ],
@@ -474,18 +473,18 @@ def test_blackbox_filesets_protect_only_the_owning_component(
 filesets:
   cells:
     files: [helper.sv]
-    incdirs: [explicit]
+    incdirs: [explicit, discovered]
     vlibs: [open.v]
   secure:
     blackbox: true
     select:
-      context.eda_vendor:
+      flags.eda_vendor:
         cadence:
           files: [secure.v, excluded.v]
           vlibs: [encrypted]
           exclude: [excluded.v]
   helpers: {vlibs: [helpers]}
-targets: {synth: {filesets: [cells, secure, helpers]}}
+targets: {export: {filesets: [cells, secure, helpers]}}
 """,
             "helper.sv": "module helper; endmodule\n",
             "explicit/params.vh": "",
@@ -501,7 +500,7 @@ targets: {synth: {filesets: [cells, secure, helpers]}}
         root,
         {
             "sources.yaml": """\
-filesets: {rtl: {files: ['*.sv'], vlibs: [unused.v]}}
+filesets: {rtl: {files: ['*.sv'], incdirs: [unused], vlibs: [unused.v]}}
 targets: {synth: {filesets: [rtl], tops: [top]}}
 """,
             "top.sv": "module top; secure a(); memory b(); endmodule\n",
@@ -515,8 +514,7 @@ targets: {synth: {filesets: [rtl], tops: [top]}}
     inputs = rtl.source_list(
         catalog,
         locked_recipe(catalog, path),
-        context=BuildContext(eda_vendor="cadence"),
-        config=RtlOptions.model_validate({"auto_incdirs": True}),
+        flags={"eda_vendor": "cadence"},
     )
     assert inputs.files == (
         tech / "helper.sv",
@@ -555,9 +553,10 @@ filesets:
   rtl:
     blackbox: true
     files: [secure.v]
+    incdirs: [encrypted]
     vlibs: [bundle.v, encrypted]
   models: [encrypted]
-targets: {synth: {filesets: [rtl]}}
+targets: {export: {filesets: [rtl]}}
 """,
             "bundle.v": "module bundle; endmodule\n",
             "secure.v": "module secure; endmodule\n",
@@ -569,7 +568,7 @@ targets: {synth: {filesets: [rtl]}}
         root,
         {
             "sources.yaml": """\
-filesets: {rtl: ['*.sv']}
+filesets: {rtl: {files: ['*.sv'], incdirs: [public]}}
 targets: {synth: {filesets: [rtl], tops: [top]}}
 """,
             "types.sv": "package types; endpackage\n",
@@ -598,7 +597,7 @@ targets: {synth: {filesets: [rtl], tops: [top]}}
         patch("pyslang.driver.Driver", track_driver),
         patch.object(Path, "open", autospec=True, side_effect=Path.open) as opened,
     ):
-        inputs = rtl.source_list(catalog, recipe, config=RtlOptions(auto_incdirs=True))
+        inputs = rtl.source_list(catalog, recipe)
         assert not run_slang(inputs)
     assert inputs.files == (
         tech / "secure.v",
@@ -706,7 +705,7 @@ filesets:
     files: [rtl, 'vendor/*.v']
     incdirs: [manual]
     select:
-      context.eda_vendor:
+      flags.eda_vendor:
         default: {}
         cadence: {incdirs: [manual, vendor]}
   empty: {files: [rtl], incdirs: []}
@@ -734,9 +733,7 @@ targets:
     sim = rtl.source_list(catalog, recipe, target="sim")
     assert sim.files == common.files
     assert sim.incdirs == (root / "manual", root / "tb/headers")
-    cadence = rtl.source_list(
-        catalog, recipe, target="sim", context=BuildContext(eda_vendor="cadence")
-    )
+    cadence = rtl.source_list(catalog, recipe, target="sim", flags={"eda_vendor": "cadence"})
     assert cadence.incdirs == (root / "manual", root / "vendor", root / "tb/headers")
     assert rtl.source_list(catalog, recipe, target="fpga").incdirs == (root / "manual",)
     assert rtl.source_list(catalog, recipe, target="verif").incdirs == ()
@@ -885,7 +882,7 @@ def test_conflicting_defines_warn_and_preserve_tool_arguments(
     library = tmp_path / "library"
     write_rtl_recipe(library, Ref("ip.library/1.0"))
     (library / "sources.yaml").write_text(
-        "targets:\n  synth: &flags {defines: [WIDTH=8, FLAG, 'EXPR=a=b']}\n  verif: *flags\n"
+        "targets:\n  synth: &flags {defines: [WIDTH=8, FLAG, 'EXPR=a=b']}\n  export: *flags\n"
     )
     workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
     workspace.add(library)
@@ -1091,7 +1088,7 @@ def test_dependency_source_blocks_precede_the_consumer(
                     "filesets:\n  rtl:\n"
                     "    files: [library_config.vh, 'library_*.sv', .]\n"
                     "    incdirs: [include]\n"
-                    "targets: {synth: {filesets: [rtl]}}\n"
+                    "targets: {export: {filesets: [rtl]}}\n"
                 ),
                 "library_pkg.sv": """
 package library_pkg;
@@ -1246,7 +1243,7 @@ filesets:
     vlibs: [vendor/search, vendor/legacy, 'vendor/*.v', 'vendor/legacy/*.v']
     exclude: [vendor/legacy, 'vendor/*.obsolete.v', vendor/absent.v]
     select:
-      context.eda_vendor:
+      flags.eda_vendor:
         default: {}
         cadence:
           exclude: [vendor/common.v, 'vendor/cadence/*.legacy.v']
@@ -1265,7 +1262,7 @@ targets:
     (root / "vendor/alias.v").symlink_to("legacy/hidden.v")
     recipe = locked_recipe(catalog, path)
     generic = rtl.source_list(catalog, recipe)
-    cadence = rtl.source_list(catalog, recipe, context=BuildContext(eda_vendor="cadence"))
+    cadence = rtl.source_list(catalog, recipe, flags={"eda_vendor": "cadence"})
 
     assert generic.vlibs == (root / "vendor/search", root / "vendor/common.v")
     assert cadence.vlibs == (root / "vendor/search", root / "vendor/cadence/cell.v")
@@ -1345,12 +1342,12 @@ filesets:
     blackbox: true
     incdirs: [include]
     select:
-      context.vendor:
+      flags.vendor:
         default:
           files: ["models/*.sv"]
           exclude: [models/drop.sv]
           vlibs: [lib.v, cells]
-targets: {synth: {filesets: [rtl, ram], tops: [ram_1]}}
+targets: {export: {filesets: [rtl, ram], tops: [ram_1]}}
 """,
             "models/one.sv": "module ram_1; int x = ; endmodule\n",
             "models/drop.sv": "",
@@ -1481,7 +1478,7 @@ def test_compact_manifest_matches_explicit_declarations() -> None:
         {
             "filesets": {
                 "rtl": ["prelude.svh", "rtl", "extra/*.sv"],
-                "models": {"select": {"context.eda_vendor": {"cadence": ["cells"], "default": []}}},
+                "models": {"select": {"flags.eda_vendor": {"cadence": ["cells"], "default": []}}},
             },
             "targets": {"sim": ["rtl", "models"], "empty": []},
         }
@@ -1491,9 +1488,7 @@ def test_compact_manifest_matches_explicit_declarations() -> None:
             "filesets": {
                 "rtl": {"files": ["prelude.svh", "rtl", "extra/*.sv"]},
                 "models": {
-                    "select": {
-                        "context.eda_vendor": {"cadence": {"files": ["cells"]}, "default": {}}
-                    }
+                    "select": {"flags.eda_vendor": {"cadence": {"files": ["cells"]}, "default": {}}}
                 },
             },
             "targets": {"sim": {"filesets": ["rtl", "models"]}, "empty": {}},
@@ -1511,15 +1506,16 @@ def test_sources_schema_matches_manifest() -> None:
     ("groups", "message"),
     [
         ("{variant: {small: []}}", "match pattern"),
-        ("{context.: {small: []}}", "match pattern"),
+        ("{flags.: {small: []}}", "match pattern"),
+        ("{context.eda_vendor: {cadence: []}}", "match pattern"),
         ("{options.variant: {}}", "at least 1 item"),
         ("{options.tracks: {7: []}}", "valid string"),
         (
             "{options.variant: {small: []}, options.variant: {large: []}}",
             "duplicate key 'options.variant'",
         ),
-        ("{context.vendor: {small: [], small: []}}", "duplicate key 'small'"),
-        ("{context.vendor: {small: {blackbox: true}}}", "Extra inputs"),
+        ("{flags.vendor: {small: [], small: []}}", "duplicate key 'small'"),
+        ("{flags.vendor: {small: {blackbox: true}}}", "Extra inputs"),
     ],
 )
 def test_invalid_select_groups(tmp_path: Path, groups: str, message: str) -> None:
@@ -1530,7 +1526,7 @@ def test_invalid_select_groups(tmp_path: Path, groups: str, message: str) -> Non
         SourcesManifest.load(tmp_path)
 
 
-def test_flow_context_selects_files_with_independent_options(tmp_path: Path) -> None:
+def test_global_flags_select_files_independently(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -1541,10 +1537,10 @@ def test_flow_context_selects_files_with_independent_options(tmp_path: Path) -> 
 filesets:
   models:
     select: &model_select
-      context.eda_vendor:
+      flags.eda_vendor:
         default: [generic.sv]
         vendor: [vendor.sv]
-      context.simulation_mode:
+      flags.simulation_mode:
         default: {}
         gate: [gate_checks.sv]
   wrappers:
@@ -1564,29 +1560,34 @@ targets: {verif: {filesets: [models, wrappers]}}
         root / "generic.sv",
         root / "wrapper.sv",
     )
-    context = BuildContext(eda_vendor="vendor", simulation_mode="gate")
-    assert rtl.source_list(catalog, recipe, target="verif", context=context).files == (
+    flags = {"eda_vendor": "vendor", "simulation_mode": "gate"}
+    assert rtl.source_list(catalog, recipe, target="verif", flags=flags).files == (
         root / "vendor.sv",
         root / "gate_checks.sv",
         root / "wrapper.sv",
     )
-    unknown = BuildContext(eda_vendor="vendor", simulation_mode="unknown")
-    with pytest.raises(InvalidPackage, match=r"simulation_mode.*has no case for 'unknown'"):
-        rtl.source_list(catalog, recipe, target="verif", context=unknown)
+    fallback = rtl.source_list(
+        catalog, recipe, target="verif", flags={**flags, "simulation_mode": "unknown"}
+    )
+    assert fallback.files == (root / "vendor.sv", root / "wrapper.sv")
 
 
-def test_build_context_snapshots_options() -> None:
-    defaults = {"eda_vendor": "cadence", "simulation_mode": "rtl"}
-    context = BuildContext(defaults, simulation_mode="gate")
-    defaults["eda_vendor"] = "synopsys"
-    assert dict(context) == {"eda_vendor": "cadence", "simulation_mode": "gate"}
-    assert deepcopy(context) == context
+def test_target_snapshots_global_flags() -> None:
+    target = SourcesManifest.model_validate(
+        {"targets": {"sim": {"flags": {"trace": True, "mode": "rtl"}}}}
+    ).select()
+    overrides = {"eda_vendor": "cadence", "mode": "gate"}
+    flags = target.resolve_flags(overrides)
+    overrides["eda_vendor"] = "synopsys"
+    assert flags == {"eda_vendor": "cadence", "mode": "gate", "target": "sim", "trace": "true"}
+    assert deepcopy(flags) == flags
 
 
-@pytest.mark.parametrize("options", [{"": "gate"}, {"simulation_mode": ""}])
-def test_build_context_rejects_empty_names_or_values(options: dict[str, str]) -> None:
+@pytest.mark.parametrize("flags", [{"": "gate"}, {"simulation_mode": ""}])
+def test_flags_reject_empty_names_or_values(flags: dict[str, str]) -> None:
+    target = SourcesManifest.model_validate({"targets": {"sim": {}}}).select()
     with pytest.raises(InvalidPackage, match="non-empty name and value"):
-        BuildContext(**options)
+        target.resolve_flags(flags)
 
 
 @pytest.mark.conan_remote
@@ -1615,11 +1616,11 @@ filesets:
       options.tracks:
         "7": [models/7t.sv]
         "9": [models/9t.sv]
-      context.eda_vendor:
+      flags.eda_vendor:
         custom: [models/custom.sv]
         other: [models/other.sv]
         generic: {}
-targets: {verif: {filesets: [models]}}
+targets: {export: [models], verif: {filesets: [models]}}
 """,
             "models/7t.sv": "module std_cell; endmodule",
             "models/9t.sv": "module std_cell; endmodule",
@@ -1629,14 +1630,14 @@ targets: {verif: {filesets: [models]}}
     )
     git_upstream(root, tmp_path / "cells.git")
     recipe = locked_recipe(publisher, root / "conanfile.py", commit=True)
-    context = BuildContext(eda_vendor="custom")
-    local = rtl.source_list(publisher, recipe, target="verif", context=context)
+    flags = {"eda_vendor": "custom"}
+    local = rtl.source_list(publisher, recipe, target="verif", flags=flags)
     assert [file.name for file in local.files] == ["7t.sv", "custom.sv"]
     first = publisher.publish(recipe)
     first = publisher.get(first.ref, with_sources=True)
 
     profile.write_text(initial_profile + "\n[options]\nip.cells/*:tracks=9\n")
-    local = rtl.source_list(publisher, recipe, target="verif", context=context)
+    local = rtl.source_list(publisher, recipe, target="verif", flags=flags)
     assert [file.name for file in local.files] == ["9t.sv", "custom.sv"]
     assert publisher.publish(recipe).ref == first.ref
     second = publisher.get(first.ref, with_sources=True)
@@ -1657,38 +1658,32 @@ targets: {verif: {filesets: [models]}}
     )
     project = locked_recipe(publisher, path)
     selected = rtl.source_list(
-        publisher, project, input_name="ip.cells", target="verif", context=context
+        publisher, project, input_name="ip.cells", target="verif", flags=flags
     )
     assert [file.name for file in selected.files] == ["9t.sv", "custom.sv"]
     for vendor, model in (("custom", "custom.sv"), ("other", "other.sv")):
-        sources = rtl.source_list(
-            publisher, project, target="verif", context=BuildContext(eda_vendor=vendor)
-        )
+        sources = rtl.source_list(publisher, project, target="verif", flags={"eda_vendor": vendor})
         assert [file.name for file in sources.files] == ["9t.sv", model, "top.sv"]
-    generic = rtl.source_list(
-        publisher, project, target="verif", context=BuildContext(eda_vendor="generic")
-    )
+    generic = rtl.source_list(publisher, project, target="verif", flags={"eda_vendor": "generic"})
     assert [file.name for file in generic.files] == ["9t.sv", "top.sv"]
     with pytest.raises(InvalidPackage, match=r"eda_vendor.*is missing"):
         rtl.source_list(publisher, project, target="verif")
     with pytest.raises(InvalidPackage, match=r"eda_vendor.*has no case"):
-        rtl.source_list(
-            publisher, project, target="verif", context=BuildContext(eda_vendor="unsupported")
-        )
+        rtl.source_list(publisher, project, target="verif", flags={"eda_vendor": "unsupported"})
 
 
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [
-        ("board", ("leaf_fpga.sv", "mid_verify.sv", "top.sv", "tb_top.sv")),
-        ("lint", ("leaf_fpga.sv", "mid_verify.sv", "top.sv")),
+        ("board", ("leaf_verify.sv", "mid_verify.sv", "top.sv", "tb_top.sv")),
+        ("lint", ("leaf_verify.sv", "mid_verify.sv", "top.sv")),
         ("synth", ("leaf_synth.sv", "mid_synth.sv", "top.sv")),
         ("fpga", ("leaf_fpga.sv", "mid_fpga.sv", "top.sv")),
         ("verif", ("leaf_verify.sv", "mid_verify.sv", "top.sv")),
         ("sim", ("leaf_verify.sv", "mid_verify.sv", "top.sv", "tb_top.sv")),
     ],
 )
-def test_usage_propagates_through_transitive_rtl_dependencies(
+def test_root_target_flag_reaches_transitive_exports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expected: tuple[str, ...]
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -1705,7 +1700,12 @@ filesets:
   fpga: {{files: [{name}_fpga.sv]}}
   verif: {{files: [{name}_verify.sv]}}
 targets:
-  synth: {{filesets: [rtl]}}
+  export:
+    select:
+      flags.target:
+        synth: {{filesets: [rtl]}}
+        fpga: {{filesets: [fpga]}}
+        default: {{filesets: [verif]}}
   fpga: {{filesets: [fpga]}}
 """,
                 f"{name}_synth.sv": f"module {name}; endmodule",
@@ -1714,15 +1714,6 @@ targets:
                 f"tb/tb_{name}.sv": f"module tb_{name}; endmodule",
             },
         )
-        with (root / "sources.yaml").open("a") as manifest:
-            if name == "mid":
-                manifest.write("  verif: {filesets: [verif]}\n  lint: {filesets: [verif]}\n")
-                manifest.write(
-                    "  board: {filesets: [verif], dependency_targets: {ip.leaf: fpga}}\n"
-                )
-            else:
-                manifest.write("  verif: {filesets: [verif]}\n")
-                manifest.write("  lint: {filesets: [fpga]}\n")
         workspace.add(root)
     monkeypatch.chdir(workspace.path.parent)
     root = tmp_path / "top"
@@ -1771,7 +1762,7 @@ filesets:
   rtl: [base.sv]
   board: [board.sv]
 targets:
-  synth: {filesets: [rtl]}
+  export: {filesets: [rtl]}
   fpga: {filesets: [board]}
 """,
             "base.sv": "module leaf; endmodule\n",
@@ -1782,69 +1773,62 @@ targets:
     for name in ("left", "right"):
         project = tmp_path / name
         write_rtl_recipe(project, Ref(f"ip.{name}/1.0"), '    requires = ("ip.leaf/1.0",)\n')
-        (project / "sources.yaml").write_text("targets: {synth: {}, fpga: {}}\n")
+        (project / "sources.yaml").write_text("targets: {export: {}, synth: {}, fpga: {}}\n")
         workspace.add(project)
     monkeypatch.chdir(workspace.path.parent)
     return catalog, tmp_path / "root"
 
 
 @pytest.mark.parametrize("direct", [True, False])
-def test_explicit_root_target_overrides_shared_requests(
-    shared_rtl: tuple[Catalog, Path], caplog: pytest.LogCaptureFixture, *, direct: bool
+def test_root_flags_reach_shared_exports_once(
+    shared_rtl: tuple[Catalog, Path], *, direct: bool
 ) -> None:
     catalog, root = shared_rtl
-    deps: tuple[str, ...] = ("ip.left/1.0", "ip.right/1.0")
-    if direct:
-        deps += ("ip.leaf/1.0",)
+    deps = ("ip.left/1.0", "ip.right/1.0") + (("ip.leaf/1.0",) if direct else ())
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), f"    requires = {deps!r}\n")
-    (root.parent / "left/sources.yaml").write_text(
-        "targets: {synth: {dependency_targets: {ip.leaf: custom}}}\n"
-    )
-    (root / "sources.yaml").write_text("targets: {synth: {dependency_targets: {ip.leaf: fpga}}}\n")
-    inputs = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
-    assert inputs.files == (root.parent / "leaf/board.sv",)
-    assert "selects RTL target 'fpga' for ip.leaf/1.0" in caplog.text
-    assert "ip.left/1.0 requested 'custom'" in caplog.text
-    assert "ip.right/1.0 requested 'synth'" in caplog.text
-
-
-def test_root_override_is_scoped_to_selected_target_and_requires_a_declared_target(
-    shared_rtl: tuple[Catalog, Path], caplog: pytest.LogCaptureFixture
-) -> None:
-    catalog, root = shared_rtl
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.left/1.0",)\n')
+    (root.parent / "leaf/sources.yaml").write_text("""\
+filesets:
+  rtl:
+    select:
+      flags.model:
+        fpga: [board.sv]
+        default: [base.sv]
+targets:
+  export: [rtl]
+""")
+    (root.parent / "left/sources.yaml").write_text("""\
+scripts:
+  private: {cmd: [false_command]}
+targets:
+  export:
+    hooks: {pre_run: [private]}
+    flags: {model: wrong, trace: true}
+    select:
+      flags.trace:
+        "true": {defines: [TRACE]}
+        default: {}
+""")
     (root / "sources.yaml").write_text("""\
 targets:
-  synth: {}
-  custom: {dependency_targets: {ip.left: synth, ip.leaf: verif}}
-  board: {dependency_targets: {ip.left: fpga}}
+  sim: {flags: {model: fpga, trace: true}}
+  lint: {}
 """)
     recipe = locked_recipe(catalog, path)
-    ordinary = rtl.source_list(catalog, recipe, target="synth")
-    assert ordinary.files == (root.parent / "leaf/base.sv",)
-    board = rtl.source_list(catalog, recipe, target="board")
-    assert board.files == (root.parent / "leaf/board.sv",)
-    assert "selects RTL target" not in caplog.text
-    with pytest.raises(InvalidPackage, match=r"leaf/sources.yaml.*Unknown RTL target 'verif'"):
-        rtl.source_list(catalog, recipe, target="custom")
-
-
-@pytest.mark.parametrize(
-    ("rule", "message"),
-    [
-        ("{ip.unknown: fpga}", "Unknown RTL dependencies"),
-        ("{ip.leaf: unknown}", "Unknown RTL target 'unknown'"),
-        ("true", "valid dictionary"),
-    ],
-)
-def test_invalid_root_dependency_target(
-    shared_rtl: tuple[Catalog, Path], rule: str, message: str
-) -> None:
-    catalog, root = shared_rtl
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.left/1.0",)\n')
-    (root / "sources.yaml").write_text(f"targets:\n  synth:\n    dependency_targets: {rule}\n")
-    with pytest.raises(InvalidPackage, match=message):
-        rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
+    inputs = rtl.source_list(catalog, recipe, target="sim")
+    assert inputs.files == (root.parent / "leaf/board.sv",)
+    assert inputs.defines == ("TRACE",)
+    assert not inputs.hooks
+    default = rtl.source_list(catalog, recipe, target="lint")
+    assert default.files == (root.parent / "leaf/base.sv",)
+    assert not default.defines
+    override = rtl.source_list(
+        catalog, recipe, target="sim", flags={"model": "rtl", "trace": "false"}
+    )
+    assert override.files == default.files
+    assert not override.defines
+    selected = rtl.source_list(catalog, recipe, input_name="ip.left", target="export")
+    assert selected.defines == ("TRACE",)
+    assert selected.files == default.files
 
 
 def test_declared_targets_have_independent_settings() -> None:
@@ -1856,7 +1840,7 @@ def test_declared_targets_have_independent_settings() -> None:
                     "filesets": ["rtl"],
                     "defines": ["BASE"],
                     "tops": ["chip"],
-                    "dependency_targets": {"ip.core": "verif"},
+                    "flags": {"trace": True},
                 },
                 "sim": {"filesets": ["models"]},
                 "custom": {},
@@ -1864,12 +1848,10 @@ def test_declared_targets_have_independent_settings() -> None:
         }
     )
     sim = manifest.select("sim")
-    assert sim.filesets == ("models",)
+    assert sim.definition.filesets == ["models"]
     assert sim.definition.defines == []
     assert sim.definition.tops is None
-    assert sim.definition.dependency_targets == {}
-    assert sim.dependency_default == "verif"
-    assert manifest.select("custom").dependency_default == "custom"
+    assert sim.definition.flags == {}
     with pytest.raises(InvalidPackage, match="Select an RTL target with -t: synth, sim, custom"):
         manifest.select()
     with pytest.raises(InvalidPackage, match="Unknown RTL target 'verif'"):
@@ -1890,41 +1872,17 @@ def test_rejects_target_inheritance(tmp_path: Path) -> None:
         SourcesManifest.load(tmp_path)
 
 
-@pytest.mark.parametrize(
-    ("override", "message"),
-    [
-        ("ip.leaf: unknown", "Unknown RTL target 'unknown'"),
-        ("ip.missing: synth", "Unknown direct RTL dependencies of ip.left/1.0: ip.missing"),
-        ("ip.leaf: fpga", r"Conflicting RTL targets for ip.leaf/1.0:.*requests"),
-    ],
-)
-def test_dependency_target_selection_diagnoses_invalid_graph(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: str, message: str
+def test_missing_export_does_not_fall_back_to_single_local_target(
+    shared_rtl: tuple[Catalog, Path],
 ) -> None:
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    workspace = catalog.workspace(tmp_path / "workspace/conanws.yml")
-    for package in ("leaf", "left", "right"):
-        root = tmp_path / package
-        requirements = "" if package == "leaf" else '    requires = ("ip.leaf/1.0",)\n'
-        write_rtl_recipe(root, Ref(f"ip.{package}/1.0"), requirements)
-        (root / "sources.yaml").write_text("targets: {synth: {}}\n")
-        if package != "leaf":
-            # Keep both incoming requests equal for the unknown-target case.
-            selection = override if package == "left" or "unknown" in override else ""
-            if selection:
-                (root / "sources.yaml").write_text(
-                    f"targets: {{synth: {{dependency_targets: {{{selection}}}}}}}\n"
-                )
-        workspace.add(root)
-    monkeypatch.chdir(workspace.path.parent)
-    path = write_rtl_recipe(
-        tmp_path / "consumer",
-        Ref("ip.top/1.0"),
-        '    requires = ("ip.left/1.0", "ip.right/1.0")\n',
-    )
-    path.with_name("sources.yaml").write_text("targets: {synth: {}}\n")
-    with pytest.raises(InvalidPackage, match=message):
-        rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
+    catalog, root = shared_rtl
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.left/1.0",)\n')
+    (root.parent / "left/sources.yaml").write_text("targets: {synth: {}}\n")
+    (root / "sources.yaml").write_text("targets: {synth: {}}\n")
+    with pytest.raises(
+        InvalidPackage, match=r"ip\.left/1\.0.*left/sources.yaml.*Unknown RTL target 'export'"
+    ):
+        rtl.source_list(catalog, locked_recipe(catalog, path))
 
 
 @pytest.mark.parametrize("library", ["vendor", "vendor/cell.sv"])

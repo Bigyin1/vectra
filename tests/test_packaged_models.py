@@ -43,7 +43,7 @@ def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
   rtl:
     files: [support.sv, '{shared / "stdcells.sv"}']
     incdirs: ['{shared / "include"}']
-targets: {{synth: {{filesets: [rtl]}}}}
+targets: {{export: {{filesets: [rtl]}}}}
 """)
     (rtl / "support.sv").write_text("module support; endmodule\n")
 
@@ -111,7 +111,7 @@ def test_rtl_batches_git_sources_and_packaged_models(
     conan_server: LocalServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, editable: bool
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "inputs")
-    fileset = "filesets: {rtl: [%s]}\ntargets: {synth: {filesets: [rtl]}}\n"
+    fileset = "filesets: {rtl: [%s]}\ntargets: {export: {filesets: [rtl]}}\n"
     soft = env.publish(
         env.package(
             Ref("demo.shared/1.0"),
@@ -181,7 +181,7 @@ def test_packaged_manifest_takes_priority_over_git_for_rtl_input(
         {
             "sources.yaml": "targets: {git_only: {}}\n",
             "rtl/sources.yaml": (
-                "filesets: {rtl: [model.sv]}\ntargets: {sim: {filesets: [rtl]}}\n"
+                "filesets: {rtl: [model.sv]}\ntargets: {export: {filesets: [rtl]}}\n"
             ),
             "rtl/model.sv": "module model; endmodule\n",
         },
@@ -191,9 +191,7 @@ def test_packaged_manifest_takes_priority_over_git_for_rtl_input(
     published = catalog.publish(catalog.read_recipe(path))
     consumer = tmp_path / "consumer"
     recipe = write_rtl_recipe(consumer, Ref("chip/1.0"), "    requires = 'models/1.0'\n")
-    (consumer / "sources.yaml").write_text(
-        "targets: {check: {dependency_targets: {models: sim}}}\n"
-    )
+    (consumer / "sources.yaml").write_text("targets: {check: {}}\n")
     project = locked_recipe(catalog, recipe)
     packaged = catalog.get(published.ref).files["rtl/sources.yaml"].parent
     _check_model_root(catalog, project, packaged)
@@ -389,7 +387,7 @@ def _publish_designware(catalog: Catalog, directory: Path, *, track_sources: boo
         {
             manifest: (
                 "filesets:\n  rtl:\n    vlibs: ['${VECTRA_TEST_EDA_HOME}/models']\n"
-                "targets: {synth: {filesets: [rtl]}}\n"
+                "targets: {export: [rtl], synth: {filesets: [rtl]}}\n"
             )
         },
     )
@@ -469,7 +467,7 @@ def _publish_generated_rtl(catalog: Catalog, producer: Path) -> None:
   rtl:
     files: ['${PACKAGE_ROOT}/generated/*.sv', core.sv]
     incdirs: ['${PACKAGE_ROOT}/generated/include']
-targets: {synth: {filesets: [rtl]}}
+targets: {export: {filesets: [rtl]}}
 """,
         },
     )

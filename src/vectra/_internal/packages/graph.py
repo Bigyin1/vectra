@@ -8,8 +8,6 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ...api import PackageRecipe
-from .. import PACKAGED_SOURCES_MANIFEST
 from ..conan.graph import host_inputs, host_nodes, validate_graph, validate_root
 from ..conan.types import NativeGraph, NativePackage, NativeRequirement, resolved_options
 from ..errors import InvalidPackage
@@ -37,18 +35,8 @@ class Dependency:
         return artifact_root(self.package, self.record)
 
     def source_directory(self) -> Path | None:
-        """Prefer the installed RTL manifest over the recipe's source checkout."""
+        """Return the recipe directory in the workspace or source checkout."""
         record = self.record
-        if "rtl" in record.pkg_types:
-            manifest = record.files.get(PACKAGED_SOURCES_MANIFEST)
-            if manifest is not None:
-                return manifest.parent.resolve()
-            if (
-                record.is_editable
-                and isinstance(self.package, PackageRecipe)
-                and not self.package.track_sources
-            ):
-                return None
         if record.source is None:
             return None
         if record.is_editable:
@@ -58,7 +46,7 @@ class Dependency:
 
 
 class Graph:
-    """Index installed inputs and RTL metadata in Conan host order."""
+    """Index installed inputs and package metadata in Conan host order."""
 
     def __init__(
         self,
