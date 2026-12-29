@@ -6,7 +6,7 @@ import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Literal, TypeVar
+from typing import Annotated, TypeVar
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 
@@ -19,7 +19,11 @@ TopName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 class FileAttributes(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    file_type: Literal["systemVerilogSource", "verilogSource"] | None = None
+    file_type: Annotated[str, StringConstraints(pattern=r"^\S+$")] | None = Field(
+        default=None,
+        description="EDAM file type. Accepted values depend on the tool.",
+        examples=["verilogSource", "systemVerilogSource", "vhdlSource", "tclSource", "SDC", "xdc"],
+    )
     is_include_file: bool = False
     include_path: Name | None = None
 
@@ -143,7 +147,7 @@ def resolve_fileset(
             paths.matches([pattern], name=name),
             prune=excluded if definition.blackbox else None,
             headers=attributes.is_include_file,
-            typed=attributes.file_type is not None,
+            file_type=attributes.file_type,
         )
         matches = filtered_paths(paths, candidates, excluded, omitted)
         if attributes.is_include_file:

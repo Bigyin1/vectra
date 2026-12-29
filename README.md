@@ -48,7 +48,7 @@ With multiple targets, select one explicitly, for example
 2. **Prepare the inputs.** Run `vectra install` to write
    [`.vectra/inputs.yaml`](docs/recipes.md#dependency-installation).
    It groups paths by [package type](docs/recipes.md#package-types) and lists
-   dependencies before their consumers. For an RTL dependency, you can also
+   dependencies before their consumers. For a dependency with `sources.yaml`, you can also
    [generate a file list](docs/recipes.md#synthesis-inputs) for a specific target.
 3. **Publish the result.** Run your tools and declare the files or directories
    to share in [`outputs.yaml`](docs/recipes.md#outputsyaml). Run

@@ -6,6 +6,7 @@ export type Artifacts = Record<string, string[] | { directory: string }>;
 export interface Dependency {
     ref: string;
     pkg_types: string[];
+    has_sources_yaml: boolean;
     scope: 'runtime' | 'build' | 'dev' | 'tool' | null;
     options: Record<string, string>;
     editable: boolean;
@@ -93,7 +94,7 @@ export function rtlDependencies(tree: RecipeTree) {
     const inputs = new Map<string, string>();
     function visit(node: Dependency) {
         if (node.scope === 'tool') { return; }
-        if (node.pkg_types.includes('rtl')) { inputs.set(node.ref.split('/')[0], node.ref); }
+        if (node.has_sources_yaml) { inputs.set(node.ref.split('/')[0], node.ref); }
         node.children.forEach(visit);
     }
     tree.root.children.forEach(visit);
@@ -110,14 +111,14 @@ export function recipeActions(tree?: RecipeTree): CommandEntry[] {
         { label: 'Refresh lockfile', icon: 'lock', args: ['lock'] },
     ];
     if (!tree) { return commands; }
-    const isRtl = tree.root.pkg_types.includes('rtl');
-    if (!isRtl && !rtlDependencies(tree).size) {
+    const hasSources = tree.root.has_sources_yaml;
+    if (!hasSources && !rtlDependencies(tree).size) {
         return commands;
     }
     const rtl: CommandEntry[] = [
         { label: 'Export file list', icon: 'list-ordered', args: ['rtl', 'sources'] },
     ];
-    if (isRtl) {
+    if (hasSources) {
         rtl.push({ label: 'Slang', icon: 'checklist', args: ['slang'] });
         for (const [tool, label] of simulators) {
             rtl.push({

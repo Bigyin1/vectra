@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...packages.graph import Graph
 from ...packages.records import Ref
-from ..model import SourceList, SourceOrderBlock
+from ..model import SourceList, SourceOrderBlock, resolved_file_type
 from ..sources.fileset import FileInputs
 from .ordering import order_files
 from .packages import PackageSources
@@ -30,15 +30,15 @@ def _merge_defines(origins: Mapping[str, Ref]) -> tuple[str, ...]:
 
 def _groups(blocks: Iterable[FileInputs]) -> tuple[tuple[SourceOrderBlock, ...], dict[Path, str]]:
     """Assign each file to the first File Set that selected it."""
-    seen: set[Path] = set()
     groups = []
     types: dict[Path, str] = {}
     for block in blocks:
-        files = tuple(path for path in block.files if path not in seen)
-        if files:
-            groups.append(SourceOrderBlock(files, block.name))
-            types.update((p, t) for p, t in block.file_types.items() if p not in seen)
-            seen.update(files)
+        files = tuple(path for path in block.files if path not in types)
+        if not files:
+            continue
+        groups.append(SourceOrderBlock(files, block.name))
+        for path in files:
+            types[path] = resolved_file_type(path, block.file_types)
     return tuple(groups), types
 
 
@@ -82,6 +82,7 @@ def assemble(
     files, packages = order_files(
         groups,
         set(hidden).union(p for block in leaves for p in block.vlibs),
+        file_types=file_types,
         sort_packages=selections[root].manifest.sort_packages,
     )
     libraries = _paths(p for block in blocks for p in block.vlibs)

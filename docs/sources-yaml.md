@@ -1,8 +1,14 @@
-# RTL source lists
+# Source lists with `sources.yaml`
 
 `sources.yaml` groups files into File Sets. Each target picks the sets to
-compile, in order. See the [SoC example](../examples/projects/soc/rtl/sources.yaml)
+include, in order. See the [SoC example](../examples/projects/soc/rtl/sources.yaml)
 and [editor schema](../schemas/sources.schema.json).
+
+This file is optional. A package can publish a different description of
+its inputs as an artifact in [`outputs.yaml`](recipes.md#outputsyaml).
+A consuming script can locate that artifact through `inputs.yaml` and
+interpret it independently. Only `sources.yaml` enables Vectra's built-in
+source list traversal.
 
 ## Targets and File Sets
 
@@ -129,7 +135,13 @@ targets:
 
 ## Dependency targets
 
-Conan resolves packages and versions. Vectra uses each RTL dependency's
+Conan resolves packages and versions. Vectra looks for `sources.yaml` in
+each dependency, regardless of `pkg_types`. A package without that file
+ends the branch for this traversal. Other paths to a shared dependency
+remain available. Select a dependency directly with `--input NAME` to start
+there. A malformed file raises an error.
+
+Vectra uses each participating dependency's
 `export` target, including transitive dependencies. Declare it explicitly
 even for a package with a single target. An empty `export: {}` contributes
 only its dependencies. The root can use any declared target.
@@ -307,11 +319,32 @@ targets:
   `incdirs` precede derived roots within each File Set. Use `incdirs` alone
   for large NFS trees to avoid scanning them.
 - EDAM uses the file's `file_type`, then the File Set default, then the
-  extension. Supported values are `systemVerilogSource` and `verilogSource`.
-  A type also allows files and globs with nonstandard extensions. Directory
-  scans still select only `.sv` and `.v` sources.
-  YAML export preserves overrides in `file_types`. Native `.f` lists and
-  Slang receive paths and include directories without per-file language flags.
+  extension. Vectra infers `systemVerilogSource` for `.sv` and `.svh`, and
+  `verilogSource` for `.v` and `.vh`. For other formats set the type explicitly.
+
+### Scripts and other file types
+
+A `file_type` can be any nonempty string without whitespace. Vectra
+preserves the value in EDAM and in the YAML export's `file_types` map.
+Each tool decides which types it understands.
+
+```yaml
+filesets:
+  design: [rtl]
+  setup: {file_type: tclSource, files: ["scripts/*.tcl"]}
+targets:
+  sim: [design, setup]
+```
+
+Use `vectra rtl sources -t sim --file-type tclSource` to list only the scripts.
+A native `.f` file carries paths without type information. Listing a script
+does not run it. A backend can use it, for example as Xcelium's `-input`.
+
+Directory scans select `.sv` and `.v` by default. A directory with an
+explicit type other than `verilogSource` or `systemVerilogSource` contributes
+all its files with that type. Prefer a glob for a directory with mixed content.
+Only Verilog and SystemVerilog files participate in package ordering and Slang
+checks. Other files retain their positions.
 
 ### Generated RTL alongside Git sources
 
@@ -328,6 +361,7 @@ class Controller(PackageRecipe):
     name = "demo.controller"
     version = "1.0"
     pkg_types = ("rtl",)
+    track_sources = True
     outputs = {"registers": {"directory": "generated"}}
 ```
 

@@ -56,8 +56,6 @@ class SimulationRequest:
 
     def _prepare(self, root: Path, catalog: Catalog) -> Iterator[Path]:
         project = catalog.read_recipe(self.recipe)
-        if "rtl" not in project.pkg_types:
-            raise InvalidPackage("Simulation requires an RTL project")
         data = source_list(
             catalog,
             project,

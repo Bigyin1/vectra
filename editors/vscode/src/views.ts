@@ -79,7 +79,7 @@ export function dependencyItem(node: Dependency, statuses?: ReadonlyMap<string, 
     const item = new Item(node.ref.split('#')[0], icon, children, node.ref);
     item.contextValue = 'vectra.dependency';
     if (!node.scope) { item.contextValue = 'vectra.root'; }
-    else if (node.scope !== 'tool' && node.pkg_types.includes('rtl')) {
+    else if (node.scope !== 'tool' && node.has_sources_yaml) {
         item.contextValue = 'vectra.rtlDependency';
     }
     const status = node.scope && !node.editable && statuses?.get(node.ref)?.label;
@@ -112,7 +112,7 @@ function commandItem(entry: CommandEntry, parents: string[]): Item {
 }
 
 function settingsItems(tree: RecipeTree, launch: Launch, targets?: Targets) {
-    const rtl = tree.root.pkg_types.includes('rtl');
+    const rtl = tree.root.has_sources_yaml;
     const toggle = (label: string, value: boolean | undefined, command: string) => {
         const item = new Item(label, value ? 'check' : 'circle-outline').onClick(command);
         item.description = value ? 'On' : 'Off';

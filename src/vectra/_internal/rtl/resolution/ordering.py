@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import replace
 from itertools import groupby
 from pathlib import Path
 
 from ...errors import InvalidPackage
-from ..model import SourceList, SourceOrderBlock
+from ..model import HDL_TYPES, SourceList, SourceOrderBlock
 
 log = logging.getLogger("vectra.rtl.ordering")
 
@@ -91,6 +92,7 @@ def order_files(
     groups: tuple[SourceOrderBlock, ...],
     hidden: set[Path],
     *,
+    file_types: Mapping[Path, str],
     sort_packages: bool,
 ) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     """Index declarations even when preserving manual order."""
@@ -98,15 +100,19 @@ def order_files(
     inventory: list[Path] = []
     for block in groups:
         group = block.files
+        hdl = tuple(p for p in group if p not in file_types or file_types[p] in HDL_TYPES)
         packages = {}
-        for path in group:
+        for path in hdl:
             if hidden and (path in hidden or not hidden.isdisjoint(path.parents)):
                 continue
             names, imports = _scan(path, imports_needed=sort_packages)
             if names:
                 packages[path] = (names, imports)
         if sort_packages and packages:
-            group = tuple(_ordered(group, block.fileset or "<inputs>", packages))
+            ordered = iter(_ordered(hdl, block.fileset or "<inputs>", packages))
+            # Scripts and constraints retain their original positions.
+            movable = set(hdl)
+            group = tuple(next(ordered) if p in movable else p for p in group)
         files.extend(group)
         inventory.extend(path for path in group if path in packages)
     return tuple(files), tuple(inventory)
@@ -119,5 +125,7 @@ def sort_packages(sources: SourceList) -> SourceList:
         SourceOrderBlock(tuple(paths), block.fileset if block else "")
         for block, paths in groupby(sources.files, key=owners.get)
     )
-    files, packages = order_files(groups, set(sources.blackbox_files), sort_packages=True)
+    files, packages = order_files(
+        groups, set(sources.blackbox_files), file_types=sources.file_types, sort_packages=True
+    )
     return replace(sources, files=files, package_files=packages)

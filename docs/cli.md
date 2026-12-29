@@ -6,7 +6,7 @@ Put global options before the command. For example,
 logs the preparation and elaboration steps. Use `--file-links` or
 `--no-file-links` to override automatic file URLs when logging to a file.
 
-For `rtl sources` and `slang`, use `-t NAME` when the selected RTL input
+For `rtl sources` and `slang`, use `-t NAME` when the selected input
 declares multiple targets. A single target is selected automatically.
 Shell completion lists only targets declared in the local source manifest.
 With `--input` it skips target and top suggestions to avoid fetching dependencies.
@@ -20,15 +20,19 @@ With `--input` it skips target and top suggestions to avoid fetching dependencie
 | `vectra install` | Write [`inputs.yaml`](recipes.md#dependency-installation) without generating RTL file lists. Use `--output-dir` to change the directory. |
 | `vectra rtl targets --json` | List local targets and tops without installing inputs. |
 | `vectra rtl sources -t synth -o sources.f` | Write the file list. Omit `-o` for stdout or use `--format yaml` for scripts. |
-| `vectra rtl sources --input demo.soc -t synth -o soc.f` | Select a direct or transitive RTL input with the consumer's Conan options. |
+| `vectra rtl sources --input demo.soc -t synth -o soc.f` | Select a direct or transitive input with `sources.yaml` using the consumer's Conan options. |
+| `vectra rtl sources -t sim --file-type tclSource` | List only Tcl sources. Repeat `--file-type` to select several types in source order. |
 | `vectra --remote NAME publish` | Publish the checkout or prepared files. |
 
 The [VS Code extension](../editors/vscode/README.md) uses `vectra tree --json`
 from the selected recipe directory. The result contains `output_manifest` (a declared
 filename or null) and a `root` node. The extension enables RTL commands
-when `root.pkg_types` includes `rtl`.
-Nodes expose `ref`, `pkg_types`, `options`, `scope`, `editable`, `repeated`, `artifacts` and
+when `root.has_sources_yaml` is true.
+Nodes expose `ref`, `pkg_types`, `has_sources_yaml`, `options`, `scope`, `editable`, `repeated`, `artifacts` and
 `children`. Shared subtrees appear once. Add `--dev` to include test inputs.
+For published dependencies, `has_sources_yaml` reflects the producer's
+recipe metadata. Older releases without the marker can still be selected
+with `--input` if their checkout or package contains `sources.yaml`.
 
 `vectra requirements REF --json` returns the resolved recipe `ref`, its
 published `pkg_types`, `requires` and `artifacts`. Pass a reference with a revision to follow a

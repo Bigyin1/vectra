@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from rich.text import Text
 from rich.tree import Tree
@@ -19,6 +20,7 @@ from .._internal.conan.types import (
 from .._internal.packages.artifacts import ArtifactRoles
 from .._internal.packages.recipe import read_artifacts
 from .._internal.packages.records import package_types
+from .._internal.rtl.discovery import local_manifest
 from ..api import PackageRecipe
 
 
@@ -29,6 +31,7 @@ class PackageNode:
     scope: str | None = None
     editable: bool = False
     pkg_types: tuple[str, ...] = ()
+    has_sources_yaml: bool = False
     repeated: bool = False
     artifacts: ArtifactRoles = field(default_factory=dict)
     children: list[PackageNode] = field(default_factory=list)
@@ -49,11 +52,11 @@ class PackageNode:
         return tree
 
 
-def _node_types(node: NativeNode, recipe: PackageRecipe) -> tuple[str, ...]:
+def _node_metadata(node: NativeNode, recipe: PackageRecipe) -> tuple[tuple[str, ...], bool]:
     metadata = (recipe.conan_data or {}).get("vectra")
     if node.recipe != "Editable" and isinstance(metadata, dict):
-        return package_types(metadata.get("pkg_types"))
-    return recipe._package_types
+        return package_types(metadata.get("pkg_types")), metadata.get("has_sources_yaml") is True
+    return recipe._package_types, local_manifest(Path(recipe.recipe_folder)).is_file()
 
 
 def _published_artifacts(
@@ -69,14 +72,18 @@ def dependency_tree(graph: NativeGraph, *, include_artifacts: bool = False) -> P
     """Expand each shared subtree once without loading package contents."""
     expanded: dict[str, bool] = {}
     editable = {node.ref for node in graph.nodes if node.recipe == "Editable"}
-    pkg_types = {
-        node.ref: _node_types(node, node.conanfile)
+    metadata = {
+        node.ref: _node_metadata(node, node.conanfile)
         for node in graph.nodes
         if isinstance(node.conanfile, PackageRecipe)
     }
     consumer = graph.root.conanfile
+    types, has_sources = metadata.get(consumer.ref, ((), False))
     root = PackageNode(
-        str(consumer.ref), resolved_options(consumer), pkg_types=pkg_types.get(consumer.ref, ())
+        str(consumer.ref),
+        resolved_options(consumer),
+        pkg_types=types,
+        has_sources_yaml=has_sources,
     )
 
     artifacts: dict[str, ArtifactRoles] = {}
@@ -86,15 +93,17 @@ def dependency_tree(graph: NativeGraph, *, include_artifacts: bool = False) -> P
     ) -> None:
         for edge, package in sorted(children, key=lambda pair: str(pair[1].ref)):
             ref = package.ref.repr_notime()
+            kinds, available = metadata.get(package.ref, ((), False))
             node = PackageNode(
                 ref,
                 resolved_options(package),
                 scope=input_scope(edge),
                 editable=package.ref in editable,
-                pkg_types=pkg_types.get(package.ref, ()),
+                pkg_types=kinds,
+                has_sources_yaml=available,
             )
             branch.children.append(node)
-            if include_artifacts and not node.editable and package.ref in pkg_types:
+            if include_artifacts and not node.editable and package.ref in metadata:
                 node.artifacts = _published_artifacts(package, ref, artifacts)
             if edge.build:
                 continue

@@ -237,10 +237,49 @@ targets:
             "Unknown File Sets",
         ),
         ("filesets: {rtl: [{a.v: {}, b.v: {}}]}\ntargets: {sim: [rtl]}", "at most 1"),
-        ("filesets: {rtl: {file_type: bogus}}\ntargets: {sim: [rtl]}", "file_type"),
+        ("filesets: {rtl: {file_type: 'bad type'}}\ntargets: {sim: [rtl]}", "file_type"),
     ],
 )
 def test_bad_sources(tmp_path: Path, manifest: str, message: str) -> None:
     (tmp_path / "sources.yaml").write_text(manifest)
     with pytest.raises(InvalidPackage, match=message):
         SourcesManifest.load(tmp_path)
+
+
+def test_only_hdl_files_are_reordered_and_checked(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.mix/1.0"), "    pkg_types = ('scripts',)\n")
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  mixed:
+    files:
+      - top.sv
+      - run.tcl: {file_type: tclSource}
+      - types.sv
+      - scripts: {file_type: privateScript}
+targets:
+  sim: {filesets: [mixed], tops: [top], defines: [SIM]}
+""",
+            "top.sv": "module top; import types::*; endmodule",
+            "run.tcl": "package fake; endpackage",
+            "types.sv": "package types; endpackage",
+            "scripts/check.py": "print('check')",
+        },
+    )
+    catalog = Catalog(configured_home(tmp_path / "home"))
+    sources = source_list(catalog, locked_recipe(catalog, path))
+    assert [f.name for f in sources.files] == ["types.sv", "run.tcl", "top.sv", "check.py"]
+    assert sources.package_files == (root / "types.sv",)
+    scripts = sources.select_types("privateScript", "tclSource")
+    assert scripts.files == (root / "run.tcl", root / "scripts/check.py")
+    assert not scripts.defines and not scripts.tops
+    assert [f["file_type"] for f in to_edam(sources, top="top")["files"]] == [
+        "systemVerilogSource",
+        "tclSource",
+        "systemVerilogSource",
+        "privateScript",
+    ]
+    assert run_slang(sources)

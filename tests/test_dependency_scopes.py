@@ -9,6 +9,7 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 from typer.testing import CliRunner
 
+from tests.fixture_git import git_repository, git_upstream
 from tests.fixture_publication import create_lockfile as editable_lock
 from tests.helpers import write_rtl_recipe
 from tests.operation_trace import trace_operations
@@ -327,9 +328,21 @@ def test_rtl_targets_follow_the_consumer_graph_without_an_inputs_file(
         app, ["--conan-home", str(reader._client.home), *args, "demo.vip", "--recipe", str(recipe)]
     )
     assert missing.exit_code == 1
-    assert "Expected one RTL input named demo.vip, found 0" in missing.output
+    assert "Expected one input named demo.vip, found 0" in missing.output
     vip = json.loads(_command(reader, recipe, *args, "demo.vip", "--dev"))
     assert vip["targets"] == {"export": []}
+
+
+def test_invalid_dependency_sources_yaml_fails_instead_of_stopping_traversal(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _rtl(env, "broken", manifest="targets: [")
+    project = _stage(env, "report", "    requires = 'demo.broken/1.0'\n")
+    (project.parent / "sources.yaml").write_text("targets: {report: {}}\n")
+    reader = env.new_catalog()
+    with pytest.raises(InvalidPackage, match=r"Invalid source manifest .*sources\.yaml"):
+        source_list(reader, reader.read_recipe(project))
 
 
 def test_rtl_input_through_non_rtl_package_keeps_its_own_subtree(
@@ -357,6 +370,11 @@ def test_rtl_input_through_non_rtl_package_keeps_its_own_subtree(
         "demo.core": False,
         "demo.other": True,
     }
+    (project.parent / "sources.yaml").write_text("targets: {report: {}}\n")
+    implicit = _command(reader, project, "rtl", "sources")
+    assert {Path(p).name for p in implicit.splitlines()} == {"other.sv", "base.sv"}
+    with pytest.raises(InvalidPackage, match=r"demo\.bundle.*no sources\.yaml"):
+        source_list(reader, reader.read_recipe(project), input_name="demo.bundle")
     files = _command(reader, project, "rtl", "sources", "--input", "demo.core")
     assert [Path(path).name for path in files.splitlines()] == ["base.sv", "core.sv"]
 
@@ -579,3 +597,45 @@ def test_lock_checks_versions_shared_by_runtime_and_dev(
     assert len(client.graph(top).nodes) == 2
     with pytest.raises(CatalogError, match=r"demo\.common"):
         env.catalog.lock(top)
+
+
+@pytest.mark.parametrize("track", [True, False], ids=["git", "package"])
+def test_script_package_is_discoverable_without_rtl_type(
+    conan_server: LocalServer, tmp_path: Path, *, track: bool
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    scripts = write_rtl_recipe(
+        env.root / "scripts",
+        Ref("demo.scripts/1.0"),
+        f"    pkg_types = ('scripts',)\n    track_sources = {track}\n"
+        + ("" if track else "    outputs = {'setup': 'setup.tcl'}\n"),
+    )
+    env.catalog.lock(scripts)
+    (scripts.parent / "setup.tcl").write_text("puts setup\n")
+    (scripts.parent / "sources.yaml").write_text(
+        "filesets: {scripts: {file_type: tclSource, files: [setup.tcl]}}\n"
+        "targets: {export: [scripts]}\n"
+    )
+    if track:
+        git_upstream(git_repository(scripts.parent), tmp_path / "origin.git")
+    env.catalog.publish(env.catalog.read_recipe(scripts))
+    project = _stage(env, "report", "    requires = 'demo.scripts/1.0'\n")
+    (project.parent / "sources.yaml").write_text(
+        "filesets: {design: [tb.sv]}\ntargets: {sim: {filesets: [design], tops: [tb]}}\n"
+    )
+    (project.parent / "tb.sv").write_text("module tb; endmodule\n")
+    reader = env.new_catalog()
+    with trace_operations() as trace:
+        tree = json.loads(_command(reader, project, "tree", "--json"))["root"]
+    assert tree["has_sources_yaml"] and tree["children"][0]["has_sources_yaml"]
+    assert trace.package_downloads == trace.source_clones == 0
+    data = yaml.safe_load(_command(reader, project, "rtl", "sources", "--format", "yaml"))
+    setup, tb = data["files"]
+    assert data["file_types"] == {setup: "tclSource", tb: "systemVerilogSource"}
+    assert Path(setup).read_text() == "puts setup\n"
+    assert _command(reader, project, "rtl", "sources", "--file-type", "tclSource") == setup
+    assert _command(reader, project, "rtl", "sources", "--input", "demo.scripts") == setup
+    assert _command(reader, project, "rtl", "targets", "--input", "demo.scripts") == "export"
+    assert _command(reader, project, "slang") == "Slang check passed"
+    folder = Path(_command(reader, project, "xcelium", "sim", "--setup-only"))
+    assert f"-input\n{setup}" in (folder / "xrun.f").read_text()

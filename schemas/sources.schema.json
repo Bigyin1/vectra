@@ -6,10 +6,7 @@
         "file_type": {
           "anyOf": [
             {
-              "enum": [
-                "systemVerilogSource",
-                "verilogSource"
-              ],
+              "pattern": "^\\S+$",
               "type": "string"
             },
             {
@@ -17,6 +14,15 @@
             }
           ],
           "default": null,
+          "description": "EDAM file type. Accepted values depend on the tool.",
+          "examples": [
+            "verilogSource",
+            "systemVerilogSource",
+            "vhdlSource",
+            "tclSource",
+            "SDC",
+            "xdc"
+          ],
           "title": "File Type"
         },
         "include_path": {
@@ -125,10 +131,7 @@
         "file_type": {
           "anyOf": [
             {
-              "enum": [
-                "systemVerilogSource",
-                "verilogSource"
-              ],
+              "pattern": "^\\S+$",
               "type": "string"
             },
             {
@@ -136,6 +139,15 @@
             }
           ],
           "default": null,
+          "description": "EDAM file type. Accepted values depend on the tool.",
+          "examples": [
+            "verilogSource",
+            "systemVerilogSource",
+            "vhdlSource",
+            "tclSource",
+            "SDC",
+            "xdc"
+          ],
           "title": "File Type"
         },
         "files": {

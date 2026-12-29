@@ -5,10 +5,11 @@ const {isListings, isRemotes, isRequirements, isTargets, isTree} = require('../o
 test('invalid nested dependencies and artifact roles fail at the CLI boundary', () => {
     const node = {
         ref: 'board/1', scope: null, options: {mode: 'fast'}, editable: false,
-        repeated: false, children: [], pkg_types: ['rtl'], artifacts: {rtl: {directory: 'rtl'}},
+        repeated: false, has_sources_yaml: true, children: [], pkg_types: ['rtl'], artifacts: {rtl: {directory: 'rtl'}},
     };
     const tree = child => ({output_manifest: null, root: {...node, children: [child]}});
     assert.ok(isTree(tree({...node, scope: 'build'})));
+    assert.equal(isTree(tree({...node, has_sources_yaml: 'false'})), false);
     assert.equal(isTree(tree({...node, children: [null]})), false);
     assert.equal(isTree(tree({...node, options: {mode: 42}})), false);
     assert.equal(isRequirements({...node, requires: [], artifacts: {rtl: [null]}}), false);

@@ -22,10 +22,10 @@ Install the CLI from the same checkout as the extension.
   Open the recipe, lockfile, source manifest, declared output manifest or
   generated inputs. Use **Refresh lockfile** to create a missing lockfile.
   **Install inputs** runs Vectra in a VS Code task. Expand **Commands → RTL**
-  to export a file list or run Slang. Expand **Xcelium** or **VCS** for **Sim**,
+  for a recipe with `sources.yaml` to export a file list or run Slang. Expand **Xcelium** or **VCS** for **Sim**,
   **Elab** and **GUI**. The play button follows the same menu.
 - **Dependencies** shows the resolved tree. Hover to see complete references.
-  Right-click a direct or transitive RTL input and choose **Export RTL File List…**
+  Right-click a direct or transitive input with `sources.yaml` and choose **Export RTL File List…**
   to save its `.f` file. The picker resolves the input through Conan using
   the selected recipe's lockfile and **Dev inputs** setting. This can fetch
   missing packages and sources. If the revision changed, refresh the tree.

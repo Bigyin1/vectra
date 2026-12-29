@@ -16,6 +16,7 @@ function artifacts(value: unknown): value is Artifacts {
 
 function dependency(value: unknown): value is Dependency {
     return record(value) && typeof value.ref === 'string' && strings(value.pkg_types) &&
+        typeof value.has_sources_yaml === 'boolean' &&
         (value.scope === null || value.scope === 'runtime' || value.scope === 'build' ||
             value.scope === 'dev' || value.scope === 'tool') &&
         typeof value.editable === 'boolean' && typeof value.repeated === 'boolean' &&

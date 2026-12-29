@@ -15,12 +15,13 @@ from pathlib import Path
 from pathspec import PathSpec, Pattern
 from pathspec.patterns.gitignore.basic import GitIgnoreBasicPattern
 
-from ... import SOURCES_MANIFEST
 from ...errors import InvalidPackage
+from ..discovery import SOURCES_MANIFEST
+from ..model import HDL_FILE_TYPES, HDL_TYPES
 from .gitignore import ignored_paths
 
 HDL_SUFFIXES = {".sv", ".v"}
-COMPILED_SUFFIXES = HDL_SUFFIXES | {".svh", ".vh"}
+COMPILED_SUFFIXES = frozenset(HDL_FILE_TYPES)
 HEADER_SUFFIXES = {".svh", ".vh", ".h"}
 PACKAGE_ROOT = "${PACKAGE_ROOT}"
 ENVIRONMENT_NAME = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -77,16 +78,20 @@ def source_candidates(
     *,
     prune: PathSpec[Pattern] | None,
     headers: bool,
-    typed: bool,
+    file_type: str | None,
 ) -> Iterable[_PathMatch]:
     for addition in additions:
         path = addition.path
         if path.is_dir():
             ignored = frozenset() if addition.packaged else paths.ignored
-            files = sorted(paths.hdl_files(path, prune, ignored, headers=headers))
+            files = sorted(
+                paths.directory_files(path, prune, ignored, headers=headers, file_type=file_type)
+            )
             yield from (replace(addition, path=file, explicit=False) for file in files)
         elif addition.explicit or addition.packaged or _kept(path, paths.ignored):
-            if path.is_file() and (headers or typed or path.suffix.lower() in COMPILED_SUFFIXES):
+            if path.is_file() and (
+                headers or file_type or path.suffix.lower() in COMPILED_SUFFIXES
+            ):
                 yield addition
 
 
@@ -171,13 +176,22 @@ class SourcePaths:
             pending.extend(directory.children)
             yield parent, directory.files
 
-    def hdl_files(
-        self, root: Path, prune: PathSpec[Pattern] | None, ignored: Set[Path], *, headers: bool
+    def directory_files(
+        self,
+        root: Path,
+        prune: PathSpec[Pattern] | None,
+        ignored: Set[Path],
+        *,
+        headers: bool,
+        file_type: str | None,
     ) -> Iterable[Path]:
         suffixes = HEADER_SUFFIXES if headers else HDL_SUFFIXES
+        typed = not headers and file_type is not None and file_type not in HDL_TYPES
         for parent, files in self._walk(root, ignored, prune):
             for name in files:
-                if Path(name).suffix.lower() in suffixes and parent / name not in ignored:
+                if (
+                    typed or Path(name).suffix.lower() in suffixes
+                ) and parent / name not in ignored:
                     yield parent / name
 
     def exclusions(self, entries: Iterable[str]) -> PathSpec[Pattern] | None:

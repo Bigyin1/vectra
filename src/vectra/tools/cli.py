@@ -9,10 +9,8 @@ from typing import Annotated
 import typer
 from rich.console import Console
 
-from .._internal.errors import InvalidPackage
 from .._internal.packages.catalog import Catalog
 from .._internal.rtl.inputs import source_list
-from ..api import PackageRecipe
 from ._completion import RtlTarget, RtlTop
 from ._init import RtlInitContext, initialize_project
 from ._options import (
@@ -87,13 +85,6 @@ def add_lock_command(
             typer.echo(catalog.lock(path, update=update))
 
 
-def _rtl_recipe(catalog: Catalog, path: Path) -> PackageRecipe:
-    recipe = catalog.read_recipe(path)
-    if "rtl" not in recipe.pkg_types:
-        raise InvalidPackage(f"{path} must declare 'rtl' in pkg_types")
-    return recipe
-
-
 def add_slang_command(
     app: typer.Typer,
     *,
@@ -124,7 +115,7 @@ def add_slang_command(
             catalog = catalog_factory(ctx)
             inputs = source_list(
                 catalog,
-                _rtl_recipe(catalog, path),
+                catalog.read_recipe(path),
                 top,
                 target=target,
                 flags={**parse_flags(flags), "tool": "slang"},

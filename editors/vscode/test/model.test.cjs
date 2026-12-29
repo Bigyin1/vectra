@@ -29,16 +29,16 @@ test('versions keep distinct references and sort numerically within each package
     assert.throws(() => groupVersions({office: {error: 'offline'}}), /office: offline/);
 });
 
-test('actions follow the selected recipe and distinguish RTL from tool inputs', () => {
-    const commands = (pkg_types, children = []) => recipeActions({root: {pkg_types, children}});
+test('actions follow manifests independently of package types and skip tool inputs', () => {
+    const commands = (pkg_types, children = [], has_sources_yaml = false) => recipeActions({root: {pkg_types, children, has_sources_yaml}});
     const labels = entries => entries.map(entry => entry.label);
-    assert.deepEqual(labels(commands(['netlist'], [{scope: 'tool', pkg_types: ['rtl', 'soft-ip']}])),
+    assert.deepEqual(labels(commands(['netlist'], [{scope: 'tool', has_sources_yaml: true, pkg_types: ['rtl', 'soft-ip']}])),
         ['Install inputs', 'Refresh lockfile']);
-    assert.deepEqual(labels(commands(['netlist'], [{scope: 'runtime', pkg_types: ['pnr'], children: []}])),
+    assert.deepEqual(labels(commands(['netlist'], [{scope: 'runtime', pkg_types: ['rtl'], has_sources_yaml: false, children: []}])),
         ['Install inputs', 'Refresh lockfile']);
-    const consumer = commands(['netlist'], [{ref: 'lab.cpu/1.0', scope: 'build', pkg_types: ['rtl', 'hard-macro'], children: []}]);
+    const consumer = commands(['netlist'], [{ref: 'lab.cpu/1.0', scope: 'build', pkg_types: ['scripts'], has_sources_yaml: true, children: []}]);
     assert.deepEqual(consumer[2].children.map(entry => entry.args), [['rtl', 'sources']]);
-    const rtl = commands(['hard-macro', 'rtl']);
+    const rtl = commands(['scripts'], [], true);
     assert.deepEqual(labels(rtl), ['Install inputs', 'Refresh lockfile', 'RTL']);
     const tools = rtl[2].children;
     assert.deepEqual(labels(tools), ['Export file list', 'Slang', 'Xcelium', 'VCS']);
@@ -58,7 +58,7 @@ test('explicit executables take precedence', () => {
 });
 
 test('selectable RTL inputs include shared runtime dependencies once', () => {
-    const core = {ref: 'core/1.0', pkg_types: ['rtl'], scope: 'runtime', children: []};
+    const core = {ref: 'core/1.0', has_sources_yaml: true, pkg_types: ['rtl'], scope: 'runtime', children: []};
     const stage = {pkg_types: ['netlist'], scope: 'build', children: [core]};
     assert.deepEqual([...rtlDependencies({root: {children: [stage, core]}})], [['core', 'core/1.0']]);
     assert.equal(rtlDependencies({root: {children: [stage]}}).get('core'), 'core/1.0');

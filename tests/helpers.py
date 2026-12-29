@@ -101,6 +101,8 @@ def local_record(
 
 def rtl_recipe(ref: Ref, fields: str = "") -> str:
     """Write small standalone recipe declarations for inline RTL fixtures."""
+    if "track_sources =" not in fields:
+        fields = "    track_sources = True\n" + fields
     if "pkg_types =" not in fields:
         fields = "    pkg_types = ('rtl',)\n" + fields
     return (

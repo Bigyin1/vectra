@@ -133,19 +133,20 @@ def sources(  # noqa: PLR0913
     flags: RtlFlags = None,
     input_name: Annotated[
         str | None,
-        typer.Option("--input", help="Conan name of a direct or transitive RTL dependency."),
+        typer.Option("--input", help="Conan name of a dependency with sources.yaml."),
     ] = None,
     output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
     fmt: Annotated[str, typer.Option("--format")] = "f",
+    file_types: Annotated[
+        list[str] | None, typer.Option("--file-type", help="Keep only this file type. Repeatable.")
+    ] = None,
     exclude_macros: bool = False,
     dev: DevOption = False,
 ) -> None:
-    """Export a native file list or YAML for this recipe or an RTL input."""
+    """Export a native file list or YAML for this recipe or a dependency."""
     with command_errors():
         catalog = catalog_for_context(ctx)
         project = catalog.read_recipe(recipe)
-        if input_name is None and "rtl" not in project.pkg_types:
-            raise InvalidPackage("Specify --input NAME to select an RTL input")
         if fmt not in ("yaml", "f"):
             raise InvalidPackage("Choose --format f or yaml")
         data = source_list(
@@ -158,6 +159,8 @@ def sources(  # noqa: PLR0913
             dev=dev,
             exclude_macros=exclude_macros,
         )
+        if file_types:
+            data = data.select_types(*file_types)
         text = as_yaml(data) if fmt == "yaml" else file_list(data)
         if output is None:
             typer.echo(text, nl=False)

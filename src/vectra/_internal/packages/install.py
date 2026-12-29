@@ -8,6 +8,7 @@ import yaml  # type: ignore[import-untyped]
 from ...api import PackageRecipe
 from ..conan.graph import input_scope
 from ..errors import InvalidPackage
+from ..rtl.discovery import packaged_manifest
 from .artifacts import _validate_packaged_name
 from .catalog import Catalog
 from .graph import Dependency
@@ -53,7 +54,9 @@ def _entry(dep: Dependency) -> dict[str, object]:
         "direct": dep.requirement.direct,
         "artifacts": _artifacts(dep),
     }
-    if (source := dep.source_directory()) is not None:
+    if (manifest := packaged_manifest(record.files)) is not None:
+        item["source"] = str(manifest.parent.resolve())
+    elif (source := dep.source_directory()) is not None:
         item["source"] = str(source)
     if record.binary_ref:
         item["binary_ref"] = record.binary_ref

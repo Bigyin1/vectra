@@ -43,7 +43,7 @@ class Recipe(PackageRecipe):
 | `name`, `version` | Required. Together they identify the package, here `demo.cpu.be.result/3.0`. |
 | `pkg_types` | Required. A list or tuple of distinct, nonempty strings without surrounding spaces. |
 | `outputs` | Optional. A path to an output declaration or an inline mapping. Set it explicitly to select artifacts. |
-| `track_sources` | Defaults to `True` for packages with type `rtl` and `False` otherwise. Set it explicitly to override the default. |
+| `track_sources` | Set explicitly when publishing a package with `sources.yaml`. Choose `True` for a Git checkout or `False` to package the list. Otherwise Git tracking is off by default. |
 | `payload` | Optional JSON metadata, including nested objects and arrays. It stays in the published recipe metadata. |
 
 ### Package types
@@ -52,7 +52,8 @@ Each type creates a group in the consumer's `inputs.yaml`. For example,
 `pkg_types = ("rtl", "techlib")` puts the same package and all its artifacts
 in **both** groups. Choose names that make sense to your scripts.
 
-Include `rtl` explicitly to enable RTL commands and source list collection.
+Vectra looks for [`sources.yaml`](sources-yaml.md) to collect source files,
+regardless of the groups you choose.
 The `--exclude-macros` option on `vectra rtl sources` skips `hard-macro` and
 `compiled-memory` branches after installation. Shared inputs reached through
 other branches remain in the file list.
@@ -81,15 +82,17 @@ the selected packages into paths for the current machine.
 
 ### RTL checkout
 
-For Git-backed RTL, keep [`sources.yaml`](sources-yaml.md) alongside the
-recipe. A package that shares only its Git sources can omit `outputs`.
+Put [`sources.yaml`](sources-yaml.md) beside `conanfile.py`. For Git-backed
+sources set `track_sources = True`. A package that shares only its Git sources can omit `outputs`.
 Publish from a clean checkout with the commit available at the configured origin.
 
 - **Git and generated files.** Keep `track_sources = True`, declare generated
   files in `outputs` and refer to them using
   [`${PACKAGE_ROOT}`](sources-yaml.md#generated-rtl-alongside-git-sources).
-- **Packaged RTL.** Set `track_sources = False` and declare the files to
-  package. Vectra automatically includes `rtl/sources.yaml` if present.
+- **Packaged sources.** Set `track_sources = False` and declare the files to
+  package in `outputs`. Vectra includes `sources.yaml` automatically. If the
+  root file is absent, it also recognizes `rtl/sources.yaml` unless `rtl/`
+  contains its own recipe.
   See the [memory](../examples/projects/sram-256x32) and
   [technology library](../examples/projects/techlib) recipes.
 
@@ -198,7 +201,7 @@ the same type, so the first entry in the group need not be the CPU.
 | `pkg_types` | All types declared by the producer. |
 | `scope`, `direct` | The effective scope in this project and whether the project depends on the package directly. |
 | `artifacts` | A mapping from role to a list of local paths. A package with no declared artifacts has `{}`. |
-| `source` | The source directory, when available. For RTL, a packaged `rtl/sources.yaml` takes precedence over the Git checkout. |
+| `source` | The source directory, when available. A packaged `sources.yaml` or `rtl/sources.yaml` takes precedence over the Git checkout. |
 
 Run `vectra install` again without `--dev` in the SoC RTL project. The CPU
 layout disappears from the manifest because it is a dev input. The CPU RTL
@@ -220,7 +223,7 @@ the same layout with `scope: build`.
 ### Synthesis inputs
 
 `vectra install` does not generate RTL file lists or require a `synth` target.
-For an RTL input with a source manifest, select it by package name and target.
+For an input with `sources.yaml`, select it by package name and target.
 
 ```sh
 vectra rtl sources --input demo.soc -t synth -o soc.f
@@ -229,7 +232,7 @@ vectra rtl sources --input demo.soc -t synth -o soc.f
 This command can run before installation. It uses the consumer's locked
 graph and options, with the selected input as the root of the
 [RTL target selection](sources-yaml.md#dependency-targets). You can select
-a transitive RTL input, add `--dev` for development packages or use
+a transitive input, add `--dev` for development packages or use
 `--format yaml` for structured output. Regenerate the list after moving a project.
 
 ### Self-contained RTL package

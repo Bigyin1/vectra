@@ -5,7 +5,7 @@ from pathlib import Path
 from shlex import join
 
 from ...errors import InvalidPackage
-from ..model import SourceList
+from ..model import HDL_TYPES, SourceList
 
 
 def _literal(path: Path) -> str:
@@ -41,6 +41,7 @@ def run_slang(sources: SourceList, *, args: Sequence[str] = ()) -> bool:
     except ImportError as error:
         raise InvalidPackage("Install vectra[slang] to use the slang command") from error
 
+    sources = sources.select_types(*HDL_TYPES)
     if not sources.tops:
         raise InvalidPackage("Slang requires a top. Pass TOP or list tops in sources.yaml.")
     if not sources._ordinary_files:

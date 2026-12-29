@@ -193,7 +193,7 @@ class Explorer {
                 present.push(manifest);
             }
             if (signal.aborted) { return; }
-            if (tree.root.pkg_types.includes('rtl')) {
+            if (tree.root.has_sources_yaml) {
                 try {
                     const { targets } = await client.targets(signal);
                     if (signal.aborted) { return; }
@@ -359,7 +359,7 @@ class Explorer {
     private async configure(field: 'target' | 'top' | 'dev' | 'excludeMacros' | 'setupOnly') {
         const recipe = this.selected;
         if (!recipe) { return this.select(); }
-        if (field !== 'dev' && !this.tree?.root.pkg_types.includes('rtl') &&
+        if (field !== 'dev' && !this.tree?.root.has_sources_yaml &&
             !(field === 'excludeMacros' && this.tree && rtlDependencies(this.tree).size)) {
             return window.showInformationMessage('Select a recipe that supports this RTL setting.');
         }
@@ -367,7 +367,7 @@ class Explorer {
             return this.saveLaunch({ ...this.launch, [field]: !this.launch[field] });
         }
         const targets = this.targets;
-        if (!targets) { throw new Error('Select an RTL recipe with a valid sources.yaml.'); }
+        if (!targets) { throw new Error('Select a recipe with a valid sources.yaml.'); }
         const next = await selectLaunch(this.launch, targets, field);
         if (next && recipe === this.selected && targets === this.targets) {
             await this.saveLaunch(next);
@@ -406,7 +406,7 @@ class Explorer {
         const tool = action.args[0];
         let settings = this.launch;
         let input: string | undefined;
-        if (tool === 'rtl' && tree && (inputRef || !tree.root.pkg_types.includes('rtl'))) {
+        if (tool === 'rtl' && tree && (inputRef || !tree.root.has_sources_yaml)) {
             const choices = rtlDependencies(tree);
             input = inputRef?.split('/')[0] ?? await window.showQuickPick([...choices.keys()], { title: 'Choose an RTL input' });
             if (!input || signal.aborted) { return; }

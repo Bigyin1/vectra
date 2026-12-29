@@ -11,23 +11,24 @@ from conan.errors import ConanException  # type: ignore[import-untyped]
 from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
-from ..._internal import PACKAGED_SOURCES_MANIFEST
 from ..._internal.errors import InvalidPackage
 from ..._internal.log_sections import error_detail
 from ..._internal.packages.records import JSON, Ref, package_types
 from ..._internal.publication.inputs import PackageInput, publication_for, require_publication
+from ..._internal.rtl.discovery import has_sources_yaml, include_manifest
 
 
 class PackageRecipe(ConanFile):  # type: ignore[misc]
     """Declare one Vectra package in a checked-in ``conanfile.py``.
 
-    Declare pkg_types to group installed inputs. Include "rtl" for RTL projects.
+    Declare pkg_types to group installed inputs. A sources.yaml describes source files.
     Each recipe owns its version. Use Conan requires to declare dependencies.
     Set outputs to a mapping of artifact names or the path to a YAML manifest.
     """
 
     outputs: ClassVar[str | Mapping[str, str | Mapping[str, str | bool]] | None] = None
     payload: ClassVar[JSON] = None
+    track_sources: ClassVar[bool | None] = None
     pkg_types: ClassVar[tuple[str, ...] | list[str]] = ()
 
     name: str | None
@@ -37,11 +38,6 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     @property
     def _package_types(self) -> tuple[str, ...]:
         return package_types(self.pkg_types)
-
-    @property
-    def track_sources(self) -> bool:
-        """Track Git by default for RTL. Recipes can override this with a boolean."""
-        return "rtl" in self.pkg_types
 
     def source_variables_hook(self, _root: Path) -> Mapping[str, str]:
         """Provide path variable overrides for this component's source manifest.
@@ -79,8 +75,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             from ..._internal.publication.outputs import collect_outputs
 
             collect_outputs(record, root, self.outputs, editable=editable)
-        if "rtl" in record.pkg_types and not self.track_sources:
-            _include_rtl_manifest(record, root)
+        include_manifest(record, root, track_sources=self.track_sources, editable=editable)
         return record
 
     @property
@@ -107,9 +102,12 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     def export(self) -> None:
         """Write publication metadata directly into Conan's recipe export."""
         publication = require_publication(Path(self.recipe_folder))
+        metadata = publication.metadata.copy()
+        if has_sources_yaml(publication.record):
+            metadata["has_sources_yaml"] = True
         data: dict[str, JSON] = {
             "requires": list(publication.requirements),
-            "vectra": publication.metadata,
+            "vectra": metadata,
         }
         if type(self).options:
             data["configurable"] = True
@@ -145,14 +143,3 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         """Copy the selected output files from their original locations."""
         publication = require_publication(Path(self.recipe_folder))
         publication.copy_files(Path(self.package_folder) / "artifacts")
-
-
-def _include_rtl_manifest(record: PackageInput, root: Path) -> None:
-    name = PACKAGED_SOURCES_MANIFEST
-    path = root / name
-    if name in record.external_names:
-        raise InvalidPackage(f"{name} must be included in the Conan package")
-    if name in record.files and record.files[name].resolve() != path.resolve():
-        raise InvalidPackage(f"Publication must use the declared {name}")
-    if path.is_file():
-        record.files[name] = path

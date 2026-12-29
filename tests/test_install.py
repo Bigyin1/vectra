@@ -167,7 +167,7 @@ def _check_dft_inputs(client: Catalog, dft: Path) -> None:
     assert [cmd[0] for cmd in trace.commands] == ["install"]
     cpu = _cli(client, dft, "rtl", "sources", "--input", "demo.cpu", "-t", "synth")
     assert "cpu.sv" in cpu and "soc.sv" not in cpu
-    with pytest.raises(InvalidPackage, match=r"RTL input named missing"):
+    with pytest.raises(InvalidPackage, match=r"input named missing"):
         source_list(client, client.read_recipe(dft / "conanfile.py"), input_name="missing")
     assert result["tops"] == ["soc"]
     assert "cpu.sv" in {Path(p).name for p in result["files"]}

@@ -20,10 +20,10 @@ from pydantic import (
 from pydantic.json_schema import JsonSchemaValue
 from typing_extensions import Self
 
-from ... import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from ...config import _read_yaml, _UniqueKeyLoader
 from ...errors import InvalidPackage
 from ...log_sections import source_location
+from ..discovery import SOURCES_MANIFEST, local_manifest
 from ..model import Hook, HookPhase
 from .fileset import (
     RESERVED_FLAGS,
@@ -243,15 +243,10 @@ class SourcesManifest(RtlOptions):
             ) from error
 
     @classmethod
-    def local(cls, root: Path, *, track_sources: bool | None = None) -> Self:
+    def local(cls, root: Path) -> Self:
         """Read a working manifest without resolving dependencies or expanding outputs."""
-        packaged = root / PACKAGED_SOURCES_MANIFEST
-        if track_sources is None:
-            # Shell completion has only the recipe path.
-            track_sources = (root / SOURCES_MANIFEST).is_file() or not packaged.is_file()
-        if track_sources:
-            return cls.load(root)
-        return cls.load(packaged.parent, manifest_path=packaged)
+        path = local_manifest(root)
+        return cls.load(path.parent, manifest_path=path)
 
     def select(self, target: str | None = None) -> SelectedTarget:
         """Only an omitted request can select the sole declared target implicitly."""
