@@ -56,7 +56,7 @@ class Explorer {
             commands.registerCommand('vectra.target', guarded(() => this.configure('target'))),
             commands.registerCommand('vectra.top', guarded(() => this.configure('top'))),
             commands.registerCommand('vectra.excludeMacros', guarded(() => this.configure('excludeMacros'))),
-            commands.registerCommand('vectra.generateOnly', guarded(() => this.configure('generateOnly'))),
+            commands.registerCommand('vectra.setupOnly', guarded(() => this.configure('setupOnly'))),
             commands.registerCommand('vectra.exportInput', guarded((item: Item) => this.run(['RTL', 'Export file list'], item.ref))),
             commands.registerCommand('vectra.search', guarded(() => this.search())),
             commands.registerCommand('vectra.versions', guarded((item: Item) => this.search(item.ref))),
@@ -81,7 +81,7 @@ class Explorer {
                 const { type, args } = execution.task.definition;
                 if (type !== 'vectra' || execution.task.source !== 'Vectra' || !Array.isArray(args)) { return; }
                 const tool: unknown = args[0];
-                if (typeof tool === 'string' && isSimulator(tool) && !args.includes('--generate-only') && processId > 1) {
+                if (typeof tool === 'string' && isSimulator(tool) && !args.includes('--setup-only') && processId > 1) {
                     this.simulations.set(execution, processId);
                     this.background(commands.executeCommand('setContext', 'vectra.simulating', true));
                 }
@@ -356,7 +356,7 @@ class Explorer {
         await saved;
     }
 
-    private async configure(field: 'target' | 'top' | 'dev' | 'excludeMacros' | 'generateOnly') {
+    private async configure(field: 'target' | 'top' | 'dev' | 'excludeMacros' | 'setupOnly') {
         const recipe = this.selected;
         if (!recipe) { return this.select(); }
         if (field !== 'dev' && !this.tree?.root.pkg_types.includes('rtl') &&

@@ -78,6 +78,7 @@ def _wait_for(path: Path, cli: subprocess.Popen[str]) -> None:
 @pytest.mark.parametrize(
     ("phase", "signum", "behavior"),
     [
+        ("pre_build", signal.SIGINT, "graceful"),
         ("elab", signal.SIGINT, "graceful"),
         ("sim", signal.SIGTERM, "graceful"),
         ("sim", signal.SIGINT, "repeat"),
@@ -86,6 +87,12 @@ def _wait_for(path: Path, cli: subprocess.Popen[str]) -> None:
 )
 def test_interrupt_simulation_group(tmp_path: Path, phase: str, signum: int, behavior: str) -> None:
     home = _project(tmp_path)
+    if phase == "pre_build":
+        (tmp_path / "sources.yaml").write_text(
+            "scripts: {prepare: {cmd: [xrun, hook]}}\n"
+            "filesets: {tb: [bench.sv]}\n"
+            "targets: {sim: {filesets: [tb], tops: [first], hooks: {pre_build: [prepare]}}}\n"
+        )
     folder = tmp_path / ".vectra/xcelium/sim/first"
     env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", PHASE=phase, BEHAVIOR=behavior)
     script = "from vectra._internal.rtl.tools import runner; from vectra.tools.main import app; "
@@ -139,7 +146,12 @@ def _check_shutdown(folder: Path, signum: int, behavior: str, stderr: str) -> No
 
 @pytest.mark.parametrize(
     "args",
-    [["elab", "--no-build"], ["sim", "--generate-only", "--no-build"], ["gui", "--no-build"]],
+    [
+        ["sim", "--run-only", "--flag", "trace"],
+        ["elab", "--run-only"],
+        ["sim", "--setup-only", "--run-only"],
+        ["gui", "--run-only"],
+    ],
 )
 def test_invalid_reuse(tmp_path: Path, args: list[str]) -> None:
     home = _project(tmp_path)
@@ -148,7 +160,7 @@ def test_invalid_reuse(tmp_path: Path, args: list[str]) -> None:
         ["--conan-home", str(home), "xcelium", *args, "--recipe", str(tmp_path / "conanfile.py")],
     )
     assert result.exit_code != 0
-    assert "--no-build" in Text.from_ansi(result.stderr).plain
+    assert "--run-only" in Text.from_ansi(result.stderr).plain
     assert not (tmp_path / ".vectra/xcelium/sim/first/Makefile").exists()
 
 
@@ -156,7 +168,7 @@ def test_invalid_reuse(tmp_path: Path, args: list[str]) -> None:
 def test_replay_rejects_paths(tmp_path: Path, target: str, top: str) -> None:
     result = CliRunner().invoke(
         app,
-        ["vcs", "sim", "--no-build", "-t", target, top, "--recipe", str(tmp_path / "conanfile.py")],
+        ["vcs", "sim", "--run-only", "-t", target, top, "--recipe", str(tmp_path / "conanfile.py")],
     )
     assert result.exit_code != 0
     assert "Invalid RTL target" in result.stderr or "Expected a simple module name" in result.stderr

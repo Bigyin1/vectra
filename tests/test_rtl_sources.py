@@ -1680,8 +1680,8 @@ targets: {export: [models], verif: {filesets: [models]}}
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [
-        ("board", ("leaf_fpga.sv", "mid_verify.sv", "top.sv", "tb_top.sv")),
-        ("lint", ("leaf_fpga.sv", "mid_verify.sv", "top.sv")),
+        ("board", ("leaf_verify.sv", "mid_verify.sv", "top.sv", "tb_top.sv")),
+        ("lint", ("leaf_verify.sv", "mid_verify.sv", "top.sv")),
         ("synth", ("leaf_synth.sv", "mid_synth.sv", "top.sv")),
         ("fpga", ("leaf_fpga.sv", "mid_fpga.sv", "top.sv")),
         ("verif", ("leaf_verify.sv", "mid_verify.sv", "top.sv")),
@@ -1732,11 +1732,10 @@ filesets:
   testbench: [tb]
 targets:
   board:
-    dependency_targets: {ip.leaf: fpga}
     defines: [TEST]
     filesets: [rtl, testbench]
     tops: [tb_top]
-  lint: {filesets: [rtl], dependency_targets: {ip.leaf: fpga}}
+  lint: {filesets: [rtl]}
   synth: {filesets: [rtl]}
   fpga: {filesets: [rtl]}
   sim: {filesets: [rtl, testbench], tops: [tb_top]}
@@ -1786,62 +1785,55 @@ targets:
 
 
 @pytest.mark.parametrize("direct", [True, False])
-def test_only_root_selects_a_shared_dependency(
+def test_root_flags_reach_shared_exports_once(
     shared_rtl: tuple[Catalog, Path], *, direct: bool
 ) -> None:
     catalog, root = shared_rtl
-    deps: tuple[str, ...] = ("ip.left/1.0", "ip.right/1.0")
-    if direct:
-        deps += ("ip.leaf/1.0",)
+    deps = ("ip.left/1.0", "ip.right/1.0") + (("ip.leaf/1.0",) if direct else ())
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), f"    requires = {deps!r}\n")
-    (root.parent / "left/sources.yaml").write_text(
-        "targets: {export: {dependency_targets: {ip.leaf: custom}}}\n"
-    )
-    (root / "sources.yaml").write_text("targets: {synth: {dependency_targets: {ip.leaf: fpga}}}\n")
-    inputs = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
-    assert inputs.files == (root.parent / "leaf/board.sv",)
-    (root / "sources.yaml").write_text("targets: {synth: {}}\n")
-    default = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
-    assert default.files == (root.parent / "leaf/base.sv",)
-
-
-def test_root_override_is_scoped_to_selected_target_and_requires_a_declared_target(
-    shared_rtl: tuple[Catalog, Path], caplog: pytest.LogCaptureFixture
-) -> None:
-    catalog, root = shared_rtl
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.left/1.0",)\n')
+    (root.parent / "leaf/sources.yaml").write_text("""\
+filesets:
+  rtl:
+    select:
+      flags.model:
+        fpga: [board.sv]
+        default: [base.sv]
+targets:
+  export: [rtl]
+""")
+    (root.parent / "left/sources.yaml").write_text("""\
+scripts:
+  private: {cmd: [false_command]}
+targets:
+  export:
+    hooks: {pre_run: [private]}
+    flags: {model: wrong, trace: true}
+    select:
+      flags.trace:
+        "true": {defines: [TRACE]}
+        default: {}
+""")
     (root / "sources.yaml").write_text("""\
 targets:
-  synth: {}
-  custom: {dependency_targets: {ip.left: synth, ip.leaf: verif}}
-  board: {dependency_targets: {ip.left: fpga}}
+  sim: {flags: {model: fpga, trace: true}}
+  lint: {}
 """)
     recipe = locked_recipe(catalog, path)
-    ordinary = rtl.source_list(catalog, recipe, target="synth")
-    assert ordinary.files == (root.parent / "leaf/base.sv",)
-    board = rtl.source_list(catalog, recipe, target="board")
-    assert board.files == (root.parent / "leaf/base.sv",)
-    assert "selects RTL target" not in caplog.text
-    with pytest.raises(InvalidPackage, match=r"leaf/sources.yaml.*Unknown RTL target 'verif'"):
-        rtl.source_list(catalog, recipe, target="custom")
-
-
-@pytest.mark.parametrize(
-    ("rule", "message"),
-    [
-        ("{ip.unknown: fpga}", "Unknown RTL dependencies"),
-        ("{ip.leaf: unknown}", "Unknown RTL target 'unknown'"),
-        ("true", "valid dictionary"),
-    ],
-)
-def test_invalid_root_dependency_target(
-    shared_rtl: tuple[Catalog, Path], rule: str, message: str
-) -> None:
-    catalog, root = shared_rtl
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.left/1.0",)\n')
-    (root / "sources.yaml").write_text(f"targets:\n  synth:\n    dependency_targets: {rule}\n")
-    with pytest.raises(InvalidPackage, match=message):
-        rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
+    inputs = rtl.source_list(catalog, recipe, target="sim")
+    assert inputs.files == (root.parent / "leaf/board.sv",)
+    assert inputs.defines == ("TRACE",)
+    assert not inputs.hooks
+    default = rtl.source_list(catalog, recipe, target="lint")
+    assert default.files == (root.parent / "leaf/base.sv",)
+    assert not default.defines
+    override = rtl.source_list(
+        catalog, recipe, target="sim", flags={"model": "rtl", "trace": "false"}
+    )
+    assert override.files == default.files
+    assert not override.defines
+    selected = rtl.source_list(catalog, recipe, input_name="ip.left", target="export")
+    assert selected.defines == ("TRACE",)
+    assert selected.files == default.files
 
 
 def test_declared_targets_have_independent_settings() -> None:
@@ -1853,7 +1845,7 @@ def test_declared_targets_have_independent_settings() -> None:
                     "filesets": ["rtl"],
                     "defines": ["BASE"],
                     "tops": ["chip"],
-                    "dependency_targets": {"ip.core": "verif"},
+                    "flags": {"trace": True},
                 },
                 "sim": {"filesets": ["models"]},
                 "custom": {},
@@ -1864,7 +1856,7 @@ def test_declared_targets_have_independent_settings() -> None:
     assert sim.definition.filesets == ["models"]
     assert sim.definition.defines == []
     assert sim.definition.tops is None
-    assert sim.definition.dependency_targets == {}
+    assert sim.definition.flags == {}
     with pytest.raises(InvalidPackage, match="Select an RTL target with -t: synth, sim, custom"):
         manifest.select()
     with pytest.raises(InvalidPackage, match="Unknown RTL target 'verif'"):

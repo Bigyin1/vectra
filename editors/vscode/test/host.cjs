@@ -155,7 +155,7 @@ exports.run = async () => {
     const rows = recipeItems(file, ['sources.yaml'], rtl, {dev: true, target: 'synth'}, targets);
     const configRows = rows.find(item => item.label === 'Configuration').children;
     assert.deepEqual(configRows.map(item => item.command.command),
-        ['vectra.target', 'vectra.top', 'vectra.dev', 'vectra.excludeMacros', 'vectra.generateOnly']);
+        ['vectra.target', 'vectra.top', 'vectra.dev', 'vectra.excludeMacros', 'vectra.setupOnly']);
     assert.equal(configRows[0].description, 'synth');
     assert.equal(configRows[2].description, 'On');
     assert.equal(dependencyItem(rtl.root).contextValue, 'vectra.root');
@@ -198,10 +198,10 @@ exports.run = async () => {
         'targets: {smoke: {filesets: [tb], tops: [lab_tb]}}',
     ].join('\n'));
     await execute('vectra.refresh');
-    await execute('vectra.generateOnly');
+    await execute('vectra.setupOnly');
     for (const [label, tool] of [['Xcelium', 'xcelium'], ['VCS', 'vcs']]) {
         await checkTask(execute, ['RTL', label, 'Sim'],
-            [tool, 'sim', '--target', 'smoke', '--generate-only', '--dev']);
+            [tool, 'sim', '--target', 'smoke', '--setup-only', '--dev']);
         const file = join(root, '.vectra', tool, 'smoke', 'lab_tb', 'edam.json');
         const edam = JSON.parse(fs.readFileSync(file, 'utf8'));
         assert.equal(edam.toplevel, 'lab_tb');

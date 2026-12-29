@@ -134,9 +134,9 @@ function settingsItems(tree: RecipeTree, launch: Launch, targets?: Targets) {
         rows.push(exclude);
     }
     if (rtl) {
-        const generate = toggle('Simulators · Generate only', launch.generateOnly, 'vectra.generateOnly');
-        generate.tooltip = 'Prepare an Xcelium or VCS project without launching the simulator';
-        rows.push(generate);
+        const setup = toggle('Simulators · Setup only', launch.setupOnly, 'vectra.setupOnly');
+        setup.tooltip = 'Prepare an Xcelium or VCS project without launching the simulator';
+        rows.push(setup);
     }
     const group = new Item('Configuration', 'settings', rows);
     group.id = 'launch';

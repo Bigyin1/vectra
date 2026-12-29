@@ -21,8 +21,10 @@ from ._options import (
     LogFileOption,
     LogLevelOption,
     RecipeOption,
+    RtlFlags,
     catalog_for_context,
     command_errors,
+    parse_flags,
 )
 from ._tree import dependency_tree
 from ._workspace import create_workspace_app
@@ -107,6 +109,7 @@ def add_slang_command(
         *,
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
+        flags: RtlFlags = None,
         exclude_macros: _ExcludeMacros = False,
         dev: DevOption = False,
     ) -> None:
@@ -120,7 +123,8 @@ def add_slang_command(
                 _rtl_recipe(catalog, path),
                 top,
                 target=target,
-                context=context_factory(ctx),
+                context=BuildContext(context_factory(ctx), tool="slang"),
+                flags=parse_flags(flags),
                 exclude_macros=exclude_macros,
                 dev=dev,
             )

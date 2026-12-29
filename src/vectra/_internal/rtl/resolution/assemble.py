@@ -89,6 +89,12 @@ def assemble(
     return SourceList(
         files=files,
         file_types=file_types,
+        hooks={
+            phase: tuple(
+                selected.manifest.scripts[name].resolve(name, selected.root) for name in names
+            )
+            for phase, names in selected.configuration.definition.hooks.items()
+        },
         groups=groups,
         package_files=packages,
         target=selected.configuration.name,

@@ -20,7 +20,7 @@ filesets:
 
 targets:
   # With multiple targets, pass -t NAME to rtl sources and slang.
-  # Consumers use export unless their root target overrides it by Conan name.
+  # All consumers use export. Use select to respond to global flags.
   export: [rtl]
 
   # Add local targets for synthesis or simulation.
@@ -33,8 +33,7 @@ targets:
   #       single_unit: true
   #       tool_cwd: "."
   #       args: ["--timescale", "1ns/1ps"]
-  #   dependency_targets:
-  #     demo.cells: model
+  #   flags: {memory_model: physical}
 
   # Enable the testbench File Set above before using sim.
   # List testbench modules explicitly.

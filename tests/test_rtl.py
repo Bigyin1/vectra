@@ -157,7 +157,7 @@ endmodule
         assert sources.defines == defines
         folder = tmp_path / target
         folder.mkdir()
-        run_simulation(sources, "tb", folder, tool=Simulator.VERILATOR, generate_only=False)
+        run_simulation(sources, "tb", folder, tool=Simulator.VERILATOR, setup_only=False)
 
 
 @pytest.fixture
@@ -181,7 +181,13 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
             "sources.yaml": """\
 filesets: {rtl: [macro.sv, private.sv]}
 targets:
-  export: {filesets: [rtl], defines: [MACRO_DETAIL]}
+  export:
+    filesets: [rtl]
+    defines: [MACRO_DETAIL]
+    select:
+      flags.detail:
+        "true": {defines: [EXTRA]}
+        default: {}
   synth: {filesets: [rtl], tops: [macro], defines: [MACRO_DETAIL]}
 """,
             "macro.sv": "module macro; private priv(); shared common(); endmodule\n",
@@ -236,23 +242,18 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
 
 
 @pytest.mark.conan_remote
-def test_root_target_does_not_restore_an_excluded_macro(
+def test_root_flags_do_not_restore_an_excluded_macro(
     macro_project: tuple[Sandbox, PackageRecipe, Ref],
 ) -> None:
-    env, project, macro = macro_project
+    env, project, _ = macro_project
     manifest = Path(project.recipe_folder) / "sources.yaml"
     manifest.write_text(
-        "filesets: {rtl: [.]}\n"
-        "targets:\n"
-        "  verif:\n"
-        "    filesets: [rtl]\n"
-        "    dependency_targets:\n"
-        f"      {macro.package_name}: synth\n"
+        "filesets: {rtl: [.]}\ntargets: {verif: {filesets: [rtl], flags: {detail: true}}}\n"
     )
     reader = env.new_catalog()
     physical = source_list(reader, project, "soc", exclude_macros=True)
     assert "macro.sv" not in {file.name for file in physical.files}
     assert not physical.defines
     full = source_list(reader, project, "soc")
-    assert full.defines == ("MACRO_DETAIL",)
+    assert full.defines == ("MACRO_DETAIL", "EXTRA")
     assert sum(file.name == "shared.sv" for file in full.files) == 1

@@ -6,12 +6,24 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
+from typing import Literal
 
 from frozendict import frozendict
 from typing_extensions import Self
 
 from ..errors import InvalidPackage
 from ..packages.records import Ref
+
+HookPhase = Literal["pre_build", "post_build", "pre_run", "post_run"]
+
+
+@dataclass(frozen=True)
+class Hook:
+    """One invocation in the root project's simulation directory."""
+
+    name: str
+    cmd: tuple[str, ...]
+    env: dict[str, str]
 
 
 class BuildContext(frozendict[str, str]):
@@ -68,6 +80,9 @@ class SourceList:
 
     files: tuple[Path, ...]
     target: str
+    hooks: Mapping[HookPhase, tuple[Hook, ...]] = field(
+        default_factory=frozendict, kw_only=True, hash=False
+    )
     file_types: Mapping[Path, str] = field(default_factory=frozendict, kw_only=True, hash=False)
     context: BuildContext = _DEFAULT_CONTEXT
     incdirs: tuple[Path, ...] = ()

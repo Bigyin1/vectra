@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -30,6 +30,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     *,
     target: str | None = None,
     context: BuildContext = _DEFAULT_CONTEXT,
+    flags: Mapping[str, str] | None = None,
     exclude_macros: bool = False,
     config: RtlOptions | None = None,
     lockfile: Path | None = None,
@@ -40,7 +41,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
 
     Set input_name to select an RTL dependency with the consumer's Conan options.
     Working recipes require their checked-in lockfile. Omit the target only if
-    the root declares exactly one. Dependencies use export unless overridden by the root.
+    the root declares exactly one. All dependencies use export and share the root flags.
     An explicit top overrides the suggested tops.
 
     With ``exclude_macros``, macro branches contribute their exact references.
@@ -63,7 +64,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         if config is not None:
             manifest = manifest.model_copy(update=config.model_dump(exclude_unset=True))
         root = replace(root, manifest=manifest, fixed_top=top)
-        context = BuildContext({**context, "target": root.configuration.name})
+        context = root.configuration.build_context(context, flags)
         log.debug("RTL resolution: sort_packages=%s", manifest.sort_packages)
         log.debug("RTL build context for %s: %s", ref, dict(context))
         with section(log, "Resolve RTL components for %s", ref):

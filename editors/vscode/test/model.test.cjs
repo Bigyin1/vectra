@@ -74,16 +74,16 @@ test('target selection follows the manifest and clears stale tops', () => {
 });
 
 test('each task receives only the settings it supports', () => {
-    const settings = {dev: false, target: 'sim', top: 'tb', excludeMacros: true, generateOnly: true};
+    const settings = {dev: false, target: 'sim', top: 'tb', excludeMacros: true, setupOnly: true};
     assert.deepEqual(launchArgs(['lock'], settings), ['lock']);
     assert.deepEqual(launchArgs(['install'], settings), ['install', '--no-dev']);
     assert.deepEqual(launchArgs(['slang'], settings), ['slang', '--target', 'sim', 'tb', '--exclude-macros', '--no-dev']);
     assert.deepEqual(launchArgs(['rtl', 'sources'], {...settings, target: 'build'}, 'core'),
         ['rtl', 'sources', '--input', 'core', '--target', 'build', '--exclude-macros', '--no-dev']);
     assert.deepEqual(launchArgs(['xcelium', 'sim'], settings),
-        ['xcelium', 'sim', '--target', 'sim', 'tb', '--generate-only', '--no-dev']);
+        ['xcelium', 'sim', '--target', 'sim', 'tb', '--setup-only', '--no-dev']);
     assert.deepEqual(launchArgs(['vcs', 'elab'], settings),
-        ['vcs', 'elab', '--target', 'sim', 'tb', '--generate-only', '--no-dev']);
+        ['vcs', 'elab', '--target', 'sim', 'tb', '--setup-only', '--no-dev']);
     assert.deepEqual(launchArgs(['xcelium', 'gui'], {dev: true, target: 'test'}),
         ['xcelium', 'gui', '--target', 'test', '--dev']);
 });

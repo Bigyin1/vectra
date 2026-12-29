@@ -63,7 +63,7 @@ for each recipe. Saving the recipe, lockfile or source manifest refreshes the pa
   It starts off. Enable it for test dependencies, including when simulating
   from the extension. Both simulator commands default to `--dev` in the CLI.
 - **Exclude macros** applies to file list export and Slang.
-- **Simulators · Generate only** prepares an Xcelium or VCS project without
+- **Simulators · Setup only** prepares an Xcelium or VCS project without
   launching the simulator.
 
 While a simulation is running, press Ctrl+C in its task terminal or click

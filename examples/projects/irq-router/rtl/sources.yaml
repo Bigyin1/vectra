@@ -3,10 +3,12 @@ filesets:
   rtl: [irq_router.sv]
 
 targets:
-  export: [rtl]
+  export:
+    filesets: [rtl]
+    select:
+      flags.irq_trace:
+        "true": {defines: [IRQ_ROUTER_TRACE]}
+        default: {}
   lint: [rtl]
   fpga: [rtl]
   synth: [rtl]
-  trace-model:
-    filesets: [rtl]
-    defines: [IRQ_ROUTER_TRACE]

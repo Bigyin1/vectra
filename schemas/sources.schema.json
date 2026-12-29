@@ -197,9 +197,9 @@
         },
         "select": {
           "additionalProperties": false,
-          "description": "Select cases by options.<name> or context.<name>, in declaration order.",
+          "description": "Select cases by options, context or flags in declaration order.",
           "patternProperties": {
-            "^(options|context)\\.\\S+$": {
+            "^((options|context)\\.\\S+|flags\\.[A-Za-z_][A-Za-z0-9_-]*)$": {
               "additionalProperties": {
                 "anyOf": [
                   {
@@ -251,9 +251,40 @@
       "title": "FileSet",
       "type": "object"
     },
+    "Script": {
+      "additionalProperties": false,
+      "description": "An argument vector and environment scoped to one hook invocation.",
+      "properties": {
+        "cmd": {
+          "items": {
+            "pattern": "^[^\\x00\\r\\n]+$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Cmd",
+          "type": "array"
+        },
+        "env": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z_][A-Za-z0-9_]*$": {
+              "pattern": "^[^\\x00\\r\\n]*$",
+              "type": "string"
+            }
+          },
+          "title": "Env",
+          "type": "object"
+        }
+      },
+      "required": [
+        "cmd"
+      ],
+      "title": "Script",
+      "type": "object"
+    },
     "Target": {
       "additionalProperties": false,
-      "description": "File Sets, tool arguments, and dependency overrides for a local command.",
+      "description": "File Sets, tool arguments and build flags for a local command.",
       "properties": {
         "defines": {
           "items": {
@@ -270,17 +301,6 @@
           },
           "type": "array"
         },
-        "dependency_targets": {
-          "additionalProperties": {
-            "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$",
-            "type": "string"
-          },
-          "propertyNames": {
-            "minLength": 1
-          },
-          "title": "Dependency Targets",
-          "type": "object"
-        },
         "filesets": {
           "items": {
             "minLength": 1,
@@ -296,10 +316,50 @@
           },
           "type": "array"
         },
+        "flags": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z_][A-Za-z0-9_-]*$": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          "title": "Flags",
+          "type": "object"
+        },
+        "hooks": {
+          "additionalProperties": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "propertyNames": {
+            "enum": [
+              "pre_build",
+              "post_build",
+              "pre_run",
+              "post_run"
+            ]
+          },
+          "title": "Hooks",
+          "type": "object"
+        },
         "select": {
           "additionalProperties": false,
           "patternProperties": {
-            "^(options|context)\\.\\S+$": {
+            "^((options|context)\\.\\S+|flags\\.[A-Za-z_][A-Za-z0-9_-]*)$": {
               "additionalProperties": {
                 "$ref": "#/$defs/TargetInputs"
               },
@@ -537,6 +597,16 @@
         "minLength": 1
       },
       "title": "Filesets",
+      "type": "object"
+    },
+    "scripts": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Script"
+      },
+      "propertyNames": {
+        "minLength": 1
+      },
+      "title": "Scripts",
       "type": "object"
     },
     "sort_packages": {

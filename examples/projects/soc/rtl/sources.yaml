@@ -24,5 +24,4 @@ targets:
   sim-trace:
     <<: *simulation
     tops: [soc_trace_tb]
-    dependency_targets:
-      demo.irq-router: trace-model
+    flags: {irq_trace: true}

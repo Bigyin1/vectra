@@ -44,7 +44,11 @@ def expand_files(value: object) -> object:
     return {"files": value} if isinstance(value, list) else value
 
 
-SelectorName = Annotated[str, StringConstraints(pattern=r"^(options|context)\.\S+$")]
+FLAG_PATTERN = r"[A-Za-z_][A-Za-z0-9_-]*"
+FlagName = Annotated[str, StringConstraints(pattern=rf"^{FLAG_PATTERN}$")]
+SelectorName = Annotated[
+    str, StringConstraints(pattern=rf"^((options|context)\.\S+|flags\.{FLAG_PATTERN})$")
+]
 Case = Annotated[
     FileSelection,
     BeforeValidator(expand_files, json_schema_input_type=FileSelection | list[FileEntry]),
@@ -61,7 +65,7 @@ class FileSet(FileSelection, FileAttributes):
     )
     select: dict[SelectorName, Cases] = Field(
         default_factory=dict,
-        description="Select cases by options.<name> or context.<name>, in declaration order.",
+        description="Select cases by options, context or flags in declaration order.",
         json_schema_extra={"additionalProperties": False},
     )
 
@@ -90,13 +94,13 @@ def selected_cases(
     matching = []
     for selector, cases in selectors.items():
         source, _, key = selector.partition(".")
+        kind = {"options": "Conan option", "context": "build context", "flags": "flag"}[source]
         if source == "options":
-            kind = "Conan option"
             value = options.get(key)
         else:
-            kind = "build context"
-            value = context.get(key)
-            if "default" in cases and (value is None or (key == "target" and value not in cases)):
+            value = context.get(selector if source == "flags" else key)
+            fallback = source == "flags" or key in {"target", "tool"}
+            if "default" in cases and (value is None or (fallback and value not in cases)):
                 value = "default"
         if value is None:
             raise InvalidPackage(f"{description}: {kind} {key!r} is missing")

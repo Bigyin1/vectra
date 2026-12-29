@@ -52,7 +52,7 @@ def run_simulation(  # noqa: PLR0913 - explicit simulator and execution settings
     *,
     tool: Simulator,
     mode: SimulationMode = SimulationMode.SIM,
-    generate_only: bool,
+    setup_only: bool,
 ) -> None:
     if mode not in tool.modes:
         raise InvalidPackage(f"{tool.label} does not support {mode.value}")
@@ -69,7 +69,7 @@ def run_simulation(  # noqa: PLR0913 - explicit simulator and execution settings
         raise InvalidPackage(
             f"Cannot prepare {tool.label} for {top} in {folder}: {error}"
         ) from error
-    if not generate_only:
+    if not setup_only:
         command, options = project.build_runner.get_build_command()
         _execute([command, *options, mode.value], folder, f"{tool.label} {mode.value}", top)
 
@@ -78,7 +78,7 @@ def run_prepared(folders: list[Path], tool: Simulator, mode: SimulationMode) -> 
     """Check all requested builds before starting the first simulation."""
     for folder in folders:
         if not (folder / "Makefile").is_file() or not (folder / BUILD_STAMP).is_file():
-            raise InvalidPackage(f"No successful build in {folder}. Run without --no-build first.")
+            raise InvalidPackage(f"No successful build in {folder}. Run without --run-only first.")
     for folder in folders:
         _execute(["make", f"{mode.value}-only"], folder, f"{tool.label} {mode.value}", folder.name)
         yield folder

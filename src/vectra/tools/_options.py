@@ -1,6 +1,7 @@
 """Shared Typer options, invocation context and error reporting."""
 
 import logging
+import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, redirect_stderr
@@ -17,7 +18,23 @@ from .._internal.log_sections import (
     strip_ansi_colors,
 )
 from .._internal.packages.catalog import Catalog
+from .._internal.rtl.sources.fileset import FLAG_PATTERN
 from .._internal.rtl.tools.runner import ToolInterrupted
+
+RtlFlags = Annotated[
+    list[str] | None,
+    typer.Option("--flag", help="Set a global RTL flag NAME or NAME=VALUE. Repeatable."),
+]
+
+
+def parse_flags(values: list[str] | None) -> dict[str, str]:
+    result = {}
+    for item in values or ():
+        key, sep, value = item.partition("=")
+        if not re.fullmatch(FLAG_PATTERN, key) or (sep and not value.strip()):
+            raise typer.BadParameter(f"Expected NAME or NAME=VALUE for --flag, got {item!r}")
+        result[key] = value if sep else "true"
+    return result
 
 
 class _CliLogHandler(logging.Handler):

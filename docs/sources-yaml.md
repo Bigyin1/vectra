@@ -154,10 +154,14 @@ targets:
     tops: [cpu_tb]
 ```
 
-### Root overrides
+### Global flags
 
-Use `dependency_targets` on the selected root target to choose an alternative
-for a direct or transitive RTL dependency by Conan name.
+The selected root target sets defaults for the entire RTL graph. A dependency
+always uses `export`. Its own `flags` apply only when it becomes the root,
+for example with `vectra rtl sources --input NAME`. Each package decides which
+flags to use. Flags leave Conan options, package IDs and dependencies unchanged.
+
+A root project can request behavioral SRAM models for simulation.
 
 ```yaml
 filesets: {rtl: [soc.sv], tb: [soc_tb.sv]}
@@ -165,15 +169,77 @@ targets:
   sim:
     filesets: [rtl, tb]
     tops: [soc_tb]
-    dependency_targets:
-      demo.cpu: behavioral
+    flags: {memory_model: behavioral, trace: false}
 ```
 
-This selects the `behavioral` target of `demo.cpu`
-on every path. The CPU's dependencies still use `export` and see
-`context.target = sim`. Vectra ignores overrides declared by dependencies.
-Unknown package names and missing requested targets are errors.
-With `rtl sources --input NAME`, the selected input becomes the root.
+The SRAM package chooses files in its export. This also works when the SRAM
+is a transitive dependency shared by several consumers.
+
+```yaml
+filesets:
+  models:
+    select:
+      flags.memory_model:
+        behavioral: [behavioral.sv]
+        physical: [physical.sv]
+        default: [behavioral.sv]
+targets:
+  export:
+    filesets: [models]
+    select:
+      flags.trace:
+        "true": {defines: [SRAM_TRACE]}
+        default: {}
+```
+
+Override the root defaults for one invocation.
+
+```sh
+vectra rtl sources -t sim --flag memory_model=physical
+vectra slang -t sim --flag trace
+vectra xcelium sim --flag memory_model=physical --flag trace
+```
+
+Flag names start with a letter or underscore and can also contain digits
+and hyphens. Values can be strings, integers or booleans. Quote boolean and
+numeric case labels. A bare `--flag trace` means `--flag trace=true`.
+Use `--flag trace=false` to disable it. The last value wins.
+For `flags.*`, `default` matches missing and unlisted values. Without a
+matching case or fallback, selection fails.
+
+## Simulation hooks
+
+Use `scripts` to name commands in the root manifest. List the names in
+execution order under the selected target. Each top runs its own hooks
+inside its [simulation directory](cli.md#where-simulation-files-go).
+
+```yaml
+filesets: {tb: [tb.sv]}
+scripts:
+  prepare:
+    cmd: [python3, "${ROOT}/scripts/prepare.py", input.hex]
+    env: {PROFILE: smoke}
+  check:
+    cmd: [python3, "${ROOT}/scripts/check.py", results.log]
+targets:
+  sim:
+    filesets: [tb]
+    tops: [tb]
+    hooks:
+      pre_run: [prepare]
+      post_run: [check]
+```
+
+`cmd` is an argument list. `${ROOT}` expands to the directory containing
+the root `sources.yaml` in arguments and `env` values. Environment overrides
+apply only to that invocation. Keep secrets out of the manifest. The generated
+Makefile and `edam.json` contain the commands and their environment settings.
+
+Only the root project supplies executable hooks. Dependencies contribute RTL
+without running their scripts. The first failure stops the sequence.
+Post hooks run only on success. A failing `post_build` prevents build reuse.
+The file list is already resolved before `pre_build`. Publish generated sources
+as [package artifacts](#generated-rtl-alongside-git-sources).
 
 ## Source paths
 
@@ -327,22 +393,22 @@ Exclusions apply to the combined selection within the File Set.
 Declare each selector once. Quote numeric keys. Each `options.<name>` selector
 requires a matching Conan option and case. A `context.<name>` selector uses
 `default` only when the field is absent. A supplied vendor must match a case.
-For `context.target`, `default` also handles unlisted root targets.
+For `context.target` and `context.tool`, `default` also handles unlisted values.
+The tool is `slang`, `xcelium`, `vcs` or `verilator`. File list export leaves it unset.
 
 Target-level `select` uses the same selectors. Each matching case appends
 `filesets` and `defines` to the target in selector order. Use `{}` to add
 nothing. File Set selectors still choose paths within that set.
 
 The simulators set `eda_vendor` to `cadence` (Xcelium), `synopsys` (VCS)
-or `verilator` (Verilator), including for `--generate-only`. The selection applies to the
+or `verilator` (Verilator), including for `--setup-only`. The selection applies to the
 working recipe and all its RTL dependencies without changing Conan package IDs.
 `vectra rtl sources` leaves the vendor unset and uses the `default` case above.
 
 ## Migrating an existing manifest
 
-- Add an `export` target to dependencies or select an existing target from
-  the root. This replaces same-name propagation and the old `sim` to `verif`
-  rule. Move any nested overrides to the root.
+- Give every RTL dependency an `export` target. Replace `dependency_targets`
+  and implicit target propagation with `flags` and `select` inside `export`.
 - Replace `auto_incdirs` with explicit `incdirs` or annotated header globs.
 - Replace `add` with `files`, or use a bare list for a File Set with only paths.
 - Remove `modules` from blackbox File Sets. Keep `blackbox: true`.

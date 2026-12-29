@@ -25,8 +25,10 @@ from ._options import (
     LogFileOption,
     LogLevelOption,
     RecipeOption,
+    RtlFlags,
     catalog_for_context,
     command_errors,
+    parse_flags,
 )
 from ._targets import targets
 from .cli import (
@@ -130,6 +132,7 @@ def sources(  # noqa: PLR0913
     *,
     recipe: RecipeOption = Path("conanfile.py"),
     target: RtlTarget = None,
+    flags: RtlFlags = None,
     input_name: Annotated[
         str | None,
         typer.Option("--input", help="Conan name of a direct or transitive RTL dependency."),
@@ -153,6 +156,7 @@ def sources(  # noqa: PLR0913
             top,
             target=target,
             input_name=input_name,
+            flags=parse_flags(flags),
             dev=dev,
             exclude_macros=exclude_macros,
         )
@@ -179,11 +183,15 @@ def _add_simulation_mode(commands: typer.Typer, tool: Simulator, mode: Simulatio
             Path, typer.Option("--recipe", dir_okay=False, help="Recipe file.")
         ] = Path("conanfile.py"),
         target: RtlTarget = "sim",
-        generate_only: bool = False,
-        no_build: Annotated[
+        flags: RtlFlags = None,
+        setup_only: Annotated[
+            bool,
+            typer.Option("--setup-only", help="Write the project without building or running it."),
+        ] = False,
+        run_only: Annotated[
             bool,
             typer.Option(
-                "--no-build",
+                "--run-only",
                 help="Run the prepared Makefile without resolving or rebuilding inputs.",
             ),
         ] = False,
@@ -192,10 +200,10 @@ def _add_simulation_mode(commands: typer.Typer, tool: Simulator, mode: Simulatio
         """Simulate an explicit top or each top listed for the target."""
         with command_errors():
             root = _simulation_root(recipe, tool, target)
-            if no_build:
-                if generate_only or mode is SimulationMode.ELAB:
+            if run_only:
+                if setup_only or flags or mode is SimulationMode.ELAB:
                     raise typer.BadParameter(
-                        "--no-build requires sim or gui without --generate-only"
+                        "--run-only requires sim or gui without --setup-only or --flag"
                     )
                 _replay(root, top, tool, mode)
                 return
@@ -209,7 +217,8 @@ def _add_simulation_mode(commands: typer.Typer, tool: Simulator, mode: Simulatio
                 project,
                 top,
                 target=target,
-                context=BuildContext(eda_vendor=tool.vendor),
+                context=BuildContext(eda_vendor=tool.vendor, tool=tool.key),
+                flags=parse_flags(flags),
                 dev=dev,
             )
             tops = _checked_tops(data.tops)
@@ -218,9 +227,7 @@ def _add_simulation_mode(commands: typer.Typer, tool: Simulator, mode: Simulatio
             for name in tops:
                 folder = root / name
                 folder.mkdir(exist_ok=True)
-                run_simulation(
-                    data, name, folder, tool=tool, mode=mode, generate_only=generate_only
-                )
+                run_simulation(data, name, folder, tool=tool, mode=mode, setup_only=setup_only)
                 typer.echo(folder)
 
 
@@ -236,7 +243,7 @@ def _replay(root: Path, top: str | None, tool: Simulator, mode: SimulationMode) 
         path = root / "tops.txt"
         if not path.is_file():
             raise InvalidPackage(
-                f"No prepared tops in {root}. Pass TOP or run without --no-build first."
+                f"No prepared tops in {root}. Pass TOP or run without --run-only first."
             )
         names = path.read_text(encoding="utf-8").splitlines()
     else:

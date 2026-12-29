@@ -100,6 +100,20 @@ Only the `sim` command is available for this simulator.
 vectra verilator sim soc_tb
 ```
 
+### Simulation phases
+
+| Invocation | [Hooks](sources-yaml.md#simulation-hooks) in execution order |
+| --- | --- |
+| `sim` or `gui` | `pre_build`, `post_build`, `pre_run`, `post_run` |
+| `elab` | `pre_build`, `post_build` |
+| `sim --run-only` or `gui --run-only` | `pre_run`, `post_run` |
+| `--setup-only` | None |
+
+Use `--flag NAME` or `--flag NAME=VALUE` to set [global RTL flags](sources-yaml.md#global-flags)
+during setup or a full launch. Repeat for multiple flags. A prepared run
+reuses the existing selection, so `--run-only` rejects `--flag` and `--setup-only`.
+`rtl sources` and `slang` accept flags and never execute simulation hooks.
+
 ### Where simulation files go
 
 Vectra creates `.vectra/` beside the selected recipe. Each simulation project
@@ -114,7 +128,7 @@ a VCS project for the same top.
 ```sh
 vectra install
 vectra xcelium elab soc_tb
-vectra vcs sim soc_tb -t regression --generate-only
+vectra vcs sim soc_tb -t regression --setup-only
 ```
 
 The main files are grouped as follows.
@@ -160,11 +174,11 @@ The following commands elaborate once, then run in batch and GUI modes.
 
 ```sh
 vectra xcelium elab soc_tb
-vectra xcelium sim soc_tb --no-build
-vectra xcelium gui soc_tb --no-build
+vectra xcelium sim soc_tb --run-only
+vectra xcelium gui soc_tb --run-only
 ```
 
-Normal launches force a rebuild. `--no-build` runs `make sim-only` or
+Normal launches force a rebuild. `--run-only` runs `make sim-only` or
 `make gui-only` in the existing project. It skips Conan resolution,
 `sources.yaml` processing and Edalize generation. It uses the `run_args`
 already in the Makefile. Changes to `--dev` or `--no-dev` have no effect.
@@ -176,17 +190,19 @@ preparation, in order. A preparation for a single top saves just that top.
 Vectra checks the Makefile and build marker for every selected top before
 starting the first simulation. An interrupted or failed build invalidates
 the previous build marker. Rebuild after changing sources or build options.
-To change only `run_args`, refresh the Makefile with `--generate-only`
-before using `--no-build`.
+To change only `run_args`, refresh the Makefile with `--setup-only`
+before using `--run-only`. A change to the generated `edam.json`, including
+a new file list or defines selected by flags, invalidates the build marker.
+Changes to the contents of existing source files still require a manual rebuild.
 
 ### Generate a standalone project
 
-`--generate-only` writes `edam.json`, the Edalize Makefile and tool options
+`--setup-only` writes `edam.json`, the Edalize Makefile and tool options
 to `.vectra/<tool>/<target>/<top>/` without starting Make. The default Make
 target runs the requested mode. You can also choose another mode directly.
 
 ```sh
-vectra vcs elab soc_tb --generate-only
+vectra vcs elab soc_tb --setup-only
 cd .vectra/vcs/sim/soc_tb
 make -B elab
 make sim-only
@@ -220,7 +236,7 @@ All three adapters require `single_unit: true` (the default). Vectra passes
 - Xcelium uses `xrun.f` and runs the snapshot with `xrun -R`.
 - VCS uses Edalize's two-stage flow. One `vcs` invocation reads `vcs.f` and
   the ordered sources and builds `simv`. `elab` and `gui` enable `-debug_access+all`
-  unless `args` already specifies debug access. For `gui --no-build`,
+  unless `args` already specifies debug access. For `gui --run-only`,
   first build with `elab` or `gui`, or supply debug access explicitly for `sim`.
 
 ## Slang

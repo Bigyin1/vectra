@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
@@ -22,8 +23,9 @@ from ... import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from ...config import _read_yaml, _UniqueKeyLoader
 from ...errors import InvalidPackage
 from ...log_sections import source_location
-from .fileset import FileEntry, FileSet, Name, SelectorName, TopName, expand_files
-from .tool_options import SimulationOptions, SlangOptions
+from ..model import BuildContext, Hook, HookPhase
+from .fileset import FileEntry, FileSet, FlagName, Name, SelectorName, TopName, expand_files
+from .tool_options import Argument, SimulationOptions, SlangOptions
 
 TARGET_PATTERN = r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$"
 TargetName = Annotated[str, StringConstraints(pattern=TARGET_PATTERN)]
@@ -90,15 +92,37 @@ def _target_schema(schema: JsonSchemaValue) -> None:
             }
 
 
+EnvName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+EnvValue = Annotated[str, StringConstraints(pattern=r"^[^\x00\r\n]*$")]
+
+
+class Script(BaseModel):
+    """An argument vector and environment scoped to one hook invocation."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    cmd: list[Argument] = Field(min_length=1)
+    env: dict[EnvName, EnvValue] = Field(
+        default_factory=dict, json_schema_extra={"additionalProperties": False}
+    )
+
+    def resolve(self, name: str, root: Path) -> Hook:
+        cmd = tuple(arg.replace("${ROOT}", str(root)) for arg in self.cmd)
+        env = {key: value.replace("${ROOT}", str(root)) for key, value in self.env.items()}
+        return Hook(name, cmd, env)
+
+
 class Target(TargetInputs):
-    """File Sets, tool arguments, and dependency overrides for a local command."""
+    """File Sets, tool arguments and build flags for a local command."""
 
     model_config = ConfigDict(json_schema_extra=_target_schema)
     select: dict[SelectorName, Annotated[dict[Name, TargetInputs], Field(min_length=1)]] = Field(
         default_factory=dict, json_schema_extra={"additionalProperties": False}
     )
+    hooks: dict[HookPhase, list[Name]] = Field(default_factory=dict)
     tops: list[TopName] | None = None
-    dependency_targets: dict[Name, TargetName] = Field(default_factory=dict)
+    flags: dict[FlagName, Name | bool | int] = Field(
+        default_factory=dict, json_schema_extra={"additionalProperties": False}
+    )
     # Editors know the built-in options. At runtime only the invoked tool validates them.
     tools: dict[str, dict[str, object]] = Field(
         default_factory=dict,
@@ -119,6 +143,19 @@ class SelectedTarget:
 
     name: str
     definition: Target
+
+    def build_context(
+        self, context: BuildContext, overrides: Mapping[str, str] | None
+    ) -> BuildContext:
+        """Resolve flag defaults once, at the selected root."""
+        flags = {
+            key: str(value).lower() if isinstance(value, bool) else str(value)
+            for key, value in self.definition.flags.items()
+        }
+        flags.update(overrides or {})
+        return BuildContext(
+            context, target=self.name, **{f"flags.{k}": v for k, v in flags.items()}
+        )
 
 
 class RtlOptions(BaseModel):
@@ -151,12 +188,16 @@ class SourcesManifest(RtlOptions):
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
+    scripts: dict[Name, Script] = Field(default_factory=dict)
     filesets: dict[Name, FileSetEntry] = Field(default_factory=dict)
     targets: dict[TargetName, TargetEntry] = Field(min_length=1)
 
     @model_validator(mode="after")
     def _check_targets(self) -> Self:
         for name, target in self.targets.items():
+            scripts = {script for group in target.hooks.values() for script in group}
+            if unknown := scripts - self.scripts.keys():
+                raise ValueError(f"Unknown scripts for {name}: {', '.join(sorted(unknown))}")
             names = set(target.filesets)
             for cases in target.select.values():
                 for case in cases.values():

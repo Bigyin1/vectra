@@ -181,7 +181,7 @@ def test_packaged_manifest_takes_priority_over_git_for_rtl_input(
         {
             "sources.yaml": "targets: {git_only: {}}\n",
             "rtl/sources.yaml": (
-                "filesets: {rtl: [model.sv]}\ntargets: {sim: {filesets: [rtl]}}\n"
+                "filesets: {rtl: [model.sv]}\ntargets: {export: {filesets: [rtl]}}\n"
             ),
             "rtl/model.sv": "module model; endmodule\n",
         },
@@ -191,9 +191,7 @@ def test_packaged_manifest_takes_priority_over_git_for_rtl_input(
     published = catalog.publish(catalog.read_recipe(path))
     consumer = tmp_path / "consumer"
     recipe = write_rtl_recipe(consumer, Ref("chip/1.0"), "    requires = 'models/1.0'\n")
-    (consumer / "sources.yaml").write_text(
-        "targets: {check: {dependency_targets: {models: sim}}}\n"
-    )
+    (consumer / "sources.yaml").write_text("targets: {check: {}}\n")
     project = locked_recipe(catalog, recipe)
     packaged = catalog.get(published.ref).files["rtl/sources.yaml"].parent
     _check_model_root(catalog, project, packaged)

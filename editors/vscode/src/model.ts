@@ -139,7 +139,7 @@ export interface Launch {
     target?: string;
     top?: string;
     excludeMacros?: boolean;
-    generateOnly?: boolean;
+    setupOnly?: boolean;
 }
 
 export function validLaunch(saved: Launch, targets: Targets): Launch {
@@ -161,7 +161,7 @@ export function launchArgs(command: string[], settings: Launch, input?: string):
         if (settings.target) { args.push('--target', settings.target); }
         if (!input && settings.top) { args.push(settings.top); }
         if (isSimulator(tool)) {
-            if (settings.generateOnly) { args.push('--generate-only'); }
+            if (settings.setupOnly) { args.push('--setup-only'); }
         } else if (settings.excludeMacros) { args.push('--exclude-macros'); }
     }
     args.push(settings.dev ? '--dev' : '--no-dev');

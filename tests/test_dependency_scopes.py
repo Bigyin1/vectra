@@ -455,7 +455,7 @@ targets: {export: {filesets: [models]}}
     env.catalog.lock(top)
     reader = env.new_catalog()
     for tool, vendor in (("xcelium", "cadence"), ("vcs", "synopsys")):
-        folder = Path(_command(reader, top, tool, "sim", "--generate-only"))
+        folder = Path(_command(reader, top, tool, "sim", "--setup-only"))
         files = json.loads((folder / "edam.json").read_text())["files"]
         assert [Path(f["name"]).name for f in files] == [f"{vendor}.sv", "core.sv", "tb.sv"]
 
@@ -498,7 +498,7 @@ def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
     }
     assert "passed" in _command(reader, top, "slang", "--dev")
     for tool in ("xcelium", "vcs"):
-        args = (tool, "sim", "--generate-only")
+        args = (tool, "sim", "--setup-only")
         folder = Path(_command(reader, top, *args))
         assert "vip.sv" in (folder / "edam.json").read_text()
         _command(reader, top, *args, "--no-dev")
