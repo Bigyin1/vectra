@@ -197,9 +197,9 @@
         },
         "select": {
           "additionalProperties": false,
-          "description": "Select cases by options, context or flags in declaration order.",
+          "description": "Select cases by Conan options or global flags in declaration order.",
           "patternProperties": {
-            "^((options|context)\\.\\S+|flags\\.[A-Za-z_][A-Za-z0-9_-]*)$": {
+            "^(options\\.\\S+|flags\\.[A-Za-z_][A-Za-z0-9_-]*)$": {
               "additionalProperties": {
                 "anyOf": [
                   {
@@ -334,6 +334,15 @@
               ]
             }
           },
+          "propertyNames": {
+            "not": {
+              "enum": [
+                "target",
+                "tool",
+                "eda_vendor"
+              ]
+            }
+          },
           "title": "Flags",
           "type": "object"
         },
@@ -359,7 +368,7 @@
         "select": {
           "additionalProperties": false,
           "patternProperties": {
-            "^((options|context)\\.\\S+|flags\\.[A-Za-z_][A-Za-z0-9_-]*)$": {
+            "^(options\\.\\S+|flags\\.[A-Za-z_][A-Za-z0-9_-]*)$": {
               "additionalProperties": {
                 "$ref": "#/$defs/TargetInputs"
               },

@@ -16,7 +16,11 @@ filesets:
 
   # vendor_models:
   #   blackbox: true
-  #   vlibs: [vendor/cells]
+  #   select:
+  #     flags.eda_vendor:
+  #       cadence: {vlibs: [vendor/cadence]}
+  #       synopsys: {vlibs: [vendor/synopsys]}
+  #       default: {vlibs: [vendor/generic]}
 
 targets:
   # With multiple targets, pass -t NAME to rtl sources and slang.

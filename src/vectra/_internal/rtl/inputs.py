@@ -12,10 +12,9 @@ from typing import TYPE_CHECKING
 
 from ..log_sections import section
 from ..packages.records import Ref
-from .model import BuildContext, SourceList
+from .model import SourceList
 
 log = logging.getLogger(__name__)
-_DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
     from ...api import PackageRecipe
@@ -29,7 +28,6 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     top: str | None = None,
     *,
     target: str | None = None,
-    context: BuildContext = _DEFAULT_CONTEXT,
     flags: Mapping[str, str] | None = None,
     exclude_macros: bool = False,
     config: RtlOptions | None = None,
@@ -64,12 +62,12 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         if config is not None:
             manifest = manifest.model_copy(update=config.model_dump(exclude_unset=True))
         root = replace(root, manifest=manifest, fixed_top=top)
-        context = root.configuration.build_context(context, flags)
+        resolved_flags = root.configuration.resolve_flags(flags)
         log.debug("RTL resolution: sort_packages=%s", manifest.sort_packages)
-        log.debug("RTL build context for %s: %s", ref, dict(context))
+        log.debug("RTL flags for %s: %s", ref, dict(resolved_flags))
         with section(log, "Resolve RTL components for %s", ref):
             selections, macros = select_packages(graph, ref, root, exclude_macros=exclude_macros)
-            sources = assemble(graph, ref, selections, macros, context=context)
+            sources = assemble(graph, ref, selections, macros, flags=resolved_flags)
         log.info(
             "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d)",
             len(sources.files),

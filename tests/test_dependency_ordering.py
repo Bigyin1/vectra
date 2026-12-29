@@ -13,7 +13,6 @@ from tests.operation_trace import trace_operations
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
 from vectra._internal.rtl.inputs import source_list
-from vectra._internal.rtl.model import BuildContext
 from vectra._internal.rtl.resolution.ordering import sort_packages
 from vectra._internal.rtl.sources.manifest import RtlOptions
 from vectra._internal.rtl.tools.slang import run_slang
@@ -203,9 +202,7 @@ def test_check_uses_the_generated_dependency_order(
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     (root / "sources.yaml").write_text(f"sort_packages: {enabled}\n" + _FILES)
-    inputs = source_list(
-        catalog, locked_recipe(catalog, path), "top", context=BuildContext(tool="slang")
-    )
+    inputs = source_list(catalog, locked_recipe(catalog, path), "top", flags={"tool": "slang"})
     with patch("vectra._internal.rtl.tools.slang.run_slang", wraps=run_slang) as driver:
         result = CliRunner().invoke(_cli(catalog), ["slang", "top", "--recipe", str(path)])
     driver.assert_called_once_with(inputs)

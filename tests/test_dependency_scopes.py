@@ -436,13 +436,23 @@ def test_simulator_vendor_selects_transitive_models(
 filesets:
   models:
     select:
-      context.eda_vendor:
+      flags.eda_vendor:
         cadence: [cadence.sv]
         synopsys: [synopsys.sv]
-targets: {export: {filesets: [models]}}
+        verilator: [verilator.sv]
+        default: [generic.sv]
+targets:
+  export:
+    filesets: [models]
+    select:
+      flags.tool:
+        slang: {defines: [SLANG]}
+        default: {}
 """,
             "cadence.sv": "module cell_model; endmodule",
             "synopsys.sv": "module cell_model; endmodule",
+            "verilator.sv": "module cell_model; endmodule",
+            "generic.sv": "`ifdef SLANG\nmodule cell_model; endmodule\n`endif\n",
         },
     )
     env.publish(models)
@@ -451,10 +461,13 @@ targets: {export: {filesets: [models]}}
     (tmp_path / "sources.yaml").write_text(
         "filesets: {tb: [tb.sv]}\ntargets: {sim: {filesets: [tb], tops: [tb]}}\n"
     )
-    (tmp_path / "tb.sv").write_text("module tb; endmodule\n")
+    (tmp_path / "tb.sv").write_text("module tb; cell_model cell0(); endmodule\n")
     env.catalog.lock(top)
     reader = env.new_catalog()
-    for tool, vendor in (("xcelium", "cadence"), ("vcs", "synopsys")):
+    listing = _command(reader, top, "rtl", "sources")
+    assert "generic.sv" in listing and "SLANG" not in listing
+    assert "Slang check passed" in _command(reader, top, "slang")
+    for tool, vendor in (("xcelium", "cadence"), ("vcs", "synopsys"), ("verilator", "verilator")):
         folder = Path(_command(reader, top, tool, "sim", "--setup-only"))
         files = json.loads((folder / "edam.json").read_text())["files"]
         assert [Path(f["name"]).name for f in files] == [f"{vendor}.sv", "core.sv", "tb.sv"]

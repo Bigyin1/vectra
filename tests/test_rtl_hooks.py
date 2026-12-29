@@ -61,7 +61,7 @@ targets:
       flags.size:
         "2": {defines: [SIZE=2]}
         "4": {defines: [SIZE=4]}
-      context.tool:
+      flags.tool:
         xcelium: {defines: [XRUN]}
         default: {}
     hooks:
@@ -88,6 +88,15 @@ def test_cli_flags_and_setup_without_execution(project: Path) -> None:
     assert edam["hooks"]["pre_run"][0]["env"] == {"LABEL": "data $two"}
     assert not (folder / "events").exists()
     assert "--flag" in _invoke(project, "rtl", "sources", "--flag", "trace=", ok=False)
+
+
+@pytest.mark.parametrize("name", ["target", "tool", "eda_vendor"])
+def test_builtin_flags_are_reserved(project: Path, name: str) -> None:
+    error = _invoke(project, "rtl", "sources", "--flag", f"{name}=custom", ok=False)
+    assert "Reserved RTL flag" in error and name in error
+    (project / "sources.yaml").write_text(f"targets: {{sim: {{flags: {{{name}: custom}}}}}}\n")
+    with pytest.raises(InvalidPackage, match=f"Reserved RTL flags in sim: {name}"):
+        SourcesManifest.load(project)
 
 
 def test_setup_with_different_flags_invalidates_old_build(project: Path) -> None:

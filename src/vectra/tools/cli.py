@@ -12,9 +12,8 @@ from rich.console import Console
 from .._internal.errors import InvalidPackage
 from .._internal.packages.catalog import Catalog
 from .._internal.rtl.inputs import source_list
-from .._internal.rtl.model import BuildContext
 from ..api import PackageRecipe
-from ._completion import RtlTarget, RtlTop, _empty_build_context
+from ._completion import RtlTarget, RtlTop
 from ._init import RtlInitContext, initialize_project
 from ._options import (
     DevOption,
@@ -98,7 +97,6 @@ def add_slang_command(
     app: typer.Typer,
     *,
     catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context,
-    context_factory: Callable[[typer.Context], BuildContext] = _empty_build_context,
 ) -> None:
     """Register the optional Slang check."""
 
@@ -123,8 +121,7 @@ def add_slang_command(
                 _rtl_recipe(catalog, path),
                 top,
                 target=target,
-                context=BuildContext(context_factory(ctx), tool="slang"),
-                flags=parse_flags(flags),
+                flags={**parse_flags(flags), "tool": "slang"},
                 exclude_macros=exclude_macros,
                 dev=dev,
             )

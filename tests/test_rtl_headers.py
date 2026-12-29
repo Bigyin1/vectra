@@ -13,7 +13,6 @@ from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.records import Ref
 from vectra._internal.rtl.formats import as_yaml, file_list
 from vectra._internal.rtl.inputs import source_list
-from vectra._internal.rtl.model import BuildContext
 from vectra._internal.rtl.sources.manifest import SourcesManifest
 from vectra._internal.rtl.tools.edam import to_edam
 from vectra._internal.rtl.tools.slang import run_slang
@@ -203,7 +202,7 @@ targets:
     tops_append: [second]
     defines_append: [SIM]
     select:
-      context.eda_vendor:
+      flags.eda_vendor:
         cadence: {filesets: [vendor]}
         default: {}
       options.ecc:
@@ -221,7 +220,7 @@ targets:
     assert base.files == (root / "core.v",)
     assert base.defines == ("BASE",)
     assert not base.tops
-    sim = source_list(catalog, recipe, target="sim", context=BuildContext(eda_vendor="cadence"))
+    sim = source_list(catalog, recipe, target="sim", flags={"eda_vendor": "cadence"})
     assert [p.name for p in sim.files] == ["core.v", "check.sv", "tb.sv", "models.sv"]
     assert sim.tops == ("first", "second")
     assert sim.defines == ("BASE", "CHECK", "SIM", "ECC")
@@ -234,7 +233,7 @@ targets:
         ("auto_incdirs: true\ntargets: {sim: {}}", "auto_incdirs"),
         ("targets: {sim: {filesets_append: bad}}", "must be lists"),
         (
-            "targets: {sim: {select: {context.target: {sim: {filesets: [bad]}}}}}",
+            "targets: {sim: {select: {flags.target: {sim: {filesets: [bad]}}}}}",
             "Unknown File Sets",
         ),
         ("filesets: {rtl: [{a.v: {}, b.v: {}}]}\ntargets: {sim: [rtl]}", "at most 1"),

@@ -57,15 +57,6 @@ The `--exclude-macros` option on `vectra rtl sources` skips `hard-macro` and
 `compiled-memory` branches after installation. Shared inputs reached through
 other branches remain in the file list.
 
-<details>
-<summary>Migrating an older recipe</summary>
-
-Inherit from `PackageRecipe`, replace `types` or `component_kind` with
-`pkg_types` and add `rtl` explicitly where needed. Republish packages that
-lack `vectra.pkg_types` in `conandata.yml` and refresh consumer lockfiles.
-
-</details>
-
 ### Dependency scopes
 
 The **consumer** chooses the scope. The same CPU layout is optional for

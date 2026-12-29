@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...packages.graph import Graph
 from ...packages.records import Ref
-from ..model import BuildContext, SourceList, SourceOrderBlock
+from ..model import SourceList, SourceOrderBlock
 from ..sources.fileset import FileInputs
 from .ordering import order_files
 from .packages import PackageSources
@@ -47,12 +47,12 @@ def _paths(entries: Iterable[Path]) -> tuple[Path, ...]:
 
 
 def _expand(
-    graph: Graph, selections: Mapping[Ref, PackageSources], context: BuildContext
+    graph: Graph, selections: Mapping[Ref, PackageSources], flags: Mapping[str, str]
 ) -> tuple[list[FileInputs], tuple[str, ...]]:
     blocks = []
     origins: dict[str, Ref] = {}
     for ref, package in selections.items():
-        expanded, defines = package.expand(ref, graph.options(ref), context)
+        expanded, defines = package.expand(ref, graph.options(ref), flags)
         blocks.extend(expanded)
         for definition in defines:
             origins.setdefault(definition, ref)
@@ -72,10 +72,10 @@ def assemble(
     selections: Mapping[Ref, PackageSources],
     macros: tuple[Ref, ...],
     *,
-    context: BuildContext,
+    flags: Mapping[str, str],
 ) -> SourceList:
     """Expand selected inputs in graph order, then assemble one tool-ready list."""
-    blocks, defines = _expand(graph, selections, context)
+    blocks, defines = _expand(graph, selections, flags)
     leaves = [block for block in blocks if block.blackbox]
     hidden = _paths(p for block in leaves for p in block.files)
     groups, file_types = _groups(blocks)
@@ -101,7 +101,7 @@ def assemble(
         tops=(selected.fixed_top,)
         if selected.fixed_top is not None
         else tuple(selected.configuration.definition.tops or ()),
-        context=context,
+        flags=flags,
         tools=selected.configuration.definition.tools,
         defines=defines,
         macros=macros,

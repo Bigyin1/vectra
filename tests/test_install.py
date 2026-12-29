@@ -258,7 +258,7 @@ def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
 def test_verilator_generated_project(catalog: Catalog, tmp_path: Path) -> None:
     locked_recipe(catalog, write_rtl_recipe(tmp_path, Ref("demo.sim/1.0")))
     (tmp_path / "sources.yaml").write_text(
-        "filesets:\n  tb:\n    select:\n      context.eda_vendor: {verilator: [bench.sv]}\n"
+        "filesets:\n  tb:\n    select:\n      flags.eda_vendor: {verilator: [bench.sv]}\n"
         "targets:\n  smoke:\n    filesets: [tb]\n    tops: [bench]\n"
         "    hooks: {pre_run: [prepare], post_run: [check]}\n"
         "    defines: [WIDTH=8]\n    tools:\n      verilator:\n"
@@ -607,7 +607,7 @@ def test_vcs_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyP
     (tmp_path / "sources.yaml").write_text(
         "filesets:\n  tb:\n    files: [before.v]\n"
         "    incdirs: [inc]\n    vlibs: [cells.v, models]\n"
-        "    select:\n      context.eda_vendor: {synopsys: [bench.sv]}\n"
+        "    select:\n      flags.eda_vendor: {synopsys: [bench.sv]}\n"
         "targets:\n  smoke:\n    filesets: [tb]\n    tops: [first, second]\n"
         "    defines: [FAST, WIDTH=8]\n    tools:\n"
         "      xcelium: {single_unit: false}\n"

@@ -15,7 +15,6 @@ from .._internal.packages.install import install
 from .._internal.packages.records import Ref
 from .._internal.rtl.formats import as_yaml, file_list
 from .._internal.rtl.inputs import source_list
-from .._internal.rtl.model import BuildContext
 from .._internal.rtl.sources.manifest import TARGET_PATTERN
 from .._internal.rtl.tools.edam import SimulationMode
 from .._internal.rtl.tools.simulation import Simulator, run_prepared, run_simulation
@@ -217,8 +216,7 @@ def _add_simulation_mode(commands: typer.Typer, tool: Simulator, mode: Simulatio
                 project,
                 top,
                 target=target,
-                context=BuildContext(eda_vendor=tool.vendor, tool=tool.key),
-                flags=parse_flags(flags),
+                flags={**parse_flags(flags), "tool": tool.key, "eda_vendor": tool.vendor},
                 dev=dev,
             )
             tops = _checked_tops(data.tops)

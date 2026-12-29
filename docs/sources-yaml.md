@@ -132,7 +132,7 @@ Conan resolves packages and versions. Vectra uses each RTL dependency's
 even for a package with a single target. An empty `export: {}` contributes
 only its dependencies. The root can use any declared target.
 
-The root target name is available as `context.target` throughout the graph.
+The root target name is available as `flags.target` throughout the graph.
 Use it to add files or defines to a dependency's export. For example, a CPU
 can supply simulation models without exposing its own testbench.
 
@@ -145,7 +145,7 @@ targets:
   export:
     filesets: [core]
     select:
-      context.target:
+      flags.target:
         sim: {filesets: [models], defines: [CPU_SIM]}
         default: {}
   behavioral: [models]
@@ -160,6 +160,20 @@ The selected root target sets defaults for the entire RTL graph. A dependency
 always uses `export`. Its own `flags` apply only when it becomes the root,
 for example with `vectra rtl sources --input NAME`. Each package decides which
 flags to use. Flags leave Conan options, package IDs and dependencies unchanged.
+
+Vectra sets `flags.target` to the root target name. The launcher supplies
+the other built-in flags, including during `--setup-only`.
+
+| Command | `flags.tool` | `flags.eda_vendor` |
+| --- | --- | --- |
+| `vectra xcelium` | `xcelium` | `cadence` |
+| `vectra vcs` | `vcs` | `synopsys` |
+| `vectra verilator` | `verilator` | `verilator` |
+| `vectra slang` | `slang` | Unset |
+| `vectra rtl sources` | Unset | Unset |
+
+Use `target`, `tool` and `eda_vendor` only in selectors. These names are
+reserved in target `flags` and on the command line.
 
 A root project can request behavioral SRAM models for simulation.
 
@@ -361,7 +375,7 @@ report unresolved references.
 **Keep shared headers in a regular File Set.** A direct HDL include can
 still cause the preprocessor to read an encrypted file.
 
-## Conan options and build context
+## Conan options and global flags
 
 `select` applies one matching case per group, in order. This example uses
 the package's Conan option `tracks` and the simulator's `eda_vendor`.
@@ -374,7 +388,7 @@ filesets:
       options.tracks:
         "3": [models/3t]
         "4": [models/4t]
-      context.eda_vendor:
+      flags.eda_vendor:
         default: []
         cadence: [models/cadence]
         synopsys:
@@ -391,27 +405,10 @@ declaration order. Each case can be a list of files or a mapping with
 Exclusions apply to the combined selection within the File Set.
 
 Declare each selector once. Quote numeric keys. Each `options.<name>` selector
-requires a matching Conan option and case. A `context.<name>` selector uses
-`default` only when the field is absent. A supplied vendor must match a case.
-For `context.target` and `context.tool`, `default` also handles unlisted values.
-The tool is `slang`, `xcelium`, `vcs` or `verilator`. File list export leaves it unset.
+requires a matching Conan option and case. A `flags.<name>` selector can
+supply a `default` case for missing or unlisted values, including when
+`vectra rtl sources` runs without a tool or vendor.
 
 Target-level `select` uses the same selectors. Each matching case appends
 `filesets` and `defines` to the target in selector order. Use `{}` to add
 nothing. File Set selectors still choose paths within that set.
-
-The simulators set `eda_vendor` to `cadence` (Xcelium), `synopsys` (VCS)
-or `verilator` (Verilator), including for `--setup-only`. The selection applies to the
-working recipe and all its RTL dependencies without changing Conan package IDs.
-`vectra rtl sources` leaves the vendor unset and uses the `default` case above.
-
-## Migrating an existing manifest
-
-- Give every RTL dependency an `export` target. Replace `dependency_targets`
-  and implicit target propagation with `flags` and `select` inside `export`.
-- Replace `auto_incdirs` with explicit `incdirs` or annotated header globs.
-- Replace `add` with `files`, or use a bare list for a File Set with only paths.
-- Remove `modules` from blackbox File Sets. Keep `blackbox: true`.
-- Replace the `select` list with a mapping. Move each `cases` mapping under
-  `options.<name>` for `conan_option` or `context.<name>` for `context`.
-  Keep the original selector order.

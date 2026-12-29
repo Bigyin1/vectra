@@ -18,7 +18,7 @@ from .._internal.log_sections import (
     strip_ansi_colors,
 )
 from .._internal.packages.catalog import Catalog
-from .._internal.rtl.sources.fileset import FLAG_PATTERN
+from .._internal.rtl.sources.fileset import FLAG_PATTERN, RESERVED_FLAGS
 from .._internal.rtl.tools.runner import ToolInterrupted
 
 RtlFlags = Annotated[
@@ -33,6 +33,8 @@ def parse_flags(values: list[str] | None) -> dict[str, str]:
         key, sep, value = item.partition("=")
         if not re.fullmatch(FLAG_PATTERN, key) or (sep and not value.strip()):
             raise typer.BadParameter(f"Expected NAME or NAME=VALUE for --flag, got {item!r}")
+        if key in RESERVED_FLAGS:
+            raise typer.BadParameter(f"Reserved RTL flag {key!r} cannot be set with --flag")
         result[key] = value if sep else "true"
     return result
 

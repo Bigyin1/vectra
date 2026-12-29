@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Literal
 
 from frozendict import frozendict
-from typing_extensions import Self
 
 from ..errors import InvalidPackage
 from ..packages.records import Ref
@@ -24,34 +23,6 @@ class Hook:
     name: str
     cmd: tuple[str, ...]
     env: dict[str, str]
-
-
-class BuildContext(frozendict[str, str]):
-    """Flow-defined options shared by all components of one RTL source list.
-
-    Pass option names and string values as a mapping or keyword arguments.
-    Keyword arguments override entries from the mapping. The options select
-    ``context`` cases in source manifests and leave Conan package IDs unchanged.
-    """
-
-    def __new__(cls, values: Mapping[str, str] | None = None, /, **options: str) -> Self:
-        resolved = {**(values or {}), **options}
-        for name, value in resolved.items():
-            if (
-                not isinstance(name, str)
-                or not name.strip()
-                or not isinstance(value, str)
-                or not value.strip()
-            ):
-                raise InvalidPackage(
-                    f"Build context option {name!r} needs a non-empty name and value"
-                )
-        # String enums keep their underlying value in reports and selector lookups.
-        plain = {str.__str__(name): str.__str__(value) for name, value in resolved.items()}
-        return super().__new__(cls, plain)
-
-
-_DEFAULT_CONTEXT = BuildContext()
 
 
 @dataclass(frozen=True)
@@ -69,6 +40,7 @@ class SourceList:
     ``files`` lists each dependency's sources before its consumers' sources.
     By default Vectra puts package files first within each File Set
     and orders them by their package dependencies.
+    ``flags`` contains the resolved root, tool and user flags shared by all packages.
     ``file_types`` records explicit EDAM type overrides for compiled files.
     ``incdirs`` contains explicit and header-derived search paths in lookup order.
     ``tools`` holds the selected root target's tool settings.
@@ -84,7 +56,7 @@ class SourceList:
         default_factory=frozendict, kw_only=True, hash=False
     )
     file_types: Mapping[Path, str] = field(default_factory=frozendict, kw_only=True, hash=False)
-    context: BuildContext = _DEFAULT_CONTEXT
+    flags: Mapping[str, str] = field(default_factory=frozendict, kw_only=True)
     incdirs: tuple[Path, ...] = ()
     defines: tuple[str, ...] = ()
     macros: tuple[Ref, ...] = ()

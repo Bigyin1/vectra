@@ -16,7 +16,6 @@ from ...log_sections import error_detail, section, source_location
 from ...packages.catalog import Catalog
 from ...packages.graph import Dependency, Graph
 from ...packages.records import Ref
-from ..model import BuildContext
 from ..sources.fileset import FileInputs, resolve_fileset, selected_cases
 from ..sources.manifest import SelectedTarget, SourcesManifest
 from ..sources.paths import SourcePaths
@@ -102,7 +101,7 @@ class PackageSources:
         self,
         ref: Ref,
         options: Mapping[str, str],
-        context: BuildContext,
+        flags: Mapping[str, str],
     ) -> tuple[list[FileInputs], list[str]]:
         log.debug("Source manifest: %s", source_location(self.root / SOURCES_MANIFEST))
         try:
@@ -112,7 +111,7 @@ class PackageSources:
         paths = self.paths
         result = []
         cases = selected_cases(
-            target.select, options, context, f"{ref}, target {self.configuration.name!r}"
+            target.select, options, flags, f"{ref}, target {self.configuration.name!r}"
         )
         inputs = (target, *cases)
         defines = [value for part in inputs for value in part.defines]
@@ -120,7 +119,7 @@ class PackageSources:
             with section(log, "Resolving File Set %r in %s", name, ref):
                 definition = self.manifest.filesets[name]
                 selectors = selected_cases(
-                    definition.select, options, context, f"{ref}, File Set {name!r}"
+                    definition.select, options, flags, f"{ref}, File Set {name!r}"
                 )
                 item = resolve_fileset(paths, definition, selectors, name=name)
                 result.append(item)

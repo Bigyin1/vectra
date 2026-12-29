@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Annotated
 
 import yaml  # type: ignore[import-untyped]
+from frozendict import frozendict
 from pydantic import (
     BaseModel,
     BeforeValidator,
@@ -23,8 +24,17 @@ from ... import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from ...config import _read_yaml, _UniqueKeyLoader
 from ...errors import InvalidPackage
 from ...log_sections import source_location
-from ..model import BuildContext, Hook, HookPhase
-from .fileset import FileEntry, FileSet, FlagName, Name, SelectorName, TopName, expand_files
+from ..model import Hook, HookPhase
+from .fileset import (
+    RESERVED_FLAGS,
+    FileEntry,
+    FileSet,
+    FlagName,
+    Name,
+    SelectorName,
+    TopName,
+    expand_files,
+)
 from .tool_options import Argument, SimulationOptions, SlangOptions
 
 TARGET_PATTERN = r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$"
@@ -121,7 +131,11 @@ class Target(TargetInputs):
     hooks: dict[HookPhase, list[Name]] = Field(default_factory=dict)
     tops: list[TopName] | None = None
     flags: dict[FlagName, Name | bool | int] = Field(
-        default_factory=dict, json_schema_extra={"additionalProperties": False}
+        default_factory=dict,
+        json_schema_extra={
+            "additionalProperties": False,
+            "propertyNames": {"not": {"enum": list(RESERVED_FLAGS)}},
+        },
     )
     # Editors know the built-in options. At runtime only the invoked tool validates them.
     tools: dict[str, dict[str, object]] = Field(
@@ -136,6 +150,14 @@ class Target(TargetInputs):
         },
     )
 
+    def referenced_filesets(self) -> set[str]:
+        """Include conditional references even when their flags are inactive."""
+        names = set(self.filesets)
+        for cases in self.select.values():
+            for case in cases.values():
+                names.update(case.filesets)
+        return names
+
 
 @dataclass(frozen=True)
 class SelectedTarget:
@@ -144,18 +166,18 @@ class SelectedTarget:
     name: str
     definition: Target
 
-    def build_context(
-        self, context: BuildContext, overrides: Mapping[str, str] | None
-    ) -> BuildContext:
-        """Resolve flag defaults once, at the selected root."""
+    def resolve_flags(self, overrides: Mapping[str, str] | None = None) -> Mapping[str, str]:
+        """Resolve the root defaults and launcher flags once for the full graph."""
         flags = {
             key: str(value).lower() if isinstance(value, bool) else str(value)
             for key, value in self.definition.flags.items()
         }
         flags.update(overrides or {})
-        return BuildContext(
-            context, target=self.name, **{f"flags.{k}": v for k, v in flags.items()}
-        )
+        flags["target"] = self.name
+        for key, value in flags.items():
+            if not key.strip() or not value.strip():
+                raise InvalidPackage(f"RTL flag {key!r} needs a non-empty name and value")
+        return frozendict(flags)
 
 
 class RtlOptions(BaseModel):
@@ -195,14 +217,12 @@ class SourcesManifest(RtlOptions):
     @model_validator(mode="after")
     def _check_targets(self) -> Self:
         for name, target in self.targets.items():
+            if reserved := target.flags.keys() & RESERVED_FLAGS:
+                raise ValueError(f"Reserved RTL flags in {name}: {', '.join(sorted(reserved))}")
             scripts = {script for group in target.hooks.values() for script in group}
             if unknown := scripts - self.scripts.keys():
                 raise ValueError(f"Unknown scripts for {name}: {', '.join(sorted(unknown))}")
-            names = set(target.filesets)
-            for cases in target.select.values():
-                for case in cases.values():
-                    names.update(case.filesets)
-            missing = names - self.filesets.keys()
+            missing = target.referenced_filesets() - self.filesets.keys()
             if missing:
                 raise ValueError(f"Unknown File Sets for {name}: {', '.join(sorted(missing))}")
         return self
