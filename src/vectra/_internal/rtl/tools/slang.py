@@ -31,7 +31,7 @@ def _arguments(sources: SourceList, extra: Sequence[str]) -> list[str]:
     for library in sources._ordinary_vlibs:
         args.extend(("-y" if library.is_dir() else "-v", _literal(library)))
     args.extend(map(_literal, sources._ordinary_files))
-    return [*settings.args, *extra, *args]
+    return [*settings.slang_options, *extra, *args]
 
 
 def run_slang(sources: SourceList, *, args: Sequence[str] = ()) -> bool:

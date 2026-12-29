@@ -36,7 +36,7 @@ targets:
   #     slang:
   #       single_unit: true
   #       tool_cwd: "."
-  #       args: ["--timescale", "1ns/1ps"]
+  #       slang_options: ["--timescale", "1ns/1ps"]
   #   flags: {memory_model: physical}
 
   # Enable the testbench File Set above before using sim.
@@ -47,8 +47,10 @@ targets:
   #   tops: [counter_tb]
   #   tools:
   #     xcelium:
-  #       args: ["-access", "+rwc"]
-  #       run_args: ["+seed=42"]
+  #       xrun_options: ["-access", "+rwc"]
+  #       run_options: ["+seed=42"]
+  #     verilator:
+  #       verilator_options: ["--assert"]
   #     vcs:
-  #       args: ["-timescale=1ns/1ps"]
-  #       run_args: ["+seed=42"]
+  #       vcs_options: ["-timescale=1ns/1ps"]
+  #       run_options: ["+seed=42"]

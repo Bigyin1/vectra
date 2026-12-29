@@ -2,6 +2,7 @@
 
 import logging
 import re
+import shlex
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, redirect_stderr
@@ -25,6 +26,20 @@ RtlFlags = Annotated[
     list[str] | None,
     typer.Option("--flag", help="Set a global RTL flag NAME or NAME=VALUE. Repeatable."),
 ]
+
+
+def parse_tool_options(values: list[str] | None) -> tuple[str, ...]:
+    """Accept repeated arguments or a quoted group of arguments like FuseSoC."""
+    result = []
+    for value in values or ():
+        try:
+            args = shlex.split(value)
+        except ValueError as error:
+            raise typer.BadParameter(f"Invalid tool options: {error}") from error
+        if not args or any(not arg or re.search(r"[\x00\r\n]", arg) for arg in args):
+            raise typer.BadParameter("Expected nonempty, single-line tool arguments")
+        result.extend(args)
+    return tuple(result)
 
 
 def parse_flags(values: list[str] | None) -> dict[str, str]:

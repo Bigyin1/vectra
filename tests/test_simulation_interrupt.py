@@ -148,6 +148,7 @@ def _check_shutdown(folder: Path, signum: int, behavior: str, stderr: str) -> No
     "args",
     [
         ["sim", "--run-only", "--flag", "trace"],
+        ["sim", "--run-only", "--xrun_options=-quiet"],
         ["elab", "--run-only"],
         ["sim", "--setup-only", "--run-only"],
         ["gui", "--run-only"],

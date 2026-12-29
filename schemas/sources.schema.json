@@ -391,19 +391,19 @@
             "slang": {
               "additionalProperties": false,
               "properties": {
-                "args": {
+                "single_unit": {
+                  "default": true,
+                  "title": "Single Unit",
+                  "type": "boolean"
+                },
+                "slang_options": {
                   "default": [],
                   "items": {
                     "pattern": "^[^\\x00\\r\\n]+$",
                     "type": "string"
                   },
-                  "title": "Args",
+                  "title": "Slang Options",
                   "type": "array"
-                },
-                "single_unit": {
-                  "default": true,
-                  "title": "Single Unit",
-                  "type": "boolean"
                 },
                 "tool_cwd": {
                   "anyOf": [
@@ -425,91 +425,91 @@
             "vcs": {
               "additionalProperties": false,
               "properties": {
-                "args": {
+                "run_options": {
                   "default": [],
                   "items": {
                     "pattern": "^[^\\x00\\r\\n]+$",
                     "type": "string"
                   },
-                  "title": "Args",
-                  "type": "array"
-                },
-                "run_args": {
-                  "default": [],
-                  "items": {
-                    "pattern": "^[^\\x00\\r\\n]+$",
-                    "type": "string"
-                  },
-                  "title": "Run Args",
+                  "title": "Run Options",
                   "type": "array"
                 },
                 "single_unit": {
                   "default": true,
                   "title": "Single Unit",
                   "type": "boolean"
+                },
+                "vcs_options": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[^\\x00\\r\\n]+$",
+                    "type": "string"
+                  },
+                  "title": "Vcs Options",
+                  "type": "array"
                 }
               },
-              "title": "SimulationOptions",
+              "title": "VcsOptions",
               "type": "object"
             },
             "verilator": {
               "additionalProperties": false,
               "properties": {
-                "args": {
+                "run_options": {
                   "default": [],
                   "items": {
                     "pattern": "^[^\\x00\\r\\n]+$",
                     "type": "string"
                   },
-                  "title": "Args",
-                  "type": "array"
-                },
-                "run_args": {
-                  "default": [],
-                  "items": {
-                    "pattern": "^[^\\x00\\r\\n]+$",
-                    "type": "string"
-                  },
-                  "title": "Run Args",
+                  "title": "Run Options",
                   "type": "array"
                 },
                 "single_unit": {
                   "default": true,
                   "title": "Single Unit",
                   "type": "boolean"
+                },
+                "verilator_options": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[^\\x00\\r\\n]+$",
+                    "type": "string"
+                  },
+                  "title": "Verilator Options",
+                  "type": "array"
                 }
               },
-              "title": "SimulationOptions",
+              "title": "VerilatorOptions",
               "type": "object"
             },
             "xcelium": {
               "additionalProperties": false,
               "properties": {
-                "args": {
+                "run_options": {
                   "default": [],
                   "items": {
                     "pattern": "^[^\\x00\\r\\n]+$",
                     "type": "string"
                   },
-                  "title": "Args",
-                  "type": "array"
-                },
-                "run_args": {
-                  "default": [],
-                  "items": {
-                    "pattern": "^[^\\x00\\r\\n]+$",
-                    "type": "string"
-                  },
-                  "title": "Run Args",
+                  "title": "Run Options",
                   "type": "array"
                 },
                 "single_unit": {
                   "default": true,
                   "title": "Single Unit",
                   "type": "boolean"
+                },
+                "xrun_options": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[^\\x00\\r\\n]+$",
+                    "type": "string"
+                  },
+                  "title": "Xrun Options",
+                  "type": "array"
                 }
               },
-              "title": "SimulationOptions",
+              "title": "XceliumOptions",
               "type": "object"
             }
           },

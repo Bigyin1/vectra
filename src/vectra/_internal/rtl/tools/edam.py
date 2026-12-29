@@ -80,6 +80,13 @@ def _quote(arg: str) -> str:
     return shlex.quote(arg).replace("$", "$$")
 
 
+def make_run_options(args: tuple[str, ...]) -> list[str]:
+    """Append literal arguments for this invocation without changing the saved project."""
+    if not args:
+        return []
+    return ["VECTRA_RUN_OPTIONS=" + " ".join(map(_quote, args))]
+
+
 @dataclass(frozen=True)
 class Simulation:
     """Inputs and tool settings for one Edalize project."""
@@ -103,11 +110,7 @@ class Simulation:
             for path in self.sources.files
         ):
             options.append(sv_flag)
-        return [*options, *extra, *self.settings.args]
-
-    def run_options(self) -> list[str]:
-        """Quote arguments for the Make recipe and its shell."""
-        return [_quote(arg) for arg in self.settings.run_args]
+        return [*options, *extra, *self.settings.build_options]
 
     def _hooks(self, phase: HookPhase) -> list[list[str]]:
         commands = []
@@ -145,13 +148,14 @@ class Simulation:
             [commands.default_target],
         )
         argv = self._run_command(project, tool)
+        defaults = [_quote(arg) for arg in self.settings.run_options]
         modes = ["sim"] if tool == "verilator" else ["sim", "gui"]
         phony = ["elab", "pre_build"]
         for mode in modes:
-            flags = ["-gui"] if mode == "gui" else []
+            flags = ["-gui"] if mode == "gui" and "-gui" not in defaults else []
             targets = [mode, f"{mode}-only"]
             phony.extend(targets)
-            run_cmd = [*argv, *flags, *self.run_options()]
+            run_cmd = [*argv, *flags, *defaults, "$(VECTRA_RUN_OPTIONS)"]
             commands.add([*self._hooks("pre_run"), run_cmd, *self._hooks("post_run")], targets, [])
             commands.add([], [mode], ["elab"])
             commands.add([], [f"{mode}-only"], [BUILD_STAMP])

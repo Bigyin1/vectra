@@ -99,6 +99,100 @@ def test_builtin_flags_are_reserved(project: Path, name: str) -> None:
         SourcesManifest.load(project)
 
 
+@pytest.mark.parametrize(
+    ("tool", "key", "value"),
+    [
+        ("vcs", "vcs_options", "-debug_access+pp"),
+        ("verilator", "verilator_options", "--assert"),
+        ("xcelium", "xrun_options", "-quiet"),
+    ],
+)
+def test_tool_cli_options_are_specific_to_the_selected_adapter(
+    project: Path, tool: str, key: str, value: str
+) -> None:
+    folder = Path(_invoke(project, tool, "sim", "--setup-only", f"--{key}={value}").strip())
+    options = json.loads((folder / "edam.json").read_text())["flow_options"]
+    assert options[key][-1] == value
+    wrong = "--vcs_options" if tool != "vcs" else "--xrun_options"
+    assert wrong in _invoke(project, tool, "sim", "--setup-only", f"{wrong}=x", ok=False)
+
+
+@pytest.mark.parametrize("value", ["", '"mismatch', "'a\nb'"])
+def test_invalid_tool_options_are_rejected(project: Path, value: str) -> None:
+    output = _invoke(project, "xcelium", "sim", f"--run_options={value}", ok=False)
+    assert "Invalid value" in output
+    assert not (project / ".vectra/xcelium").exists()
+
+
+@pytest.mark.parametrize(
+    ("tool", "key", "options"),
+    [
+        ("xcelium", "xrun_options", "-quiet"),
+        ("vcs", "vcs_options", "-full64"),
+        ("verilator", "verilator_options", "--assert"),
+    ],
+)
+def test_presets_generate_the_same_project_as_run(
+    project: Path, tool: str, key: str, options: str
+) -> None:
+    common = ("--setup-only", f"--{key}={options}", "--run_options=+trace", "--flag=trace")
+    for mode, extra in (("sim", ()), ("elab", ("--build-only",)), ("gui", ("--run_options=-gui",))):
+        if tool == "verilator" and mode != "sim":
+            continue
+        folder = Path(_invoke(project, tool, mode, *common).strip())
+        outputs = {path.name: path.read_bytes() for path in folder.iterdir() if path.is_file()}
+        assert {"edam.json", "Makefile"} <= outputs.keys()
+        for name in outputs:
+            (folder / name).unlink()
+        direct = _invoke(project, "run", "--tool", tool, *extra, *common)
+        assert Path(direct.strip()) == folder
+        assert {
+            path.name: path.read_bytes() for path in folder.iterdir() if path.is_file()
+        } == outputs
+
+
+def test_gui_option_is_added_once(project: Path) -> None:
+    with (project / "sources.yaml").open("a") as manifest:
+        manifest.write("    tools: {vcs: {run_options: [-gui]}}\n")
+    folder = Path(_invoke(project, "run", "--tool=vcs", "--setup-only").strip())
+    assert "-debug_access+all" in (folder / "vcs.f").read_text()
+    gui_lines = [line for line in (folder / "Makefile").read_text().splitlines() if "-gui" in line]
+    assert gui_lines and all(line.count("-gui") == 1 for line in gui_lines)
+
+
+def test_run_rejects_mismatched_options(project: Path) -> None:
+    error = _invoke(project, "run", "--tool=xcelium", "--vcs_options=-quiet", ok=False)
+    assert "--xrun_options" in error
+    assert "--build-only" in _invoke(
+        project, "run", "--tool=xcelium", "--build-only", "--run_options=-gui", ok=False
+    )
+    assert "does not support gui" in _invoke(
+        project, "run", "--tool=verilator", "--run_options=-gui", ok=False
+    )
+
+
+def test_setup_and_replay_keep_literal_run_options(project: Path) -> None:
+    (project / "xrun").write_text('#!/bin/sh\nprintf "%s\\n" "$@" > arguments\n')
+    folder = Path(_invoke(project, "xcelium", "elab").strip())
+    _invoke(project, "xcelium", "sim", "--setup-only", "--run_options=+base")
+    saved = (folder / "Makefile").read_bytes()
+    literal = "+value=one $two #three $(echo bad) ; four"
+    _invoke(
+        project,
+        "run",
+        "--tool=xcelium",
+        "--run-only",
+        "--run_options=+a +b",
+        f"--run_options='{literal}'",
+    )
+    assert (folder / "arguments").read_text().splitlines() == ["-R", "+base", "+a", "+b", literal]
+    _invoke(project, "xcelium", "sim", "--run-only")
+    assert (folder / "arguments").read_text().splitlines() == ["-R", "+base"]
+    assert (folder / "Makefile").read_bytes() == saved
+    _invoke(project, "xcelium", "sim", "--setup-only", "--xrun_options=-quiet")
+    assert not (folder / ".vectra-elab").exists()
+
+
 def test_setup_with_different_flags_invalidates_old_build(project: Path) -> None:
     folder = Path(_invoke(project, "xcelium", "elab").strip())
     _invoke(project, "xcelium", "sim", "--setup-only")

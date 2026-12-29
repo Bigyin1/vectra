@@ -262,7 +262,7 @@ def test_verilator_generated_project(catalog: Catalog, tmp_path: Path) -> None:
         "targets:\n  smoke:\n    filesets: [tb]\n    tops: [bench]\n"
         "    hooks: {pre_run: [prepare], post_run: [check]}\n"
         "    defines: [WIDTH=8]\n    tools:\n      verilator:\n"
-        "        args: [--assert]\n        run_args: ['+message=one $two']\n"
+        "        verilator_options: [--assert]\n        run_options: ['+message=one $two']\n"
         "scripts:\n  prepare: {cmd: [touch, input.hex]}\n  check: {cmd: [mv, input.hex, done]}\n"
     )
     (tmp_path / "bench.sv").write_text(
@@ -499,7 +499,7 @@ def test_replay_prepared_tops_without_recipe_or_generation(
     manifest.write_text(
         "filesets: {tb: [bench.sv]}\n"
         "targets:\n  smoke:\n    filesets: [tb]\n    tops: [second, first]\n"
-        "    tools: {xcelium: {run_args: ['+seed=7']}}\n"
+        "    tools: {xcelium: {run_options: ['+seed=7']}}\n"
     )
     tool = tmp_path / "xrun"
     tool.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> args\n')
@@ -518,7 +518,7 @@ def test_replay_prepared_tops_without_recipe_or_generation(
     (tmp_path / "conan.lock").unlink()
     (tmp_path / "bench.sv").unlink()
     args = ("xcelium", "gui", "-t", "smoke", "--run-only")
-    with patch("vectra.tools.main.catalog_for_context", side_effect=AssertionError):
+    with patch("vectra.tools._simulation.catalog_for_context", side_effect=AssertionError):
         assert _cli(catalog, tmp_path, *args).splitlines() == paths
         (first / ".vectra-elab").unlink()
         result = CliRunner().invoke(app, [*args, "--recipe", str(recipe)])
@@ -544,31 +544,33 @@ def test_xcelium_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.Mon
         "targets:\n  sim:\n    filesets: [tb]\n    tops: [first, second]\n"
         "    defines: [FAST, WIDTH=8]\n    tools:\n"
         "      slang: {single_unit: false, tool_cwd: /does/not/exist}\n"
-        "      xcelium:\n        args: [-access, +rwc]\n"
-        "        run_args: [+seed=42, '+label=one $two']\n"
+        "      xcelium:\n        xrun_options: [-access, +rwc]\n"
+        "        run_options: [+seed=42, '+label=one $two']\n"
     )
     executable = tmp_path / "xrun"
     executable.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> actual-args\n')
     executable.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
-    flags = ["+seed=42", "+label=one $two"]
+    flags = ["+seed=42", "+label=one $two", "+trace", "+label=three $four"]
     for mode, runs in (("sim", ["-R", *flags]), ("elab", []), ("gui", ["-R", "-gui", *flags])):
-        args = ("xcelium", mode)
+        args = ("xcelium", mode, "--xrun_options=-timescale 1ns/1ps", "--xrun_options=-quiet")
         folders = _cli(catalog, tmp_path, *args, "--setup-only").splitlines()
         for top, path in zip(("first", "second"), folders, strict=True):
             folder = tmp_path / ".vectra/xcelium/sim" / top
             assert Path(path) == folder
             _check_xcelium_project(folder, tmp_path, top)
             assert not (folder / "actual-args").exists()
-        first = Path(_cli(catalog, tmp_path, *args, "first"))
+        first = Path(
+            _cli(catalog, tmp_path, *args, "first", "--run_options=+trace '+label=three $four'")
+        )
         assert first == Path(folders[0])
         actual = (first / "actual-args").read_text().splitlines()
         assert actual == ["-elaborate", "-f", "xrun.f", str(tmp_path / "bench.sv"), *runs]
         assert not (Path(folders[1]) / "actual-args").exists()
         (first / "actual-args").unlink()
         if runs:
-            _cli(catalog, tmp_path, *args, "first", "--run-only")
-            assert (first / "actual-args").read_text().splitlines() == runs
+            _cli(catalog, tmp_path, "xcelium", mode, "first", "--run-only", "--run_options=+replay")
+            assert (first / "actual-args").read_text().splitlines() == [*runs[:-2], "+replay"]
             (first / "actual-args").unlink()
 
 
@@ -576,7 +578,13 @@ def _check_xcelium_project(folder: Path, root: Path, top: str) -> None:
     edam = json.loads((folder / "edam.json").read_text())
     assert edam["toplevel"] == top
     assert edam["flow_options"]["tool"] == "xcelium"
-    assert edam["flow_options"]["xrun_options"][-2:] == ["-access", "+rwc"]
+    assert edam["flow_options"]["xrun_options"][-5:] == [
+        "-access",
+        "+rwc",
+        "-timescale",
+        "1ns/1ps",
+        "-quiet",
+    ]
     assert "-enable_cmdline_define_redefinition" not in (folder / "Makefile").read_text()
     assert not (folder / "run.sh").exists()
     assert not (folder / "sources.f").exists()
@@ -594,6 +602,9 @@ def _check_xcelium_project(folder: Path, root: Path, top: str) -> None:
         str(root / "models"),
         "-access",
         "+rwc",
+        "-timescale",
+        "1ns/1ps",
+        "-quiet",
     ]
 
 
@@ -611,8 +622,8 @@ def test_vcs_modes(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyP
         "targets:\n  smoke:\n    filesets: [tb]\n    tops: [first, second]\n"
         "    defines: [FAST, WIDTH=8]\n    tools:\n"
         "      xcelium: {single_unit: false}\n"
-        "      vcs:\n        args: [-timescale=1ns/1ps]\n"
-        "        run_args: [+seed=42, '+label=one $two']\n"
+        "      vcs:\n        vcs_options: [-timescale=1ns/1ps]\n"
+        "        run_options: [+seed=42, '+label=one $two']\n"
     )
     executable = tmp_path / "vcs"
     executable.write_text(
@@ -684,7 +695,12 @@ def _check_vcs_project(folder: Path, root: Path, top: str, mode: str) -> None:
 
 @pytest.mark.parametrize(
     "options",
-    [{"args": "-access +rwc"}, {"run_args": ["+first\n+second"]}, {"single_unit": "true"}],
+    [
+        {"args": ["-access", "+rwc"]},
+        {"run_options": "text"},
+        {"run_options": ["+first\n+second"]},
+        {"single_unit": "true"},
+    ],
 )
 @pytest.mark.parametrize("tool", list(Simulator))
 def test_invalid_simulator_options_report_target(

@@ -102,26 +102,28 @@ targets:
       slang:
         single_unit: false
         tool_cwd: "."
-        args: ["--timescale", "1ns/1ps"]
+        slang_options: ["--timescale", "1ns/1ps"]
       xcelium:
-        args: ["-access", "+rwc"]
-        run_args: ["+seed=42"]
+        xrun_options: ["-access", "+rwc"]
+        run_options: ["+seed=42"]
       verilator:
-        args: ["--assert"]
-        run_args: ["+seed=42"]
+        verilator_options: ["--assert"]
+        run_options: ["+seed=42"]
       vcs:
-        args: ["-timescale=1ns/1ps"]
-        run_args: ["+seed=42"]
+        vcs_options: ["-timescale=1ns/1ps"]
+        run_options: ["+seed=42"]
 ```
 
 - `single_unit` defaults to `true` independently for each built-in tool.
   All three simulators require `true`. In this example only Slang compiles files separately.
 - `slang.tool_cwd` defaults to the invocation directory (`.`). Slang searches
   it before include directories. Use `null` for source-relative lookup.
-- List arguments as strings. [Slang](cli.md#slang) uses `slang.args`.
-  [Xcelium, VCS and Verilator](cli.md#simulation) read `args` for compilation and elaboration
-  and `run_args` for the simulation step of `sim` and `gui`. Each simulator
-  reads only its own entry under `tools`.
+- Write each argument as a string. The selected simulator reads its own
+  build options and uses `run_options` for the simulation step of `sim` or `gui`.
+  For Xcelium, Vectra passes these arguments to `xrun -R`.
+- The [simulator CLI](cli.md#simulator-options) and [Slang](cli.md#slang)
+  accept the same option names. CLI values follow the target's arguments
+  in order, including repeated values.
 - `vectra rtl sources --format yaml` exports the declared `tools` mapping,
   including custom tool entries.
 
@@ -162,7 +164,8 @@ for example with `vectra rtl sources --input NAME`. Each package decides which
 flags to use. Flags leave Conan options, package IDs and dependencies unchanged.
 
 Vectra sets `flags.target` to the root target name. The launcher supplies
-the other built-in flags, including during `--setup-only`.
+the other built-in flags, including during `--setup-only`. With
+`vectra run --tool NAME` these flags come from the selected simulator.
 
 | Command | `flags.tool` | `flags.eda_vendor` |
 | --- | --- | --- |

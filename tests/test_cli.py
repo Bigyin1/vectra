@@ -72,7 +72,7 @@ def test_cli_applies_log_settings_to_child_loggers(tmp_path: Path, level: str) -
         ("targets: {sim: [false]}\n", r"sim\.filesets\.0"),
         ("single_unit: true\n", "single_unit"),
         ("tool_cwd: .\n", "tool_cwd"),
-        ("slang: {args: []}\n", "slang"),
+        ("slang: {slang_options: []}\n", "slang"),
         ("tools: {}\n", "tools"),
         ("targets: {sim: {single_unit: false}}\n", "single_unit"),
         ("targets: {sim: {tools: {vcs: []}}}\n", "vcs"),
@@ -156,7 +156,14 @@ def _complete(app: typer.Typer, arguments: tuple[str, ...]) -> list[str]:
 
 @pytest.mark.parametrize(
     "command",
-    [("rtl", "sources"), ("slang",), ("xcelium", "sim"), ("vcs", "gui"), ("verilator", "sim")],
+    [
+        ("rtl", "sources"),
+        ("slang",),
+        ("run", "--tool", "vcs"),
+        ("xcelium", "sim"),
+        ("vcs", "gui"),
+        ("verilator", "sim"),
+    ],
 )
 def test_target_completion_only_lists_local_declarations(
     tmp_path: Path, command: tuple[str, ...]

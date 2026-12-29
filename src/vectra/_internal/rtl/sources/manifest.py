@@ -35,7 +35,7 @@ from .fileset import (
     TopName,
     expand_files,
 )
-from .tool_options import Argument, SimulationOptions, SlangOptions
+from .tool_options import SIMULATOR_OPTIONS, Argument, SlangOptions
 
 TARGET_PATTERN = r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$"
 TargetName = Annotated[str, StringConstraints(pattern=TARGET_PATTERN)]
@@ -143,9 +143,7 @@ class Target(TargetInputs):
         json_schema_extra={
             "properties": {
                 "slang": SlangOptions.model_json_schema(),
-                "xcelium": SimulationOptions.model_json_schema(),
-                "vcs": SimulationOptions.model_json_schema(),
-                "verilator": SimulationOptions.model_json_schema(),
+                **{name: model.model_json_schema() for name, model in SIMULATOR_OPTIONS.items()},
             }
         },
     )

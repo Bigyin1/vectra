@@ -24,6 +24,7 @@ from ._options import (
     catalog_for_context,
     command_errors,
     parse_flags,
+    parse_tool_options,
 )
 from ._tree import dependency_tree
 from ._workspace import create_workspace_app
@@ -108,6 +109,10 @@ def add_slang_command(
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
         flags: RtlFlags = None,
+        slang_options: Annotated[
+            list[str] | None,
+            typer.Option("--slang_options", help="Append Slang arguments. Repeatable."),
+        ] = None,
         exclude_macros: _ExcludeMacros = False,
         dev: DevOption = False,
     ) -> None:
@@ -115,6 +120,7 @@ def add_slang_command(
         with command_errors():
             from .._internal.rtl.tools.slang import run_slang
 
+            extra = parse_tool_options(slang_options)
             catalog = catalog_factory(ctx)
             inputs = source_list(
                 catalog,
@@ -125,7 +131,7 @@ def add_slang_command(
                 exclude_macros=exclude_macros,
                 dev=dev,
             )
-            if not run_slang(inputs):
+            if not run_slang(inputs, args=extra):
                 raise typer.Exit(1)
             typer.echo("Slang check passed")
 

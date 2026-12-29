@@ -1,7 +1,6 @@
 """Vectra command line for RTL development and package delivery."""
 
 import json
-import re
 from functools import partial
 from pathlib import Path
 from typing import Annotated
@@ -15,9 +14,6 @@ from .._internal.packages.install import install
 from .._internal.packages.records import Ref
 from .._internal.rtl.formats import as_yaml, file_list
 from .._internal.rtl.inputs import source_list
-from .._internal.rtl.sources.manifest import TARGET_PATTERN
-from .._internal.rtl.tools.edam import SimulationMode
-from .._internal.rtl.tools.simulation import Simulator, run_prepared, run_simulation
 from ._completion import RtlTarget, RtlTop
 from ._options import (
     DevOption,
@@ -29,6 +25,7 @@ from ._options import (
     command_errors,
     parse_flags,
 )
+from ._simulation import add_simulation_commands
 from ._targets import targets
 from .cli import (
     add_init_rtl_project_command,
@@ -118,6 +115,8 @@ def publish(ctx: typer.Context, *, recipe: RecipeOption = Path("conanfile.py")) 
         typer.echo(json.dumps(result.to_dict()))
 
 
+add_simulation_commands(app)
+
 rtl = typer.Typer(no_args_is_help=True, help="Create RTL projects and export source lists.")
 add_init_rtl_project_command(rtl)
 rtl.command()(targets)
@@ -164,106 +163,3 @@ def sources(  # noqa: PLR0913
             typer.echo(text, nl=False)
         else:
             output.write_text(text, encoding="utf-8")
-
-
-def _add_simulation_mode(commands: typer.Typer, tool: Simulator, mode: SimulationMode) -> None:
-    help_text = {
-        SimulationMode.SIM: f"Compile, elaborate and simulate with {tool.label}.",
-        SimulationMode.ELAB: "Compile and elaborate without running simulation.",
-        SimulationMode.GUI: f"Start an interactive {tool.label} simulation.",
-    }
-
-    @commands.command(mode.value, help=help_text[mode])
-    def run(  # noqa: PLR0913 - CLI options.
-        ctx: typer.Context,
-        top: RtlTop = None,
-        *,
-        recipe: Annotated[
-            Path, typer.Option("--recipe", dir_okay=False, help="Recipe file.")
-        ] = Path("conanfile.py"),
-        target: RtlTarget = "sim",
-        flags: RtlFlags = None,
-        setup_only: Annotated[
-            bool,
-            typer.Option("--setup-only", help="Write the project without building or running it."),
-        ] = False,
-        run_only: Annotated[
-            bool,
-            typer.Option(
-                "--run-only",
-                help="Run the prepared Makefile without resolving or rebuilding inputs.",
-            ),
-        ] = False,
-        dev: DevOption = True,
-    ) -> None:
-        """Simulate an explicit top or each top listed for the target."""
-        with command_errors():
-            root = _simulation_root(recipe, tool, target)
-            if run_only:
-                if setup_only or flags or mode is SimulationMode.ELAB:
-                    raise typer.BadParameter(
-                        "--run-only requires sim or gui without --setup-only or --flag"
-                    )
-                _replay(root, top, tool, mode)
-                return
-
-            catalog = catalog_for_context(ctx)
-            project = catalog.read_recipe(recipe)
-            if "rtl" not in project.pkg_types:
-                raise InvalidPackage("Simulation requires an RTL project")
-            data = source_list(
-                catalog,
-                project,
-                top,
-                target=target,
-                flags={**parse_flags(flags), "tool": tool.key, "eda_vendor": tool.vendor},
-                dev=dev,
-            )
-            tops = _checked_tops(data.tops)
-            root.mkdir(parents=True, exist_ok=True)
-            (root / "tops.txt").write_text("\n".join(tops) + "\n", encoding="utf-8")
-            for name in tops:
-                folder = root / name
-                folder.mkdir(exist_ok=True)
-                run_simulation(data, name, folder, tool=tool, mode=mode, setup_only=setup_only)
-                typer.echo(folder)
-
-
-def _simulation_root(recipe: Path, tool: Simulator, target: str | None) -> Path:
-    # Reuse bypasses manifest validation. Never interpret a target as a path.
-    if not target or not re.fullmatch(TARGET_PATTERN, target):
-        raise typer.BadParameter(f"Invalid RTL target {target!r}")
-    return recipe.resolve().parent / ".vectra" / tool.key / target
-
-
-def _replay(root: Path, top: str | None, tool: Simulator, mode: SimulationMode) -> None:
-    if top is None:
-        path = root / "tops.txt"
-        if not path.is_file():
-            raise InvalidPackage(
-                f"No prepared tops in {root}. Pass TOP or run without --run-only first."
-            )
-        names = path.read_text(encoding="utf-8").splitlines()
-    else:
-        names = [top]
-    folders = [root / name for name in _checked_tops(tuple(names))]
-    for folder in run_prepared(folders, tool, mode):
-        typer.echo(folder)
-
-
-def _checked_tops(tops: tuple[str, ...]) -> tuple[str, ...]:
-    if not tops:
-        raise InvalidPackage("Pass TOP or list tops in sources.yaml")
-    for name in tops:
-        if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", name):
-            raise InvalidPackage(f"Expected a simple module name, got {name!r}")
-    return tuple(dict.fromkeys(tops))
-
-
-for simulator in Simulator:
-    commands = typer.Typer(
-        no_args_is_help=True, help=f"Run RTL simulations with {simulator.label}."
-    )
-    for mode in simulator.modes:
-        _add_simulation_mode(commands, simulator, mode)
-    app.add_typer(commands, name=simulator.key)
