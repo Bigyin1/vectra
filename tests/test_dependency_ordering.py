@@ -20,7 +20,7 @@ from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import LogLevelOption, add_slang_command
 
-_FILES = "filesets: {rtl: ['*.sv']}\ntargets: {synth: {filesets: [rtl]}}\n"
+_FILES = "filesets: {rtl: ['*.sv']}\ntargets: {export: {filesets: [rtl]}}\n"
 _LIB = '    requires = ("ip.library/1.0",)\n'
 _LEAF = "module leaf; import widths::*; width_t data; endmodule\n"
 _WIDTHS = "package widths; typedef logic [3:0] width_t; endpackage\n"
@@ -152,7 +152,8 @@ def test_root_controls_published_dependency_ordering(
     write_files(
         library if checkout else library / "rtl",
         {
-            "sources.yaml": "sort_packages: true\nauto_incdirs: true\n" + _FILES,
+            "sources.yaml": "sort_packages: true\n"
+            "filesets: {rtl: {files: ['*.sv'], incdirs: [inc]}}\ntargets: {export: [rtl]}\n",
             "leaf.sv": _LEAF,
             "width.sv": _WIDTHS,
             "inc/dep.vh": "",
@@ -216,7 +217,7 @@ def test_check_prints_local_and_inherited_errors(
         library,
         {
             "sources.yaml": "filesets: {rtl: {files: [leaf.sv], incdirs: [.]}}\n"
-            "targets: {synth: {filesets: [rtl]}}\n",
+            "targets: {export: {filesets: [rtl]}}\n",
             "leaf.sv": 'module leaf;\n`include "parts.svh"\nendmodule\n',
             "parts.svh": "absent a();\nabsent b();\n",
         },

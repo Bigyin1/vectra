@@ -57,7 +57,8 @@ class SourceList:
     ``files`` lists each dependency's sources before its consumers' sources.
     By default Vectra puts package files first within each File Set
     and orders them by their package dependencies.
-    ``incdirs`` contains declared paths followed by optional discovered paths.
+    ``file_types`` records explicit EDAM type overrides for compiled files.
+    ``incdirs`` contains explicit and header-derived search paths in lookup order.
     ``tools`` holds the selected root target's tool settings.
     The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
@@ -67,6 +68,7 @@ class SourceList:
 
     files: tuple[Path, ...]
     target: str
+    file_types: Mapping[Path, str] = field(default_factory=frozendict, kw_only=True, hash=False)
     context: BuildContext = _DEFAULT_CONTEXT
     incdirs: tuple[Path, ...] = ()
     defines: tuple[str, ...] = ()

@@ -78,7 +78,7 @@ def test_cli_applies_log_settings_to_child_loggers(tmp_path: Path, level: str) -
         ("targets: {sim: {tools: {vcs: []}}}\n", "vcs"),
         ("sort_packages: packages\n", "sort_packages"),
         ("log_level: debug\n", "log_level"),
-        ("auto_incdirs: true\nauto_incdirs: false\n", "duplicate key"),
+        ("sort_packages: true\nsort_packages: false\n", "duplicate key"),
     ],
 )
 def test_invalid_manifest_settings(tmp_path: Path, contents: str, message: str) -> None:

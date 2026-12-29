@@ -3,7 +3,7 @@ filesets:
   rtl: [cpu.sv]
 
 targets:
-  verif: [rtl]
+  export: [rtl]
   lint: [rtl]
   fpga: [rtl]
   synth:

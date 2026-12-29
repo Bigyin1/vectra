@@ -32,7 +32,9 @@ vectra lock
 vectra rtl sources
 ```
 
-The last command prints the path to `counter.sv`. Edit [`sources.yaml`](docs/sources-yaml.md)
+The last command prints the path to `counter.sv`. The starter project declares
+one [`export` target](docs/sources-yaml.md#dependency-targets) for consumers.
+Edit [`sources.yaml`](docs/sources-yaml.md)
 to group files, name top modules and define targets for simulation or synthesis.
 With multiple targets, select one explicitly, for example
 `vectra rtl sources -t synth -o sources.f`.

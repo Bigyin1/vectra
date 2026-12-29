@@ -47,7 +47,7 @@ def test_implicit_search_applies_gitignore_but_preserves_tracked_files(tmp_path:
     paths = SourcePaths(directory, {})
     expected = (directory / "build/tracked.sv", directory / "keep.sv", directory / "top.sv")
     for entries in [["."], ["**/*.sv"]]:
-        sources = resolve_fileset(paths, FileSet(files=entries), ())
+        sources = resolve_fileset(paths, FileSet(files=[*entries]), ())
         assert sources.files == expected
         assert sources.incdirs == ()
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -32,12 +33,11 @@ _FILE_TYPES = {
 }
 
 
-def _file(path: Path) -> dict[str, str]:
+def _file_type(path: Path, types: Mapping[Path, str]) -> str:
     try:
-        file_type = _FILE_TYPES[path.suffix]
+        return types.get(path) or _FILE_TYPES[path.suffix.lower()]
     except KeyError as error:
         raise InvalidPackage(f"Unsupported EDAM source file: {path}") from error
-    return {"name": str(path.absolute()), "file_type": file_type}
 
 
 def _check_defines(defines: tuple[str, ...]) -> None:
@@ -61,7 +61,10 @@ def to_edam(sources: SourceList, *, top: str) -> Edam:
     return {
         "name": f"vectra_{top}",
         "toplevel": top,
-        "files": [_file(path) for path in sources.files],
+        "files": [
+            {"name": str(path.absolute()), "file_type": _file_type(path, sources.file_types)}
+            for path in sources.files
+        ],
         "parameters": {},
         "flow_options": {},
     }
@@ -85,7 +88,10 @@ class Simulation:
         for path in self.sources.vlibs:
             options.extend(("-y" if path.is_dir() else "-v", str(path.absolute())))
         # Edalize already adds the language flag for SystemVerilog sources.
-        if sv_flag and all(path.suffix in {".v", ".vh"} for path in self.sources.files):
+        if sv_flag and all(
+            _file_type(path, self.sources.file_types) == "verilogSource"
+            for path in self.sources.files
+        ):
             options.append(sv_flag)
         return [*options, *extra, *self.settings.args]
 

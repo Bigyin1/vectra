@@ -48,18 +48,42 @@ targets:
   top overrides `tops` for one run. File list export works without one.
 - Each target is complete. A target with no `filesets` adds no local files.
 
+### Reuse a target
+
+Use a YAML anchor and `<<` to inherit a target. A list replaces the inherited
+list. Use `filesets_append`, `defines_append` or `tops_append` to extend it
+instead. Each target is expanded before the next one inherits it. Nested
+mappings such as `tools` are replaced as a whole.
+
+```yaml
+filesets:
+  rtl: [rtl]
+  assertions: [sva]
+  tb: [tb]
+
+targets:
+  export: &design
+    filesets: [rtl]
+  lint: &checked
+    <<: *design
+    filesets_append: [assertions]
+  sim:
+    <<: *checked
+    filesets_append: [tb]
+    defines_append: [SIMULATION]
+    tops: [soc_tb]
+```
+
+Here `sim` compiles `rtl`, then `assertions`, then `tb`. Consumers of the
+package get just `rtl` by default.
+
 ## RTL settings
 
-Two settings apply across targets.
-
-- **`sort_packages`** defaults to `true`. Within each File Set, Vectra puts
-  SystemVerilog packages first and orders them by explicit `import` statements.
-  Other files keep their relative order. A cycle or duplicate package across
-  files triggers a warning and preserves the original File Set order.
-  Set `sort_packages: false` for manual ordering.
-- **`auto_incdirs`** defaults to `false`. When enabled, Vectra appends directories
-  containing `.h`, `.vh` or `.svh` files after the explicit `incdirs`.
-  Each RTL dependency can override discovery in its own manifest.
+`sort_packages` defaults to `true`. Within each File Set, Vectra puts
+SystemVerilog packages first and orders them by explicit `import` statements.
+Other files keep their relative order. A cycle or duplicate package across
+files triggers a warning and preserves the original File Set order.
+Set `sort_packages: false` for manual ordering.
 
 Vectra keeps the first occurrence of each file and never moves files between
 File Sets. The scanner skips preprocessing and cannot infer dependencies from
@@ -103,41 +127,53 @@ targets:
 
 ## Dependency targets
 
-| Current target | Target requested from RTL dependencies |
-| --- | --- |
-| `sim` | `verif` |
-| Any other name, including a custom target | Same name |
+Conan resolves packages and versions. Vectra uses each RTL dependency's
+`export` target, including transitive dependencies. Declare it explicitly
+even for a package with a single target. An empty `export: {}` contributes
+only its dependencies. The root can use any declared target.
 
-Every RTL dependency must declare the requested target, even if it has
-only one target. Use an empty target such as `synth: {}` to forward a request
-without contributing local files. When migrating from `targets.default`,
-declare each name that consumers request or map it with `dependency_targets`.
-The name `default` has no special meaning in `targets`. The `default` case
-in a build context selector still works.
-
-### Root overrides
-
-Set `dependency_targets` by Conan package name. For example, this target
-requests `trace-model` from the interrupt router, `verif` from the CPU
-and `sim-trace` from any other direct RTL dependency.
+The root target name is available as `context.target` throughout the graph.
+Use it to add files or defines to a dependency's export. For example, a CPU
+can supply simulation models without exposing its own testbench.
 
 ```yaml
 filesets:
-  rtl: [rtl]
-  testbench: [tb]
+  core: [rtl]
+  models: [models]
+  tb: [tb]
 targets:
-  sim-trace:
-    filesets: [rtl, testbench]
-    tops: [soc_tb]
-    dependency_targets:
-      demo.irq-router: trace-model
-      demo.cpu: verif
+  export:
+    filesets: [core]
+    select:
+      context.target:
+        sim: {filesets: [models], defines: [CPU_SIM]}
+        default: {}
+  behavioral: [models]
+  sim:
+    filesets: [core, models, tb]
+    tops: [cpu_tb]
 ```
 
-The root can override direct or transitive RTL dependencies on every path.
-Other recipes can select targets for direct dependencies only. Conflicting
-requests fail unless the root explicitly chooses a target, in which case
-Vectra warns and uses that choice. Overrides leave Conan versions and options unchanged.
+### Root overrides
+
+Use `dependency_targets` on the selected root target to choose an alternative
+for a direct or transitive RTL dependency by Conan name.
+
+```yaml
+filesets: {rtl: [soc.sv], tb: [soc_tb.sv]}
+targets:
+  sim:
+    filesets: [rtl, tb]
+    tops: [soc_tb]
+    dependency_targets:
+      demo.cpu: behavioral
+```
+
+This selects the `behavioral` target of `demo.cpu`
+on every path. The CPU's dependencies still use `export` and see
+`context.target = sim`. Vectra ignores overrides declared by dependencies.
+Unknown package names and missing requested targets are errors.
+With `rtl sources --input NAME`, the selected input becomes the root.
 
 ## Source paths
 
@@ -149,12 +185,50 @@ and can override environment values for that recipe.
 | --- | --- |
 | `files` | Files, globs or directories. Directories contribute `.sv` and `.v` recursively. List compiled headers explicitly or use a matching glob. |
 | `exclude` | Filter selected `files` and `vlibs` paths, including explicit files. A directory match removes its descendants. Unmatched exclusions are allowed. |
-| `incdirs` | Include search roots. For `"bus/defs.svh"`, list the parent of `bus`. See [`auto_incdirs`](#rtl-settings). |
+| `incdirs` | Include search roots. For `"bus/defs.svh"`, list the parent of `bus`. Use this for external directories without enumerating their files. |
 | `vlibs` | Pass library files with `-v` and whole directories with `-y`. To filter individual files, select them with a glob. |
 
 Git directory and glob searches respect `.gitignore`. An explicit file path
 can include an ignored file. `rtl/*.sv` matches one level, `rtl/**/*.sv`
 any depth. A glob in `files` must match.
+
+### File types and headers
+
+A path can carry attributes. Set defaults on the File Set and override
+them per file or glob. The short list form also accepts annotated entries.
+
+```yaml
+filesets:
+  headers:
+    is_include_file: true
+    files:
+      - "include/**/*.svh": {include_path: include}
+      - "vendor/*.vh"
+  rtl:
+    file_type: systemVerilogSource
+    files:
+      - types.svh
+      - controller.sv
+      - legacy.v: {file_type: verilogSource}
+      - local/config.svh: {is_include_file: true}
+targets:
+  export: [headers, rtl]
+```
+
+- `is_include_file: true` contributes the parent directory of each matched
+  header to the include search path. The header stays out of compilation
+  and package sorting. A directory entry in this mode finds `.svh`, `.vh`
+  and `.h` recursively. An ordinary explicit `types.svh` still compiles.
+- `include_path` sets a search root relative to the manifest. Here
+  `include/bus/axi.svh` can be included as `"bus/axi.svh"`. Explicit
+  `incdirs` precede derived roots within each File Set. Use `incdirs` alone
+  for large NFS trees to avoid scanning them.
+- EDAM uses the file's `file_type`, then the File Set default, then the
+  extension. Supported values are `systemVerilogSource` and `verilogSource`.
+  A type also allows files and globs with nonstandard extensions. Directory
+  scans still select only `.sv` and `.v` sources.
+  YAML export preserves overrides in `file_types`. Native `.f` lists and
+  Slang receive paths and include directories without per-file language flags.
 
 ### Generated RTL alongside Git sources
 
@@ -184,7 +258,7 @@ filesets:
       - rtl/core.sv
     incdirs: ["${PACKAGE_ROOT}/generated/include"]
 targets:
-  synth: [rtl]
+  export: [rtl]
 ```
 
 | Path | Local recipe or workspace | Installed dependency |
@@ -193,7 +267,7 @@ targets:
 | `${PACKAGE_ROOT}/generated/*.sv` | Under the recipe directory | Under that dependency's packaged artifacts |
 
 Vectra reserves `${PACKAGE_ROOT}` as a prefix for `files`, `exclude`, `incdirs`
-and `vlibs`. Neither the environment nor a recipe hook can override it.
+`include_path` and `vlibs`. Neither the environment nor a recipe hook can override it.
 Prefixed directories and globs include Git-ignored files. Keep output paths
 the same locally and in the package so one manifest works in both places.
 List generated include directories explicitly.
@@ -210,7 +284,7 @@ filesets:
     files: ["mem/*.sv"]
     vlibs: [rom.v, banks]
 targets:
-  verif: [memories]
+  export: [memories]
 ```
 
 Use `blackbox: true` for self-contained or encrypted models. Simulators
@@ -242,7 +316,7 @@ filesets:
           incdirs: [models/synopsys/include]
         verilator: []
 targets:
-  verif: [models]
+  export: [models]
 ```
 
 Start with the File Set's own paths, then apply one case per selector in
@@ -252,7 +326,12 @@ Exclusions apply to the combined selection within the File Set.
 
 Declare each selector once. Quote numeric keys. Each `options.<name>` selector
 requires a matching Conan option and case. A `context.<name>` selector uses
-`default` only when the field is absent. A supplied value must match a case.
+`default` only when the field is absent. A supplied vendor must match a case.
+For `context.target`, `default` also handles unlisted root targets.
+
+Target-level `select` uses the same selectors. Each matching case appends
+`filesets` and `defines` to the target in selector order. Use `{}` to add
+nothing. File Set selectors still choose paths within that set.
 
 The simulators set `eda_vendor` to `cadence` (Xcelium), `synopsys` (VCS)
 or `verilator` (Verilator), including for `--generate-only`. The selection applies to the
@@ -261,6 +340,10 @@ working recipe and all its RTL dependencies without changing Conan package IDs.
 
 ## Migrating an existing manifest
 
+- Add an `export` target to dependencies or select an existing target from
+  the root. This replaces same-name propagation and the old `sim` to `verif`
+  rule. Move any nested overrides to the root.
+- Replace `auto_incdirs` with explicit `incdirs` or annotated header globs.
 - Replace `add` with `files`, or use a bare list for a File Set with only paths.
 - Remove `modules` from blackbox File Sets. Keep `blackbox: true`.
 - Replace the `select` list with a mapping. Move each `cases` mapping under

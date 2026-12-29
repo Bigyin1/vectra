@@ -13,7 +13,7 @@ With `--input` it skips target and top suggestions to avoid fetching dependencie
 
 | Command | Result |
 | --- | --- |
-| `vectra rtl init demo.counter.rtl` | Create missing RTL templates and update `.gitignore`. |
+| `vectra rtl init demo.counter.rtl` | Create RTL templates with one `export` target and update `.gitignore`. |
 | `vectra lock` | Refresh `conan.lock`. Add `--update` to check remote revisions. |
 | `vectra tree` | Show scopes and options without installing binaries. Use `--json` for editor integration. |
 | `vectra --remote NAME requirements demo.cpu/1.0` | Show direct dependencies recorded at publication. Use `--no-remote` instead of `--remote NAME` for the local cache. |

@@ -4,5 +4,4 @@ filesets:
     incdirs: [include]
 
 targets:
-  synth: [rtl]
-  lint: [rtl]
+  export: [rtl]

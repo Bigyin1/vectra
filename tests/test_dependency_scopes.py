@@ -25,7 +25,7 @@ pytestmark = pytest.mark.conan_remote
 _MANIFEST = """\
 filesets: {rtl: ['*.sv']}
 targets:
-  verif: {filesets: [rtl]}
+  export: {filesets: [rtl]}
 """
 
 
@@ -329,7 +329,7 @@ def test_rtl_targets_follow_the_consumer_graph_without_an_inputs_file(
     assert missing.exit_code == 1
     assert "Expected one RTL input named demo.vip, found 0" in missing.output
     vip = json.loads(_command(reader, recipe, *args, "demo.vip", "--dev"))
-    assert vip["targets"] == {"verif": []}
+    assert vip["targets"] == {"export": []}
 
 
 def test_rtl_input_through_non_rtl_package_keeps_its_own_subtree(
@@ -439,7 +439,7 @@ filesets:
       context.eda_vendor:
         cadence: [cadence.sv]
         synopsys: [synopsys.sv]
-targets: {verif: {filesets: [models]}}
+targets: {export: {filesets: [models]}}
 """,
             "cadence.sv": "module cell_model; endmodule",
             "synopsys.sv": "module cell_model; endmodule",

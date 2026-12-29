@@ -17,7 +17,7 @@ from ...packages.catalog import Catalog
 from ...packages.graph import Dependency, Graph
 from ...packages.records import Ref
 from ..model import BuildContext
-from ..sources.fileset import FileInputs, resolve_fileset
+from ..sources.fileset import FileInputs, resolve_fileset, selected_cases
 from ..sources.manifest import SelectedTarget, SourcesManifest
 from ..sources.paths import SourcePaths
 
@@ -57,11 +57,6 @@ def declared_sources(
         target,
         recipe,
         package_root=dependency.artifact_root,
-        auto_incdirs=(
-            manifest.auto_incdirs
-            if not is_root and "auto_incdirs" in manifest.model_fields_set
-            else None
-        ),
     )
 
 
@@ -73,7 +68,6 @@ class PackageSources:
     recipe: PackageRecipe | None
     package_root: Path
     fixed_top: str | None = None
-    auto_incdirs: bool | None = None
 
     @cached_property
     def configuration(self) -> SelectedTarget:
@@ -109,14 +103,25 @@ class PackageSources:
         ref: Ref,
         options: Mapping[str, str],
         context: BuildContext,
-    ) -> list[FileInputs]:
+    ) -> tuple[list[FileInputs], list[str]]:
         log.debug("Source manifest: %s", source_location(self.root / SOURCES_MANIFEST))
+        try:
+            target = self.configuration.definition
+        except InvalidPackage as error:
+            raise InvalidPackage(f"{ref}: {error}") from error
         paths = self.paths
         result = []
-        for name in dict.fromkeys(self.configuration.filesets):
+        cases = selected_cases(
+            target.select, options, context, f"{ref}, target {self.configuration.name!r}"
+        )
+        inputs = (target, *cases)
+        defines = [value for part in inputs for value in part.defines]
+        for name in dict.fromkeys(name for part in inputs for name in part.filesets):
             with section(log, "Resolving File Set %r in %s", name, ref):
                 definition = self.manifest.filesets[name]
-                selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
+                selectors = selected_cases(
+                    definition.select, options, context, f"{ref}, File Set {name!r}"
+                )
                 item = resolve_fileset(paths, definition, selectors, name=name)
                 result.append(item)
                 log.debug(
@@ -126,7 +131,7 @@ class PackageSources:
                     len(item.incdirs),
                     len(item.vlibs),
                 )
-        return result
+        return result, defines
 
 
 def resolve_source_root(  # noqa: PLR0913 - Graph and target selection options.

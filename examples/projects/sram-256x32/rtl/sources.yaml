@@ -2,7 +2,7 @@ filesets:
   rtl: [sram_256x32.sv]
 
 targets:
-  verif: [rtl]
+  export: [rtl]
   lint: [rtl]
   fpga: [rtl]
   synth:

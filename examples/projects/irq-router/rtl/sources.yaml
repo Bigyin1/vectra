@@ -3,7 +3,7 @@ filesets:
   rtl: [irq_router.sv]
 
 targets:
-  verif: [rtl]
+  export: [rtl]
   lint: [rtl]
   fpga: [rtl]
   synth: [rtl]

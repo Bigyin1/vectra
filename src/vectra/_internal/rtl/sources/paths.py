@@ -20,8 +20,8 @@ from ...errors import InvalidPackage
 from .gitignore import ignored_paths
 
 HDL_SUFFIXES = {".sv", ".v"}
-HEADER_SUFFIXES = {".svh", ".vh"}
-INCLUDE_SUFFIXES = (*HEADER_SUFFIXES, ".h")
+COMPILED_SUFFIXES = HDL_SUFFIXES | {".svh", ".vh"}
+HEADER_SUFFIXES = {".svh", ".vh", ".h"}
 PACKAGE_ROOT = "${PACKAGE_ROOT}"
 ENVIRONMENT_NAME = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
@@ -72,23 +72,22 @@ def _excluded(spec: PathSpec[Pattern] | None, path: Path, resolved: Path) -> boo
 
 
 def source_candidates(
-    paths: SourcePaths, additions: Iterable[_PathMatch], *, prune: PathSpec[Pattern] | None
+    paths: SourcePaths,
+    additions: Iterable[_PathMatch],
+    *,
+    prune: PathSpec[Pattern] | None,
+    headers: bool,
+    typed: bool,
 ) -> Iterable[_PathMatch]:
     for addition in additions:
         path = addition.path
         if path.is_dir():
             ignored = frozenset() if addition.packaged else paths.ignored
-            files = sorted(paths.hdl_files(path, prune, ignored))
+            files = sorted(paths.hdl_files(path, prune, ignored, headers=headers))
             yield from (replace(addition, path=file, explicit=False) for file in files)
         elif addition.explicit or addition.packaged or _kept(path, paths.ignored):
-            if _hdl_file(path):
+            if path.is_file() and (headers or typed or path.suffix.lower() in COMPILED_SUFFIXES):
                 yield addition
-
-
-def _hdl_file(path: Path) -> bool:
-    return (
-        path.suffix.lower() in HDL_SUFFIXES or path.suffix in HEADER_SUFFIXES
-    ) and path.is_file()
 
 
 @dataclass(frozen=True)
@@ -173,23 +172,13 @@ class SourcePaths:
             yield parent, directory.files
 
     def hdl_files(
-        self, root: Path, prune: PathSpec[Pattern] | None, ignored: Set[Path]
+        self, root: Path, prune: PathSpec[Pattern] | None, ignored: Set[Path], *, headers: bool
     ) -> Iterable[Path]:
+        suffixes = HEADER_SUFFIXES if headers else HDL_SUFFIXES
         for parent, files in self._walk(root, ignored, prune):
             for name in files:
-                if Path(name).suffix.lower() in HDL_SUFFIXES and parent / name not in ignored:
+                if Path(name).suffix.lower() in suffixes and parent / name not in ignored:
                     yield parent / name
-
-    def header_directories(self) -> list[Path]:
-        """Find directories with at least one visible header."""
-        return sorted(
-            parent
-            for parent, files in self._walk(self.root, self.ignored)
-            if any(
-                name.endswith(INCLUDE_SUFFIXES) and parent / name not in self.ignored
-                for name in files
-            )
-        )
 
     def exclusions(self, entries: Iterable[str]) -> PathSpec[Pattern] | None:
         """Anchor globs at the manifest without expanding them on disk."""
